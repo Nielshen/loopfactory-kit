@@ -1,4 +1,4 @@
-/** Icon paths from the round 5 prototype (24px grid, stroked). */
+/** Icon paths from the console prototypes (24px grid, stroked). */
 const PATHS = {
   logo: 'M12 4a8 8 0 1 0 8 8M20 4v6h-6',
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
@@ -20,6 +20,14 @@ const PATHS = {
   gallery: 'M4 4h16v16H4zM9 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM20 15l-5-5L5 20',
   check: 'M5 12l5 5L20 7',
   close: 'M6 6l12 12M18 6 6 18',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z',
+  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 1 1 8 0v4',
+  code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
+  file: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
+  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z',
 } as const;
 
 export type IconName = keyof typeof PATHS;

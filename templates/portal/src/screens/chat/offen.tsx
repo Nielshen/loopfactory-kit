@@ -1,0 +1,54 @@
+import { Badge } from '@/components/ui/badge';
+import type { Actor, BallItem, Project } from '@/data/contracts';
+import { split } from '@/lib/open';
+import { MineRow, OtherRow, useItemActions } from './items';
+
+/**
+ * "Offen", the chat's first entry: what waits on me and what others hold,
+ * across all projects. Acting on an item makes it disappear.
+ */
+export function Offen({ items, me, projects }: { items: readonly BallItem[]; me: Actor; projects: readonly Project[] }) {
+  const { mine, others } = split(items, me);
+  const { run, toast } = useItemActions();
+  return (
+    <section aria-labelledby="offen-title" className="surface flex min-w-0 flex-col">
+      <header className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-3.5">
+        <h1 id="offen-title" className="m-0 text-[19px] font-[650]">
+          Offen
+        </h1>
+        <span className="text-[13px] text-muted-foreground">alle Projekte</span>
+        <span className="flex-1" />
+        {toast}
+      </header>
+      <div className="flex flex-wrap items-start gap-4 px-3 pb-4 pt-3">
+        <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-0.5">
+          <h2 id="mine-title" className="m-0 flex items-center gap-2 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
+            Bei mir
+            <Badge tone="count" className="text-[11px]">
+              {mine.length}
+            </Badge>
+          </h2>
+          {mine.length === 0 ? (
+            <p className="m-0 px-2 py-2.5 text-sm text-muted-foreground">Nichts bei dir.</p>
+          ) : (
+            <ul aria-labelledby="mine-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {mine.map((item) => (
+                <MineRow key={item.id} item={item} projects={projects} run={run} />
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-0.5">
+          <h2 id="others-title" className="m-0 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
+            Bei anderen · {others.length}
+          </h2>
+          <ul aria-labelledby="others-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
+            {others.map((item) => (
+              <OtherRow key={item.id} item={item} projects={projects} />
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -11,20 +11,18 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 
-export type Section = 'home' | 'chat' | 'apps' | 'verwaltung';
+export type Section = 'chat' | 'projekte' | 'verwaltung';
 
 const CORE: readonly { id: Section; label: string; icon: IconName; href: string }[] = [
-  { id: 'home', label: 'Home', icon: 'home', href: to('') },
   { id: 'chat', label: 'Chat', icon: 'chat', href: to('chat') },
-  { id: 'apps', label: 'Apps', icon: 'apps', href: to('apps') },
+  { id: 'projekte', label: 'Projekte', icon: 'apps', href: to('projekte') },
 ];
 
-/** Top navigation: Home · Chat · Apps, "Frag den Agenten", the gear for Verwaltung. */
-export function Nav({ active, admin = true }: { active: Section; admin?: boolean }) {
+/** Top navigation: Chat · Projekte, search or ask the agent, the gear for Verwaltung. On a phone it collapses to icons. */
+export function Nav({ active }: { active: Section }) {
   const me = useLoad((s) => s.me());
   const ball = useLoad((s) => s.ball(), 'ball');
   const costs = useLoad((s) => s.costs());
@@ -46,20 +44,20 @@ export function Nav({ active, admin = true }: { active: Section; admin?: boolean
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (question.trim() === '') return;
-    navigate(to('chat', { frage: question.trim() }));
+    navigate(to('chat/dm-dev-agent', { frage: question.trim() }));
     setQuestion('');
   };
 
   return (
     <nav
       aria-label="Hauptnavigation"
-      className="relative z-20 flex min-h-16 w-full flex-wrap items-center gap-1 border-b border-border bg-card px-6 py-2"
+      className="relative z-20 flex min-h-14 w-full items-center gap-1 border-b border-border bg-card px-3 py-2 md:min-h-16 md:px-6"
     >
       <a href={to('')} className="inline-flex items-center gap-2.5 pr-4 no-underline">
         <span className="flex size-[30px] items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
           <Icon name="logo" size={18} strokeWidth={2.4} />
         </span>
-        <span className="text-base font-[650] tracking-tight">loopfactory</span>
+        <span className="text-base font-[650] tracking-tight max-sm:sr-only">loopfactory</span>
       </a>
       {CORE.map((link) => {
         const current = link.id === active;
@@ -74,8 +72,8 @@ export function Nav({ active, admin = true }: { active: Section; admin?: boolean
             )}
           >
             <Icon name={link.icon} />
-            {link.label}
-            {link.id === 'home' && mine > 0 && (
+            <span className="max-sm:sr-only">{link.label}</span>
+            {link.id === 'chat' && mine > 0 && (
               <Badge tone="count" className="px-[5px] py-0 text-[11px]" title="Bei mir: du hast den Ball">
                 {mine}
               </Badge>
@@ -84,15 +82,15 @@ export function Nav({ active, admin = true }: { active: Section; admin?: boolean
         );
       })}
       <span className="flex-1" />
-      <form role="search" onSubmit={submit} className="min-w-40 flex-[0_1_280px]">
+      <form role="search" onSubmit={submit} className="min-w-40 flex-[0_1_280px] max-md:hidden">
         <label className="flex min-h-10 items-center gap-2 rounded-full bg-muted pl-3 pr-1.5 text-sm text-muted-foreground">
-          <Icon name="sparkle" />
-          <span className="sr-only">Frag den Agenten</span>
+          <Icon name="search" />
+          <span className="sr-only">Suchen oder Agent fragen</span>
           <input
             ref={ask}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
-            placeholder="Frag den Agenten"
+            placeholder="Suchen oder Agent fragen"
             className="min-w-0 flex-1 border-0 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
           />
           <kbd className="rounded-md bg-card px-1.5 py-0.5 text-[11px] font-bold" aria-hidden="true">
@@ -112,7 +110,7 @@ export function Nav({ active, admin = true }: { active: Section; admin?: boolean
           <Icon name="gear" size={18} />
           <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-2 rounded-full bg-warn shadow-[0_0_0_2px_var(--card)]" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-70">
+        <DropdownMenuContent align="end" className="w-64">
           <DropdownMenuLabel>Verwaltung</DropdownMenuLabel>
           <DropdownMenuItem asChild>
             <a href={to('verwaltung/kosten')}>
@@ -134,23 +132,11 @@ export function Nav({ active, admin = true }: { active: Section; admin?: boolean
             <a href={to('verwaltung/team')}>
               <Icon name="team" />
               <span className="flex-1">Team &amp; Zugriff</span>
-              <Badge tone="warn" title="3 Rechte seit 60 Tagen ungenutzt">
-                3
+              <Badge tone="warn" title="1 Recht seit 60 Tagen ungenutzt">
+                1
               </Badge>
             </a>
           </DropdownMenuItem>
-          {admin && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <a href={to('verwaltung/plattform')} title="Knoten, Cluster, Flux · nur Plattform-Admins">
-                  <Icon name="server" />
-                  <span className="flex-1">Plattform</span>
-                  <Badge tone="line">Admin</Badge>
-                </a>
-              </DropdownMenuItem>
-            </>
-          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {me && <Avatar actor={me} size="lg" className="ml-1.5" />}

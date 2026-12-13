@@ -11,7 +11,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { App, BallItem, Environment, Version } from '@/data/contracts';
+import type { BallItem, Environment, Project, Version } from '@/data/contracts';
 import { useLoad } from '@/data/source';
 import { ago, endsIn, minutesUntil } from '@/lib/time';
 import { cn } from '@/lib/utils';
@@ -34,13 +34,13 @@ export function isAppTab(tab: string): tab is AppTab {
 }
 
 function tabHref(appId: string, tab: AppTab, version: string): string {
-  const path = tab === 'ueberblick' ? `apps/${appId}` : `apps/${appId}/${tab}`;
+  const path = tab === 'ueberblick' ? `projekte/${appId}` : `projekte/${appId}/${tab}`;
   return to(path, version === 'main' ? {} : { fassung: version });
 }
 
 /** One app's workshop: the header with "Fassung ▾" and tabs, then the tab. */
 export function AppScreen({ appId, tab, route }: { appId: string; tab: AppTab; route: Route }) {
-  const app = useLoad((s) => s.app(appId), appId);
+  const app = useLoad((s) => s.project(appId), appId);
   const versions = useLoad((s) => s.versions(appId), appId);
   const ball = useLoad((s) => s.ball(), 'ball');
   const version = route.query.get('fassung') ?? 'main';
@@ -49,7 +49,7 @@ export function AppScreen({ appId, tab, route }: { appId: string; tab: AppTab; r
     <main className="mx-auto box-border flex max-w-[1360px] flex-col gap-5 px-8 pb-14 pt-6">
       <AppHeader app={app} tab={tab} version={version} versions={versions ?? []} open={openFor(ball, app.id)} />
       {tab === 'ueberblick' ? (
-        <Overview app={app} open={(ball ?? []).filter((item) => item.appId === app.id)} />
+        <Overview app={app} open={(ball ?? []).filter((item) => item.projectIds.includes(app.id))} />
       ) : (
         <Stub title={TABS.find((t) => t.id === tab)?.label ?? tab} headingLevel={2}>
           Folgt der Fassung <code className="font-mono text-[13px]">{version}</code>.
@@ -59,13 +59,13 @@ export function AppScreen({ appId, tab, route }: { appId: string; tab: AppTab; r
   );
 }
 
-function AppHeader({ app, tab, version, versions, open }: { app: App; tab: AppTab; version: string; versions: readonly Version[]; open: number }) {
+function AppHeader({ app, tab, version, versions, open }: { app: Project; tab: AppTab; version: string; versions: readonly Version[]; open: number }) {
   const current = versions.find((v) => v.name === version);
   return (
     <header className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2.5">
         <Button variant="surface" size="icon" asChild>
-          <a href={to('apps')} aria-label="Zurück zu Apps" title="Alle Apps">
+          <a href={to('projekte')} aria-label="Zurück zu Projekte" title="Alle Projekte">
             <Icon name="back" strokeWidth={2.2} />
           </a>
         </Button>
@@ -103,7 +103,7 @@ function AppHeader({ app, tab, version, versions, open }: { app: App; tab: AppTa
         </DropdownMenu>
         {open > 0 && (
           <Button variant="default" className="rounded-full" asChild>
-            <a href={to('', { app: app.id })} title={`Offen in Home, gefiltert auf ${app.name}`}>
+            <a href={to(`chat/${app.channelId}`)} title={`Offen im Chat, gefiltert auf ${app.name}`}>
               {open} offen →
             </a>
           </Button>
@@ -148,7 +148,7 @@ function AppHeader({ app, tab, version, versions, open }: { app: App; tab: AppTa
   );
 }
 
-function Overview({ app, open }: { app: App; open: readonly BallItem[] }) {
+function Overview({ app, open }: { app: Project; open: readonly BallItem[] }) {
   const sandboxes = app.environments.filter((e) => e.kind === 'sandbox');
   const stages = [sandboxes, app.environments.filter((e) => e.kind === 'dev'), app.environments.filter((e) => e.kind === 'prod')].filter(
     (group) => group.length > 0,
@@ -210,7 +210,7 @@ function Overview({ app, open }: { app: App; open: readonly BallItem[] }) {
           </h2>
           {open.length === 0 && <p className="m-0 text-sm text-muted-foreground">Nichts offen.</p>}
           {open.map((item) => (
-            <a key={item.id} href={to('', { app: app.id })} className="flex min-h-10 items-center gap-2.5 text-sm font-semibold no-underline">
+            <a key={item.id} href={to(`chat/${app.channelId}`)} className="flex min-h-10 items-center gap-2.5 text-sm font-semibold no-underline">
               <Badge tone={item.tag.tone}>{item.tag.text}</Badge>
               <span className="flex-1">{item.title}</span>
             </a>

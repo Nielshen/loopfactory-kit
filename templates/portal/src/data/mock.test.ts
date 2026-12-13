@@ -1,32 +1,69 @@
 import { expect, test } from 'bun:test';
 import { createMockSource } from './mock';
 
-test('environments run from sandboxes to dev to prod', async () => {
-  const order = { sandbox: 0, dev: 1, prod: 2 };
-  for (const app of await createMockSource().apps()) {
-    const ranks = app.environments.map((e) => order[e.kind]);
-    expect(ranks).toEqual([...ranks].sort());
-    expect(app.environments.filter((e) => e.kind === 'prod')).toHaveLength(1);
+test('the platform comes first, then the apps; each has one prod and its own channel', async () => {
+  const source = createMockSource();
+  const projects = await source.projects();
+  expect(projects[0]?.kind).toBe('platform');
+  const channels = new Set((await source.channels()).map((c) => c.id));
+  for (const project of projects) {
+    expect(project.environments.filter((e) => e.kind === 'prod')).toHaveLength(1);
+    expect(channels.has(project.channelId)).toBe(true);
   }
 });
 
-test('every ball item belongs to a known app or to the console', async () => {
+test('every open item belongs to known projects and points at a known channel', async () => {
   const source = createMockSource();
-  const ids = new Set((await source.apps()).map((a) => a.id));
+  const ids = new Set((await source.projects()).map((p) => p.id));
+  const channels = new Set((await source.channels()).map((c) => c.id));
   for (const item of await source.ball()) {
-    expect(item.appId === null || ids.has(item.appId)).toBe(true);
+    for (const id of item.projectIds) expect(ids.has(id)).toBe(true);
+    if (item.anchor) expect(channels.has(item.anchor.channelId)).toBe(true);
   }
 });
 
 test('acting closes an item and reopen brings it back', async () => {
   const source = createMockSource();
-  await source.act('b1', 'done');
-  expect((await source.ball()).some((item) => item.id === 'b1')).toBe(false);
-  await source.reopen('b1');
-  expect((await source.ball()).some((item) => item.id === 'b1')).toBe(true);
+  await source.act('i-k8s', 'done');
+  expect((await source.ball()).some((item) => item.id === 'i-k8s')).toBe(false);
+  await source.reopen('i-k8s');
+  expect((await source.ball()).some((item) => item.id === 'i-k8s')).toBe(true);
+});
+
+test('choosing in Offen answers the message, and answering the message closes the item', async () => {
+  const source = createMockSource();
+  await source.act('i-adr', 'choose', 'b');
+  const adr = (await source.messages('mara-b2b')).find((m) => m.id === 'm-adr');
+  expect(adr?.response).toBe('b');
+
+  await source.respond('m-checkout', 'issue');
+  expect((await source.ball()).some((item) => item.id === 'i-checkout')).toBe(false);
+  await source.respond('m-checkout', null);
+  expect((await source.ball()).some((item) => item.id === 'i-checkout')).toBe(true);
+});
+
+test('one finding across several projects is one item, shown in each project channel', async () => {
+  const source = createMockSource();
+  const cve = (await source.ball()).filter((item) => item.title.startsWith('CVE-2026-31337'));
+  expect(cve).toHaveLength(1);
+  expect(cve[0]?.projectIds).toEqual(['mara-b2b', 'shop', 'lager']);
+  await source.act('i-cve', 'choose', 'a');
+  for (const channel of ['mara-b2b', 'shop', 'lager']) {
+    const card = (await source.messages(channel)).find((m) => m.kind === 'security');
+    expect(card?.kind === 'security' && card.state.text).toBe('Update heute 18:00');
+  }
+});
+
+test('sending the draft answers the mention', async () => {
+  const source = createMockSource();
+  const draft = await source.draft('mara-b2b');
+  await source.send('mara-b2b', { text: draft.text, as: 'me', aiAssisted: true, sources: draft.sources });
+  expect((await source.ball()).some((item) => item.id === 'i-jonas')).toBe(false);
+  const last = (await source.messages('mara-b2b')).at(-1);
+  expect(last?.kind === 'text' && last.aiAssisted).toBe(true);
 });
 
 test('only fictitious .test domains', async () => {
-  const urls = (await createMockSource().apps()).flatMap((a) => [...a.links.map((l) => l.url), ...a.environments.map((e) => e.url)]);
-  for (const url of urls) expect(new URL(url).hostname).toMatch(/\.test$|^nordwerk\.test$/);
+  const urls = (await createMockSource().projects()).flatMap((p) => [...p.links.map((l) => l.url), ...p.environments.map((e) => e.url)]);
+  for (const url of urls) expect(new URL(url).hostname).toMatch(/\.test$/);
 });

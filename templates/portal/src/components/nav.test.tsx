@@ -1,35 +1,43 @@
 import { describe, expect, test } from 'bun:test';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderConsole } from '../../test/render';
 
 describe('Navigation', () => {
-  test('has Home · Chat · Apps and marks the current one', async () => {
-    renderConsole('#/apps');
+  test('has Chat · Projekte, no Home, and marks the current one', async () => {
+    renderConsole('#/projekte');
     const nav = await screen.findByRole('navigation', { name: 'Hauptnavigation' });
-    const links = ['Home', 'Chat', 'Apps'].map((name) => screen.getByRole('link', { name: new RegExp(`^${name}`) }));
+    const links = ['Chat', 'Projekte'].map((name) => screen.getByRole('link', { name: new RegExp(`^${name}`) }));
     expect(links.every((link) => nav.contains(link))).toBe(true);
-    expect(screen.getByRole('link', { name: /^Apps/ }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('link', { name: /^Home/ })).toBeNull();
+    expect(screen.getByRole('link', { name: /^Projekte/ }).getAttribute('aria-current')).toBe('page');
   });
 
-  test('the gear opens Verwaltung', async () => {
-    const user = userEvent.setup();
+  test('the console starts in Chat', async () => {
     renderConsole('#/');
+    await waitFor(() => expect(window.location.hash).toBe('#/chat'));
+    expect(await screen.findByRole('heading', { name: 'Offen', level: 1 })).toBeTruthy();
+  });
+
+  test('the gear opens Verwaltung with Kosten, Secrets and Team & Zugriff', async () => {
+    const user = userEvent.setup();
+    renderConsole('#/chat');
     await user.click(await screen.findByRole('button', { name: 'Verwaltung' }));
-    for (const name of [/Kosten/, /Secrets/, /Team & Zugriff/, /Plattform/]) {
+    for (const name of [/Kosten/, /Secrets/, /Team & Zugriff/]) {
       expect(await screen.findByRole('menuitem', { name })).toBeTruthy();
     }
+    expect(screen.queryByRole('menuitem', { name: /Plattform/ })).toBeNull();
   });
 
-  test('asking the agent opens Chat with the question', async () => {
+  test('asking the agent opens its direct chat with the question', async () => {
     const user = userEvent.setup();
-    renderConsole('#/');
-    await user.type(await screen.findByRole('textbox', { name: 'Frag den Agenten' }), 'Was kostet lager?{Enter}');
-    expect(await screen.findByText(/Was kostet lager\?/)).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Chat' })).toBeTruthy();
+    renderConsole('#/chat');
+    await user.type(await screen.findByRole('textbox', { name: 'Suchen oder Agent fragen' }), 'Was kostet lager?{Enter}');
+    expect(await screen.findByRole('heading', { name: 'dev-agent', level: 1 })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Nachricht an dev-agent' }) as HTMLInputElement).value).toBe('Was kostet lager?');
   });
 
-  test('Chat and the Verwaltung pages are stubs for now', async () => {
+  test('the Verwaltung pages are stubs for now', async () => {
     renderConsole('#/verwaltung/team');
     expect(await screen.findByRole('heading', { name: 'Team & Zugriff' })).toBeTruthy();
   });

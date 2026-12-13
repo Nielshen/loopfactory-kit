@@ -30,6 +30,7 @@ customer can do.
 | `packages/constructs` | typed capability resources for cdk8s (placeholder) |
 | `templates/` | templates and examples to copy |
 | `codemods/` | one codemod per breaking change |
+| `site/` | the landing page: static `index.html`, `tokens.css` and a favicon, no build step |
 
 ## Develop
 

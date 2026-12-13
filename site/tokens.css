@@ -1,0 +1,149 @@
+/*
+ * Loopfactory design tokens (shared by the console, the kit site and the harness site).
+ * Variable names follow shadcn/ui; --ok, --warn, --bad, --info and --agent are Loopfactory state tokens.
+ * Light is the default. Dark applies with prefers-color-scheme: dark, or with class="dark" on <html>.
+ * class="light" on <html> forces light even when the system prefers dark.
+ * System font stacks only: no web fonts, no external URLs.
+ */
+:root {
+  --radius: 10px;
+  --radius-card: 18px;
+  --radius-chip: 6px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-12: 48px;
+  --target-min: 44px;
+  --control-h: 40px;
+  --border-w: 1px;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-heading: var(--font-sans);
+  --font-weight-heading: 650;
+  --text-xs: 13px;   /* caption, badges */
+  --text-sm: 14px;   /* labels, buttons, nav */
+  --text-base: 15px; /* body */
+  --text-lg: 17px;   /* card titles, lead */
+  --text-xl: 19px;   /* small headings */
+  --text-2xl: 22px;  /* section headings */
+  --text-3xl: 36px;  /* page titles */
+  --text-4xl: 40px;  /* hero */
+}
+
+:root {
+  color-scheme: light;
+  --background: #f3f5f2;
+  --foreground: #17201d;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: #2c6e5f;
+  --primary-foreground: #ffffff;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --muted: #e9eeea;
+  --muted-foreground: #56625c;
+  --accent: #dcebe5;
+  --accent-foreground: #2c6e5f;
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
+  --border: #dde4df;
+  --input: var(--border);
+  --ring: #2c6e5f;
+  --ok: #2b7348;
+  --ok-soft: #e0f0e5;
+  --warn: #8f5500;
+  --warn-soft: #fbeacf;
+  --bad: #b3261e;
+  --bad-soft: #fbe1de;
+  --info: #2f5f86;
+  --info-soft: #e1ebf4;
+  --agent: var(--primary);
+  --agent-soft: var(--accent);
+  --agent-tint: #f5faf7;
+  --agent-ring: #2c6e5f33;
+  --shadow-card: 0 1px 2px rgba(23, 32, 29, 0.04), 0 6px 20px rgba(23, 32, 29, 0.05);
+  --shadow-selected: 0 0 0 2px #2c6e5f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+    --background: #101513;
+    --foreground: #e7ede9;
+    --card: #19201d;
+    --card-foreground: var(--foreground);
+    --popover: var(--card);
+    --popover-foreground: var(--foreground);
+    --primary: #7cc4ae;
+    --primary-foreground: #0c1a15;
+    --secondary: var(--muted);
+    --secondary-foreground: var(--foreground);
+    --muted: #232c28;
+    --muted-foreground: #9daaa3;
+    --accent: #1d3832;
+    --accent-foreground: #7cc4ae;
+    --destructive: #f2928a;
+    --destructive-foreground: #2a0e0c;
+    --border: #2c3631;
+    --input: var(--border);
+    --ring: #7cc4ae;
+    --ok: #7fcf9b;
+    --ok-soft: #1b3325;
+    --warn: #f0b567;
+    --warn-soft: #3a2b15;
+    --bad: #f2928a;
+    --bad-soft: #3c1f1d;
+    --info: #8db8dd;
+    --info-soft: #1a2833;
+    --agent: var(--primary);
+    --agent-soft: var(--accent);
+    --agent-tint: #16221e;
+    --agent-ring: #7cc4ae40;
+    --shadow-card: none;
+    --shadow-selected: 0 0 0 2px #7cc4ae;
+  }
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #101513;
+  --foreground: #e7ede9;
+  --card: #19201d;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: #7cc4ae;
+  --primary-foreground: #0c1a15;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --muted: #232c28;
+  --muted-foreground: #9daaa3;
+  --accent: #1d3832;
+  --accent-foreground: #7cc4ae;
+  --destructive: #f2928a;
+  --destructive-foreground: #2a0e0c;
+  --border: #2c3631;
+  --input: var(--border);
+  --ring: #7cc4ae;
+  --ok: #7fcf9b;
+  --ok-soft: #1b3325;
+  --warn: #f0b567;
+  --warn-soft: #3a2b15;
+  --bad: #f2928a;
+  --bad-soft: #3c1f1d;
+  --info: #8db8dd;
+  --info-soft: #1a2833;
+  --agent: var(--primary);
+  --agent-soft: var(--accent);
+  --agent-tint: #16221e;
+  --agent-ring: #7cc4ae40;
+  --shadow-card: none;
+  --shadow-selected: 0 0 0 2px #7cc4ae;
+}

@@ -1,0 +1,47 @@
+# Loopfactory kit
+
+Building blocks for apps on the Loopfactory platform, an agents-first
+developer platform: a few small, versioned packages for the contracts that
+must stay stable across customers, plus templates and examples that agents
+copy and adapt. Status: **pre-release**, nothing is stable yet.
+
+## Design rule
+
+The kit must never box in the agents that build with it, nor limit what each
+customer can do.
+
+- **Packages hold only small, stable primitives:** types and contracts (the
+  extension contract, ball events, capabilities), thin clients and the
+  design tokens. No frameworks, no hidden magic, no opinionated flows, few
+  dependencies.
+- **Anything opinionated ships as a template or example** (pages, flows,
+  starters, the standard console modules). The agent copies and adapts it,
+  and the customer owns the copy.
+- **Every package is optional and replaceable.** Nothing requires another,
+  and a customer can use none.
+- **A new package needs a reason:** a contract that must stay compatible
+  across customers, or something security-relevant.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `packages/sdk` | contracts and thin clients (placeholder) |
+| `packages/constructs` | typed capability resources for cdk8s (placeholder) |
+| `templates/` | templates and examples to copy |
+| `codemods/` | one codemod per breaking change |
+
+## Develop
+
+```sh
+bun install
+bun run check   # typecheck, lint, tests
+```
+
+## Licence
+
+Source available under FSL-1.1-ALv2 ([LICENSE.md](LICENSE.md)): use, modify and run it,
+including commercially for your own business; not for a competing product or
+resale; each version becomes Apache-2.0 two years after its release.
+
+Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).

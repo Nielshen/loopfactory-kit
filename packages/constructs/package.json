@@ -1,0 +1,18 @@
+{
+  "name": "@loopfactory/constructs",
+  "version": "0.0.0",
+  "description": "Typed descriptions of an app's capabilities as Kubernetes resources for the Loopfactory platform (cdk8s).",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/constructs"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ]
+}

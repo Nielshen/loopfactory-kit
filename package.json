@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint --deny-warnings packages codemods scripts",
     "test": "bun test",
-    "check": "bun run typecheck && bun run lint && bun run test"
+    "check": "bun run typecheck && bun run lint && bun run test",
+    "tokens:build": "bun packages/tokens/src/build.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

@@ -19,6 +19,10 @@
       "name": "@loopfactory/sdk",
       "version": "0.0.0",
     },
+    "packages/tokens": {
+      "name": "@loopfactory/tokens",
+      "version": "0.0.0",
+    },
   },
   "packages": {
     "@html-validate/stylish": ["@html-validate/stylish@6.2.0", "", {}, "sha512-KBuDUKbUGGQ2BE5Ld2dYB5vrs7OHga5mm5igrafdK8qySPWV0fhsV8uKfsBb6TYSMtzPrM8/7+EaZ6i15R78bQ=="],
@@ -26,6 +30,8 @@
     "@loopfactory/constructs": ["@loopfactory/constructs@workspace:packages/constructs"],
 
     "@loopfactory/sdk": ["@loopfactory/sdk@workspace:packages/sdk"],
+
+    "@loopfactory/tokens": ["@loopfactory/tokens@workspace:packages/tokens"],
 
     "@oxlint/binding-android-arm-eabi": ["@oxlint/binding-android-arm-eabi@1.97.0", "", { "os": "android", "cpu": "arm" }, "sha512-5uklqjkask/3kyCF7I3rVFm2BcjaytqwDIjGRU1uuW3FrpC5/xrXcY5hsrT8fIfr4IihBU2JBUkVn3fGFDtSTg=="],
 

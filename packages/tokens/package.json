@@ -1,0 +1,22 @@
+{
+  "name": "@loopfactory/tokens",
+  "version": "0.0.0",
+  "description": "Loopfactory design tokens (colour direction Loop-Teal) as CSS custom properties, JSON and a typed TS export, with shadcn/ui variable names.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/tokens"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.css": "./tokens.css",
+    "./tokens.json": "./tokens.json"
+  },
+  "files": [
+    "src/index.ts",
+    "tokens.css",
+    "tokens.json"
+  ]
+}

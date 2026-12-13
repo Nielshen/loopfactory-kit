@@ -1,10 +1,12 @@
 /*
- * Loopfactory design tokens (shared by the console, the kit site and the harness site).
+ * Loopfactory design tokens, colour direction "Loop-Teal".
+ * Generated from packages/tokens/src/index.ts by `bun run tokens:build`: do not edit by hand.
  * Variable names follow shadcn/ui; --ok, --warn, --bad, --info and --agent are Loopfactory state tokens.
- * Light is the default. Dark applies with prefers-color-scheme: dark, or with class="dark" on <html>.
+ * Light is the default. Dark applies with prefers-color-scheme: dark, or with class="dark".
  * class="light" on <html> forces light even when the system prefers dark.
  * System font stacks only: no web fonts, no external URLs.
  */
+
 :root {
   --radius: 10px;
   --radius-card: 18px;
@@ -25,14 +27,14 @@
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --font-heading: var(--font-sans);
   --font-weight-heading: 650;
-  --text-xs: 13px;   /* caption, badges */
-  --text-sm: 14px;   /* labels, buttons, nav */
-  --text-base: 15px; /* body */
-  --text-lg: 17px;   /* card titles, lead */
-  --text-xl: 19px;   /* small headings */
-  --text-2xl: 22px;  /* section headings */
-  --text-3xl: 36px;  /* page titles */
-  --text-4xl: 40px;  /* hero */
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 15px;
+  --text-lg: 17px;
+  --text-xl: 19px;
+  --text-2xl: 22px;
+  --text-3xl: 36px;
+  --text-4xl: 40px;
 }
 
 :root {

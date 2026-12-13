@@ -303,6 +303,128 @@ export interface Version {
   readonly author: Actor;
 }
 
+export type Severity = 'critical' | 'high' | 'medium' | 'low';
+
+/** The project tab Überblick beyond environments: the Sicherheit tile and, for the platform, its updates. */
+export interface Overview {
+  readonly security: { readonly critical: number; readonly high: number; readonly headline: string; readonly detail: string };
+  /** Updates waiting to roll out, such as Renovate's for the platform. */
+  readonly updates: readonly { readonly name: string; readonly from: string; readonly to: string; readonly kind: string; readonly state: Tag }[];
+}
+
+export interface AlertEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly health: Health;
+  /** Still open; closed alerts stay as history. */
+  readonly open: boolean;
+  readonly response?: string;
+  readonly anchor: Anchor;
+}
+
+/** Runtime health only: metrics and alerts. */
+export interface Monitoring {
+  readonly env: string;
+  readonly metrics: readonly Metric[];
+  readonly alerts: readonly AlertEntry[];
+  readonly links: readonly Link[];
+}
+
+export interface Finding {
+  readonly id: string;
+  readonly title: string;
+  readonly severity: Severity;
+  /** One finding, every affected project. */
+  readonly projectIds: readonly string[];
+  readonly state: Tag;
+  readonly live?: boolean;
+  readonly link: Link;
+}
+
+/** A secret as metadata: never its value. */
+export interface SecretInfo {
+  readonly name: string;
+  readonly env: string;
+  readonly age: string;
+  readonly rotated: string;
+  readonly expiresSoon: boolean;
+  readonly usedBy: string;
+  readonly projectId: string;
+}
+
+export interface AuditEntry {
+  readonly id: string;
+  readonly at: string;
+  readonly actor: Actor;
+  readonly text: string;
+  readonly projectIds: readonly string[];
+}
+
+/** The Sicherheit tab: findings, policies, images, secrets, access and the audit log. */
+export interface SecurityReport {
+  readonly counts: Readonly<Record<Severity, number>>;
+  readonly findings: readonly Finding[];
+  readonly policies: readonly { readonly text: string; readonly projectId: string }[];
+  readonly sbomAt: string;
+  readonly images: readonly { readonly name: string; readonly tag: string; readonly signed: boolean; readonly sbom: boolean; readonly projectId: string }[];
+  readonly secrets: readonly SecretInfo[];
+  readonly access: readonly { readonly actor: Actor; readonly role: string; readonly warn: boolean; readonly projectIds: readonly string[] }[];
+  readonly elevations: readonly { readonly text: string; readonly left: string; readonly projectId: string }[];
+  readonly breakGlass: readonly { readonly text: string; readonly when: string; readonly projectId: string }[];
+  readonly audit: readonly AuditEntry[];
+}
+
+/** A run of text in a doc: plain, marked by a comment, or a tracked change. */
+export type DocRun =
+  | { readonly text: string }
+  | { readonly mark: string; readonly commentId: string }
+  | { readonly ins: string; readonly changeId: string }
+  | { readonly del: string; readonly changeId: string };
+
+export interface DocBlock {
+  readonly kind: 'h2' | 'h3' | 'p';
+  readonly runs: readonly DocRun[];
+}
+
+/** A margin comment, a question or a tracked change; each lives on in the chat. */
+export interface DocComment {
+  readonly id: string;
+  readonly kind: 'comment' | 'question' | 'change';
+  readonly author: Actor;
+  readonly at: string;
+  readonly text: string;
+  readonly meta: string;
+  /** For a change: "accept" or "reject" once decided. */
+  readonly response?: string;
+  readonly anchor: Anchor;
+}
+
+export interface DocPage {
+  readonly path: string;
+  readonly title: string;
+  /** Other docs of the project, for the file bar. */
+  readonly files: readonly string[];
+  readonly blocks: readonly DocBlock[];
+  readonly comments: readonly DocComment[];
+}
+
+/** One service in the architecture, compared with main. */
+export interface ArchNode {
+  readonly name: string;
+  readonly detail: string;
+  readonly health?: Health;
+  readonly change: 'new' | 'changed' | 'same';
+}
+
+export interface GalleryItem {
+  readonly id: string;
+  readonly kind: 'presentation' | 'video' | 'image';
+  readonly title: string;
+  readonly tags: readonly Tag[];
+  readonly url: string;
+}
+
 /** Where the console gets its data. Every call is async so a remote source fits. */
 export interface ConsoleSource {
   me(): Promise<Actor>;
@@ -323,4 +445,11 @@ export interface ConsoleSource {
   projects(): Promise<readonly Project[]>;
   project(id: string): Promise<Project | undefined>;
   versions(projectId: string): Promise<readonly Version[]>;
+  overview(projectId: string): Promise<Overview>;
+  monitoring(projectId: string): Promise<Monitoring>;
+  /** For the platform: every project, for audits. */
+  security(projectId: string): Promise<SecurityReport>;
+  doc(projectId: string, version: string): Promise<DocPage | undefined>;
+  architecture(projectId: string, version: string): Promise<readonly ArchNode[]>;
+  gallery(projectId: string): Promise<readonly GalleryItem[]>;
 }

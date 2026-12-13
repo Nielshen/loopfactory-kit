@@ -3,13 +3,13 @@ import { Monogram, StatusDot } from '@/components/people';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import type { App, BallItem, Tone } from '@/data/contracts';
+import type { BallItem, Project, Tone } from '@/data/contracts';
 import { useLoad } from '@/data/source';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
 
 /** How far prod is from dev, as the Apps list shows it. */
-export function prodState(app: App): { text: string; tone: Tone } {
+export function prodState(app: Project): { text: string; tone: Tone } {
   const prod = app.environments.find((e) => e.kind === 'prod');
   if (prod === undefined) return { text: 'keine', tone: 'neutral' };
   if (prod.health === 'bad') return { text: 'Störung', tone: 'bad' };
@@ -17,8 +17,8 @@ export function prodState(app: App): { text: string; tone: Tone } {
   return { text: 'auf Stand', tone: 'ok' };
 }
 
-export function openFor(ball: readonly BallItem[] | undefined, appId: string): number {
-  return ball?.filter((item) => item.appId === appId).length ?? 0;
+export function openFor(ball: readonly BallItem[] | undefined, projectId: string): number {
+  return ball?.filter((item) => item.projectIds.includes(projectId)).length ?? 0;
 }
 
 const TONE_TILE: Record<Tone, string> = {
@@ -45,14 +45,14 @@ export function JumpLink({ label, url, title }: { label: string; url: string; ti
   );
 }
 
-/** Apps: one card per app with its way from sandboxes to prod. */
+/** Projekte: one card per project with its way from sandboxes to prod. */
 export function Apps() {
-  const apps = useLoad((s) => s.apps());
+  const apps = useLoad((s) => s.projects());
   const ball = useLoad((s) => s.ball(), 'ball');
   return (
     <main className="mx-auto box-border flex max-w-[1360px] flex-col gap-4 px-8 pb-14 pt-6">
       <div className="flex flex-wrap items-center gap-2.5">
-        <h1 className="m-0 text-[28px] font-[650] tracking-tight">Apps</h1>
+        <h1 className="m-0 text-[28px] font-[650] tracking-tight">Projekte</h1>
         {apps && <Badge className="text-[13px]">{apps.length}</Badge>}
         <span className="flex-1" />
         <Button variant="default" title="Der dev-agent legt Repo, Umgebungen und Docs an">
@@ -70,14 +70,14 @@ export function Apps() {
               <div className="flex items-center gap-2.5">
                 <Monogram name={app.name} size="lg" />
                 <h2 id={`app-${app.id}`} className="m-0 text-lg font-[650]">
-                  <a href={to(`apps/${app.id}`)} className="no-underline hover:underline">
+                  <a href={to(`projekte/${app.id}`)} className="no-underline hover:underline">
                     {app.name}
                   </a>
                 </h2>
                 <StatusDot health={app.health} label={app.healthText} />
                 <span className="flex-1" />
                 {open > 0 && (
-                  <a href={to('', { app: app.id })} title="Offen in Home" className="no-underline">
+                  <a href={to(`chat/${app.channelId}`)} title="Offen im Chat" className="no-underline">
                     <Badge tone="count">{open} offen</Badge>
                   </a>
                 )}
@@ -101,11 +101,6 @@ export function Apps() {
                   <JumpLink key={link.label} {...link} />
                 ))}
                 <span className="flex-1" />
-                {app.extension && (
-                  <Badge tone="info" title="Erweitert die Konsole">
-                    {app.extension}
-                  </Badge>
-                )}
               </div>
             </Card>
           );

@@ -3,11 +3,24 @@ import { cn } from '@/lib/utils';
 import { Badge } from './ui/badge';
 
 /** A round avatar for people, a rounded square in the agent colours for agents. */
-export function Avatar({ actor, size = 'md', className }: { actor: Actor; size?: 'sm' | 'md' | 'lg'; className?: string }) {
+export function Avatar({
+  actor,
+  size = 'md',
+  className,
+  labelled = false,
+}: {
+  actor: Actor;
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+  /** Announce it as "Agent dev-agent" or "Mensch Jonas Falk" when it is the only sign of who. */
+  labelled?: boolean;
+}) {
   const agent = actor.kind === 'agent';
+  const label = `${agent ? (actor.label ?? 'Agent') : 'Mensch'} ${actor.name}`;
   return (
     <span
-      title={actor.name}
+      title={labelled ? label : actor.name}
+      {...(labelled ? { role: 'img', 'aria-label': label } : {})}
       className={cn(
         'inline-flex flex-none items-center justify-center font-bold',
         size === 'sm' && 'size-5 text-[9px]',
@@ -27,7 +40,7 @@ export function Avatar({ actor, size = 'md', className }: { actor: Actor; size?:
 export function HolderChip({ actor, doing, live = false }: { actor: Actor; doing: string; live?: boolean }) {
   const agent = actor.kind === 'agent';
   return (
-    <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={`${agent ? 'Agent' : 'Mensch'} ${actor.name} hat den Ball`}>
+    <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={`${agent ? (actor.label ?? 'Agent') : 'Mensch'} ${actor.name} hat den Ball`}>
       <Avatar actor={actor} size="sm" className="bg-card" />
       <span className="sr-only">{actor.name}: </span>
       {doing}
@@ -42,7 +55,7 @@ export function KindBadge({ actor }: { actor: Actor }) {
   return (
     <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={`${agent ? 'Agent' : 'Mensch'}: ${actor.name}`}>
       <Avatar actor={actor} size="sm" className="bg-card" />
-      {agent ? 'Agent' : 'Mensch'}
+      {agent ? (actor.label ?? 'Agent') : 'Mensch'}
     </Badge>
   );
 }

@@ -24,3 +24,12 @@ export function endsIn(iso: string, now: number = Date.now()): string {
 export function money(amount: number, currency: string): string {
   return new Intl.NumberFormat('de-DE', { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount);
 }
+
+/** "14:05" today, "12.12." before: the time a message carries. */
+export function at(iso: string, now: number = Date.now()): string {
+  const date = new Date(iso);
+  if (new Date(now).toDateString() === date.toDateString()) {
+    return date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }
+  return `${date.getDate()}.${date.getMonth() + 1}.`;
+}

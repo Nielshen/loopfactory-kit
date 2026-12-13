@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { BallAction, ConsoleSource } from './contracts';
+import type { BallAction, ConsoleSource, Outgoing } from './contracts';
 
 interface SourceState {
   readonly source: ConsoleSource;
@@ -44,20 +44,21 @@ export function useLoad<T>(load: (source: ConsoleSource) => Promise<T>, key: str
   return state === undefined || !state.stamp.startsWith(`${key}#`) ? undefined : state.value;
 }
 
-/** Acts on a ball item, or undoes it, and reloads every view. */
-export function useBallActions() {
+/** Every write to the source; each one reloads every view. */
+export function useActions() {
   const { source, bump } = useSourceState();
-  return useMemo(
-    () => ({
-      act: async (id: string, action: BallAction) => {
-        await source.act(id, action);
+  return useMemo(() => {
+    const write =
+      <A extends unknown[]>(call: (...args: A) => Promise<void>) =>
+      async (...args: A) => {
+        await call(...args);
         bump();
-      },
-      reopen: async (id: string) => {
-        await source.reopen(id);
-        bump();
-      },
-    }),
-    [source, bump],
-  );
+      };
+    return {
+      act: write((id: string, action: BallAction, choice?: string) => source.act(id, action, choice)),
+      reopen: write((id: string) => source.reopen(id)),
+      respond: write((targetId: string, response: string | null) => source.respond(targetId, response)),
+      send: write((channelId: string, message: Outgoing) => source.send(channelId, message)),
+    };
+  }, [source, bump]);
 }

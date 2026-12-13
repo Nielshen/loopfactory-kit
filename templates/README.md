@@ -6,4 +6,6 @@ customer's repository and adapts it; from then on the customer owns the
 copy and changes it freely. Templates are examples of good practice, never
 dependencies.
 
-Empty until the first template lands.
+| Path | What |
+|---|---|
+| `portal/` | the Loopfactory console (Vite, React, Tailwind, shadcn/ui on `@loopfactory/tokens`) with mock data |

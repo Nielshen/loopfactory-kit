@@ -37,7 +37,8 @@ customer can do.
 
 ```sh
 bun install
-bun run check   # typecheck, lint, tests
+bun run check   # typecheck, lint, tests, template build
+bun run --cwd templates/portal dev   # the console template on mock data
 ```
 
 ## Licence

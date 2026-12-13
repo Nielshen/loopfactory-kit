@@ -1,9 +1,9 @@
 import { useEffect, type ReactNode } from 'react';
 import { Nav, type Section } from '@/components/nav';
 import { navigate, to, useRoute, type Route } from '@/router';
-import { AppScreen, isAppTab } from '@/screens/app';
-import { Apps } from '@/screens/apps';
 import { Chat } from '@/screens/chat/chat';
+import { Projects } from '@/screens/projects/list';
+import { isProjectTab, ProjectScreen } from '@/screens/projects/project';
 import { Stub } from '@/screens/stub';
 
 const ADMIN_PAGES: Record<string, string> = {
@@ -15,10 +15,10 @@ const ADMIN_PAGES: Record<string, string> = {
 function screen(route: Route): { section: Section; view: ReactNode } {
   const [first, second, third] = route.path;
   if (first === 'chat') return { section: 'chat', view: <Chat channelId={second} route={route} /> };
-  if (first === 'projekte' && second === undefined) return { section: 'projekte', view: <Apps /> };
+  if (first === 'projekte' && second === undefined) return { section: 'projekte', view: <Projects /> };
   if (first === 'projekte' && second !== undefined) {
     const tab = third ?? 'ueberblick';
-    if (isAppTab(tab)) return { section: 'projekte', view: <AppScreen key={second} appId={second} tab={tab} route={route} /> };
+    if (isProjectTab(tab)) return { section: 'projekte', view: <ProjectScreen key={second} projectId={second} tab={tab} route={route} /> };
   }
   if (first === 'verwaltung' && second !== undefined && second in ADMIN_PAGES) {
     return { section: 'verwaltung', view: <Stub title={ADMIN_PAGES[second] ?? second} /> };

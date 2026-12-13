@@ -41,14 +41,28 @@ bun run build
   as my message it is mine ("mit KI-Hilfe" when largely unedited), or
   "Agent antworten lassen". On a phone the sidebar folds into a channel
   picker with Offen one tap away.
-- **Projekte:** the project list (the platform first) and each
-  project's Überblick with "Fassung ▾" and the environment tiles.
-- **Stubs:** the other project tabs and the Verwaltung pages.
+- **Projekte:** the group Plattform pinned on top (the platform is a
+  project like an app: dev → prod cluster tiles, its channel `#plattform`),
+  then the apps, each with ↗ links to its channel and sites.
+- **A project** has six tabs, the same for the platform and every app, as
+  deep links `#/projekte/<id>/<tab>` that keep the "Fassung ▾":
+  **Überblick** (environments always left to right, Sandboxen → dev → prod,
+  with commit hashes; today's numbers, what is open, the Sicherheit tile;
+  for the platform its updates and apps), **Monitoring** (runtime health:
+  metrics, alerts with → Issue and "Im Chat ↗"), **Sicherheit** (findings
+  by severity, policy violations, images with SBOM and signature, secrets
+  as metadata only, access with elevations and break-glass, the audit log
+  with export; the platform's tab covers every project with a filter),
+  **Docs** (margin comments and tracked changes, each with "Im Chat ↗"),
+  **Architektur** (services compared with main) and **Galerie**.
+- **Stubs:** the Verwaltung pages; the architecture diagram and the gallery
+  previews are placeholders with the real layout and navigation.
 
 ## Data
 
 Screens read only the types in `src/data/contracts.ts` (open items,
-channels and messages, drafts, projects, environments, versions) through a
+channels and messages, drafts, projects, environments, versions and
+the project tabs) through a
 `ConsoleSource`; writes (`act`, `respond`, `send`) go through it too, so the
 source decides what an answer changes. `src/data/mock.ts` is a source over
 fictitious data; write one on NATS, Flux or the platform APIs and pass it to

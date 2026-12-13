@@ -2,12 +2,27 @@
  * A `ConsoleSource` over fictitious data; writes change it in memory. Every
  * person, company and domain is made up; domains use the reserved `.test` TLD.
  */
-import type { BallItem, ConsoleSource, CostSummary, Message, Reply } from './contracts';
+import type { AlertEntry, BallItem, ConsoleSource, CostSummary, DocRun, Message, Metric, Reply } from './contracts';
 import { ballItems, channels, CVE, drafts, messages } from './mock-chat';
 import { people } from './mock-people';
 import { projects, versions } from './mock-projects';
+import { architecture, doc, gallery, overview, security } from './mock-tabs';
 
 export { people } from './mock-people';
+
+/** Alerts that are over: they stay in Monitoring as history. */
+const PAST_ALERTS: Record<string, readonly AlertEntry[]> = {
+  'mara-b2b': [
+    { id: 'h1', title: 'DB-Verbindungen hoch', detail: 'gestern · gelöst von ops-agent', health: 'off', open: false, anchor: { channelId: 'mara-b2b' } },
+    { id: 'h2', title: 'Zertifikat läuft ab', detail: '10.12. · erneuert', health: 'off', open: false, anchor: { channelId: 'mara-b2b' } },
+  ],
+};
+
+/** Extra metrics that show why an alert fired. */
+const ALERT_METRICS: Record<string, readonly Metric[]> = {
+  'mara-b2b': [{ label: 'Freigabe-Mails p95', title: 'Laufzeit der Freigabe-Mails', value: '4 min', series: [0.12, 0.14, 0.11, 0.13, 0.4, 0.7, 0.95], alert: true }],
+  shop: [{ label: 'Checkout p95', title: 'Antwortzeit des Checkouts', value: '900 ms', series: [0.2, 0.22, 0.2, 0.3, 0.7, 0.9, 0.92], alert: true }],
+};
 
 const GENERIC_DRAFT = 'Danke, schaue ich mir heute an.';
 
@@ -131,5 +146,69 @@ export function createMockSource(now: number = Date.now()): ConsoleSource {
     projects: async () => projectList,
     project: async (id) => projectList.find((p) => p.id === id),
     versions: async (projectId) => versions(projectId),
+    overview: async (projectId) => overview(projectId),
+    monitoring: async (projectId) => {
+      const project = projectList.find((p) => p.id === projectId);
+      const channelId = project?.channelId ?? projectId;
+      const live: AlertEntry[] = base
+        .filter((m) => m.channelId === channelId && m.kind === 'alert')
+        .map(withState)
+        .flatMap((m) =>
+          m.kind === 'alert'
+            ? [
+                {
+                  id: m.id,
+                  title: m.title,
+                  detail: m.detail,
+                  health: m.severity,
+                  open: true,
+                  ...(m.response !== undefined ? { response: m.response } : {}),
+                  anchor: { channelId, messageId: m.id },
+                },
+              ]
+            : [],
+        );
+      return {
+        env: 'prod',
+        metrics: [...(project?.metrics ?? []), ...(ALERT_METRICS[projectId] ?? [])],
+        alerts: [...live, ...(PAST_ALERTS[projectId] ?? [])],
+        links: [
+          { label: 'Logs', url: `https://grafana.loop.test/logs?project=${projectId}`, title: 'Logs in Grafana' },
+          { label: 'Traces', url: `https://grafana.loop.test/traces?project=${projectId}`, title: 'Traces in Grafana' },
+        ],
+      };
+    },
+    security: async (projectId) => {
+      const report = security(projectId, now);
+      const decided = responses.get(CVE);
+      if (decided === undefined) return report;
+      return {
+        ...report,
+        findings: report.findings.map((f) => (f.id === CVE ? { ...f, state: { text: CVE_STATE[decided] ?? decided, tone: 'agent' as const } } : f)),
+      };
+    },
+    doc: async (projectId, version) => {
+      const page = doc(projectId, version, now);
+      if (page === undefined) return undefined;
+      // A decided tracked change becomes plain text: the inserted one if accepted, the removed one if not.
+      const resolve = (run: DocRun): DocRun[] => {
+        if ('ins' in run) {
+          const r = responses.get(run.changeId);
+          return r === undefined ? [run] : r === 'accept' ? [{ text: run.ins }] : [];
+        }
+        if ('del' in run) {
+          const r = responses.get(run.changeId);
+          return r === undefined ? [run] : r === 'reject' ? [{ text: run.del }] : [];
+        }
+        return [run];
+      };
+      return {
+        ...page,
+        blocks: page.blocks.map((b) => ({ ...b, runs: b.runs.flatMap(resolve) })),
+        comments: page.comments.map((c) => (responses.has(c.id) ? { ...c, response: responses.get(c.id) } : c)),
+      };
+    },
+    architecture: async (projectId, version) => architecture(projectId, version),
+    gallery: async (projectId) => gallery(projectId),
   };
 }

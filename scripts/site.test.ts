@@ -22,8 +22,15 @@ test('site/index.html is valid HTML', async () => {
   expect(messages).toEqual([]);
 });
 
-test('site/index.html loads nothing external and links only to github.com', () => {
+// The maintainer's profile is the one allowed link outside github.com.
+const AUTHOR_LINK = 'https://www.linkedin.com/in/niels-hensler';
+
+test('site/index.html loads nothing external and links only to github.com and the author', () => {
   const urls = page.match(/(?:https?:)?\/\/[^\s"'<>)]+/g) ?? [];
-  const foreign = urls.filter((url) => !url.startsWith('https://github.com/'));
+  const foreign = urls.filter(
+    (url) => !url.startsWith('https://github.com/') && url !== AUTHOR_LINK,
+  );
   expect(foreign).toEqual([]);
+  // The author link is a plain link, never a loaded resource.
+  expect(page).not.toMatch(/(?:src|href)="https:\/\/www\.linkedin\.com[^"]*"[^>]*rel="(?:stylesheet|preload|icon)"/);
 });

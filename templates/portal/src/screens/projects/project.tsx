@@ -15,22 +15,20 @@ import { cn } from '@/lib/utils';
 import { navigate, to, type Route } from '@/router';
 import { Architecture } from './architecture';
 import { Docs } from './docs';
-import { Gallery } from './gallery';
 import { JumpLink, openFor, PlatformMark } from './list';
 import { MonitoringTab } from './monitoring';
 import { Overview } from './overview';
 import { Security } from './security';
 
-export type ProjectTab = 'ueberblick' | 'monitoring' | 'sicherheit' | 'docs' | 'architektur' | 'galerie';
+export type ProjectTab = 'ueberblick' | 'monitoring' | 'sicherheit' | 'docs' | 'architektur';
 
-/** Six tabs, the same for the platform and every app. */
+/** Five tabs, the same for the platform and every app. */
 export const TABS: readonly { id: ProjectTab; label: string; icon: IconName; title: string }[] = [
   { id: 'ueberblick', label: 'Überblick', icon: 'overview', title: 'Umgebungen, Kennzahlen' },
   { id: 'monitoring', label: 'Monitoring', icon: 'monitoring', title: 'Laufzeit: Metriken, Alarme' },
   { id: 'sicherheit', label: 'Sicherheit', icon: 'shield', title: 'Funde, Richtlinien, SBOM, Secrets, Zugriff, Audit' },
-  { id: 'docs', label: 'Docs', icon: 'docs', title: 'Docs, ADRs, Kommentare am Rand' },
+  { id: 'docs', label: 'Docs', icon: 'docs', title: 'Dokumente, ADRs, RFCs, Präsentationen, Videos' },
   { id: 'architektur', label: 'Architektur', icon: 'architecture', title: 'Diagramm als Code' },
-  { id: 'galerie', label: 'Galerie', icon: 'gallery', title: 'Präsentationen, Videos, Bilder' },
 ];
 
 export function isProjectTab(tab: string): tab is ProjectTab {
@@ -65,7 +63,7 @@ function Header({ project, tab, version, versions, open }: { project: Project; t
         <span className="flex-1" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="surface" className="rounded-lg" title="Welche Fassung du siehst: Docs, Architektur und Galerie folgen ihr">
+            <Button variant="surface" className="rounded-lg" title="Welche Fassung du siehst: Docs und Architektur folgen ihr">
               <Icon name="branch" size={15} />
               <span className="font-semibold text-muted-foreground">Fassung:</span>
               <span className="font-mono text-[13px]">{version}</span>
@@ -133,7 +131,7 @@ function Header({ project, tab, version, versions, open }: { project: Project; t
   );
 }
 
-/** One project, the platform or an app: header with "Fassung ▾", the six tabs, the tab. */
+/** One project, the platform or an app: header with "Fassung ▾", the five tabs, the tab. */
 export function ProjectScreen({ projectId, tab, route }: { projectId: string; tab: ProjectTab; route: Route }) {
   const project = useLoad((s) => s.project(projectId), projectId);
   const versions = useLoad((s) => s.versions(projectId), projectId);
@@ -149,7 +147,6 @@ export function ProjectScreen({ projectId, tab, route }: { projectId: string; ta
       {tab === 'sicherheit' && <Security project={project} />}
       {tab === 'docs' && <Docs project={project} version={version} />}
       {tab === 'architektur' && <Architecture project={project} version={version} />}
-      {tab === 'galerie' && <Gallery project={project} />}
     </main>
   );
 }

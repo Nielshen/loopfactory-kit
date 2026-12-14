@@ -59,6 +59,7 @@ export function useActions() {
       reopen: write((id: string) => source.reopen(id)),
       respond: write((targetId: string, response: string | null) => source.respond(targetId, response)),
       send: write((channelId: string, message: Outgoing) => source.send(channelId, message)),
+      shareWithAll: write((projectId: string, itemId: string) => source.shareWithAll(projectId, itemId)),
     };
   }, [source, bump]);
 }

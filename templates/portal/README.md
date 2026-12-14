@@ -44,7 +44,7 @@ bun run build
 - **Projekte:** the group Plattform pinned on top (the platform is a
   project like an app: dev → prod cluster tiles, its channel `#plattform`),
   then the apps, each with ↗ links to its channel and sites.
-- **A project** has six tabs, the same for the platform and every app, as
+- **A project** has five tabs, the same for the platform and every app, as
   deep links `#/projekte/<id>/<tab>` that keep the "Fassung ▾":
   **Überblick** (environments always left to right, Sandboxen → dev → prod,
   with commit hashes; today's numbers, what is open, the Sicherheit tile;
@@ -53,17 +53,21 @@ bun run build
   by severity, policy violations, images with SBOM and signature, secrets
   as metadata only, access with elevations and break-glass, the audit log
   with export; the platform's tab covers every project with a filter),
-  **Docs** (margin comments and tracked changes, each with "Im Chat ↗"),
-  **Architektur** (services compared with main) and **Galerie**.
-- **Stubs:** the Verwaltung pages; the architecture diagram and the gallery
-  previews are placeholders with the real layout and navigation.
+  **Docs** (documents, ADRs, RFCs, presentations and videos with filter
+  chips, each with its visibility: "Nur ich", shared with named people, or
+  "Alle"; "Für alle freigeben" opens a pull request against the project's
+  repository, for a video with its manifest while the file stays in object
+  storage; the open document carries margin comments and tracked changes,
+  each with "Im Chat ↗") and **Architektur** (services compared with main).
+- **Stubs:** the Verwaltung pages; the architecture diagram and the
+  presentation and video previews are placeholders with the real layout and navigation.
 
 ## Data
 
 Screens read only the types in `src/data/contracts.ts` (open items,
 channels and messages, drafts, projects, environments, versions and
 the project tabs) through a
-`ConsoleSource`; writes (`act`, `respond`, `send`) go through it too, so the
+`ConsoleSource`; writes (`act`, `respond`, `send`, `shareWithAll`) go through it too, so the
 source decides what an answer changes. `src/data/mock.ts` is a source over
 fictitious data; write one on NATS, Flux or the platform APIs and pass it to
 `<SourceProvider>` in `src/main.tsx`.

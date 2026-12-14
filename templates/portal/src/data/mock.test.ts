@@ -67,3 +67,15 @@ test('only fictitious .test domains', async () => {
   const urls = (await createMockSource().projects()).flatMap((p) => [...p.links.map((l) => l.url), ...p.environments.map((e) => e.url)]);
   for (const url of urls) expect(new URL(url).hostname).toMatch(/\.test$/);
 });
+
+test('sharing with everyone opens a pull request; a video’s PR carries its manifest', async () => {
+  const source = createMockSource();
+  const find = async (id: string) => (await source.docs('mara-b2b', 'main')).find((item) => item.id === id);
+  expect((await find('d-grosskunden'))?.share).toBeUndefined();
+  await source.shareWithAll('mara-b2b', 'd-grosskunden');
+  expect((await find('d-grosskunden'))?.share).toEqual({ number: 143, url: 'https://git.loop.test/mara-b2b/pulls/143', state: 'open', path: 'docs/praesentationen/grosskunden.md' });
+  await source.shareWithAll('mara-b2b', 'd-flow');
+  expect((await find('d-flow'))?.share?.path).toBe('docs/videos/freigabe-flow.json');
+  await source.shareWithAll('mara-b2b', 'd-freigabe');
+  expect((await find('d-freigabe'))?.share).toBeUndefined();
+});

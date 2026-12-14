@@ -7,7 +7,7 @@ import { SourceProvider } from '@/data/source';
 import { byStage } from '@/lib/stages';
 import { Environments } from './overview';
 
-const TAB_LABELS = ['Überblick', 'Monitoring', 'Sicherheit', 'Docs', 'Architektur', 'Galerie'];
+const TAB_LABELS = ['Überblick', 'Monitoring', 'Sicherheit', 'Docs', 'Architektur'];
 const tabs = () => within(screen.getByRole('navigation', { name: 'Projekt' })).getAllByRole('link');
 
 describe('Projekte', () => {
@@ -33,7 +33,7 @@ describe('Projekte', () => {
 });
 
 describe('A project', () => {
-  test('has the same six tabs for an app and for the platform', async () => {
+  test('has the same five tabs for an app and for the platform', async () => {
     renderConsole('#/projekte/mara-b2b');
     await screen.findByRole('heading', { name: 'Mara B2B', level: 1 });
     expect(tabs().map((t) => t.textContent)).toEqual(TAB_LABELS);
@@ -129,9 +129,44 @@ describe('A project', () => {
     await waitFor(() => expect(screen.queryByText('per E-Mail', { selector: 'del' })).toBeNull());
   });
 
+  test('Docs list documents, ADRs, RFCs, presentations and videos with filter chips and visibility', async () => {
+    const user = userEvent.setup();
+    renderConsole('#/projekte/mara-b2b/docs');
+    const list = await screen.findByRole('list', { name: 'Docs' });
+    const chips = within(screen.getByRole('group', { name: 'Art filtern' }));
+    expect(chips.getAllByRole('button').map((b) => b.textContent)).toEqual(['Alle', 'Dokumente', 'ADRs', 'RFCs', 'Präsentationen', 'Videos']);
+    const row = (name: string) => within(screen.getByRole('list', { name: 'Docs' })).getByRole('listitem', { name });
+    expect(within(row('Bestellfreigabe')).getByText('Alle')).toBeTruthy();
+    expect(within(row('Versand')).getByText('Geteilt mit Jonas')).toBeTruthy();
+    expect(within(row('Für Großkunden')).getByText('Nur ich')).toBeTruthy();
+    expect(within(row('Bestellfreigabe')).getByRole('link', { name: 'Bestellfreigabe' }).getAttribute('aria-current')).toBe('page');
+    expect(within(row('Bestellfreigabe')).queryByRole('button', { name: 'Für alle freigeben' })).toBeNull();
+    expect(within(row('RFC-0003 · Sammelrechnung')).getByRole('link', { name: /PR #142 offen/ })).toBeTruthy();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(8);
+    await user.click(chips.getByRole('button', { name: 'ADRs' }));
+    expect(within(screen.getByRole('list', { name: 'Docs' })).getAllByRole('listitem')).toHaveLength(2);
+    await user.click(chips.getByRole('button', { name: 'Videos' }));
+    const video = row('Freigabe-Flow');
+    expect(within(video).getByRole('button', { name: 'Für alle freigeben' }).getAttribute('aria-describedby')).toBeTruthy();
+    expect(within(video).getByText(/Manifest/)).toBeTruthy();
+  });
+
+  test('Für alle freigeben opens a pull request against the project’s repository', async () => {
+    const user = userEvent.setup();
+    renderConsole('#/projekte/mara-b2b/docs');
+    await screen.findByRole('list', { name: 'Docs' });
+    const row = () => within(screen.getByRole('list', { name: 'Docs' })).getByRole('listitem', { name: 'Für Großkunden' });
+    expect(within(row()).getByText('öffnet einen PR gegen das Repo')).toBeTruthy();
+    await user.click(within(row()).getByRole('button', { name: 'Für alle freigeben' }));
+    const pr = await within(row()).findByRole('link', { name: /PR #143 offen/ });
+    expect(pr.getAttribute('href')).toBe('https://git.loop.test/mara-b2b/pulls/143');
+    expect(within(row()).queryByRole('button', { name: 'Für alle freigeben' })).toBeNull();
+    expect(within(row()).getByText('Nur ich')).toBeTruthy();
+  });
+
   for (const project of ['mara-b2b', 'plattform']) {
     test(`has no axe violations on any tab of ${project}`, async () => {
-      for (const tab of ['', '/monitoring', '/sicherheit', '/docs', '/architektur', '/galerie']) {
+      for (const tab of ['', '/monitoring', '/sicherheit', '/docs', '/architektur']) {
         const view = renderConsole(`#/projekte/${project}${tab}`);
         await screen.findByRole('navigation', { name: 'Projekt' });
         await waitFor(() => expect(screen.queryByText('Lädt …')).toBeNull());

@@ -1,5 +1,5 @@
-/** Fictitious content of the project tabs: security, docs, architecture, gallery, overview. */
-import type { ArchNode, DocPage, GalleryItem, Overview, SecurityReport, Severity } from './contracts';
+/** Fictitious content of the project tabs: security, docs, architecture, overview. */
+import type { ArchNode, DocItem, DocPage, Overview, SecurityReport, Severity } from './contracts';
 import { CVE } from './mock-chat';
 import { clock, people } from './mock-people';
 
@@ -118,9 +118,9 @@ export function doc(projectId: string, version: string, now: number): DocPage | 
   const { ago } = clock(now);
   const { jonas, dev } = people;
   return {
+    id: 'd-freigabe',
     path: 'docs/bestellfreigabe.md',
     title: 'Bestellfreigabe',
-    files: ['bestellfreigabe.md', 'versand.md', 'ADR-0019', 'ADR-0018'],
     blocks: [
       {
         kind: 'p',
@@ -175,17 +175,40 @@ export function architecture(projectId: string, version: string): ArchNode[] {
   ];
 }
 
-export function gallery(projectId: string): GalleryItem[] {
+/** The Docs tab's list: every item with who sees it; "Alle" items are in the repository. */
+export function docItems(projectId: string, now: number): DocItem[] {
+  const { ago } = clock(now);
+  const { mara, jonas, lea, dev, ops } = people;
+  const url = `#/projekte/${projectId}/docs`;
+  const all = { kind: 'all' } as const;
+  const mine = { kind: 'private' } as const;
   if (projectId === PLATFORM) {
     return [
-      { id: 'g-p1', kind: 'presentation', title: 'Plattform im Überblick', tags: [{ text: 'Präsentation · 6', tone: 'neutral' }], url: '#' },
-      { id: 'g-p2', kind: 'image', title: 'Grafana · Knoten', tags: [{ text: 'Screenshot', tone: 'neutral' }], url: '#' },
+      { id: 'pd-betrieb', kind: 'doc', title: 'Betrieb', path: 'docs/betrieb.md', author: ops, updatedAt: ago(300), visibility: all, url },
+      { id: 'pd-adr-0007', kind: 'adr', title: 'ADR-0007 · Talos statt kubeadm', path: 'docs/adr/0007-talos.md', author: jonas, updatedAt: ago(9000), meta: 'angenommen', visibility: all, url },
+      { id: 'pd-ueberblick', kind: 'presentation', title: 'Plattform im Überblick', path: 'docs/praesentationen/plattform.md', author: dev, updatedAt: ago(2900), meta: '6 Folien', visibility: all, url },
+      { id: 'pd-cilium', kind: 'video', title: 'Cilium-Upgrade · Probelauf', path: 'docs/videos/cilium-upgrade.json', author: ops, updatedAt: ago(95), meta: '2:10', visibility: mine, url },
     ];
   }
+  if (projectId !== 'mara-b2b') return [];
   return [
-    { id: 'g1', kind: 'presentation', title: 'Für Großkunden', tags: [{ text: 'Präsentation · 8', tone: 'neutral' }, { text: 'Agent', tone: 'agent' }], url: '#' },
-    { id: 'g2', kind: 'presentation', title: 'ADR-0019 A gegen B', tags: [{ text: 'Präsentation · 4', tone: 'neutral' }, { text: 'Jonas', tone: 'neutral' }], url: '#' },
-    { id: 'g3', kind: 'video', title: 'Freigabe-Flow · 0:48', tags: [{ text: 'neu', tone: 'ok' }, { text: 'Video · Agent', tone: 'agent' }], url: '#' },
-    { id: 'g4', kind: 'image', title: 'Sammelrechnung.pdf', tags: [{ text: 'PR #141', tone: 'info' }, { text: 'Screenshot', tone: 'neutral' }], url: '#' },
+    { id: 'd-freigabe', kind: 'doc', title: 'Bestellfreigabe', path: 'docs/bestellfreigabe.md', author: jonas, updatedAt: ago(40), meta: '3 Kommentare', visibility: all, url },
+    { id: 'd-versand', kind: 'doc', title: 'Versand', path: 'docs/versand.md', author: mara, updatedAt: ago(200), meta: 'Entwurf', visibility: { kind: 'people', people: [jonas] }, url },
+    { id: 'd-adr-0019', kind: 'adr', title: 'ADR-0019 · Schwellwert der Freigabe', path: 'docs/adr/0019-schwellwert.md', author: dev, updatedAt: ago(52), meta: 'vorgeschlagen', visibility: all, url },
+    { id: 'd-adr-0018', kind: 'adr', title: 'ADR-0018 · Rechnung über den Kundenstamm', path: 'docs/adr/0018-kundenstamm.md', author: jonas, updatedAt: ago(7000), meta: 'angenommen', visibility: all, url },
+    {
+      id: 'd-rfc-0003',
+      kind: 'rfc',
+      title: 'RFC-0003 · Sammelrechnung',
+      path: 'docs/rfc/0003-sammelrechnung.md',
+      author: jonas,
+      updatedAt: ago(180),
+      visibility: { kind: 'people', people: [mara, lea] },
+      share: { number: 142, url: 'https://git.loop.test/mara-b2b/pulls/142', state: 'open', path: 'docs/rfc/0003-sammelrechnung.md' },
+      url,
+    },
+    { id: 'd-grosskunden', kind: 'presentation', title: 'Für Großkunden', path: 'docs/praesentationen/grosskunden.md', author: dev, updatedAt: ago(75), meta: '8 Folien', visibility: mine, url },
+    { id: 'd-adr-ab', kind: 'presentation', title: 'ADR-0019 A gegen B', path: 'docs/praesentationen/adr-0019.md', author: jonas, updatedAt: ago(130), meta: '4 Folien', visibility: { kind: 'people', people: [mara] }, url },
+    { id: 'd-flow', kind: 'video', title: 'Freigabe-Flow', path: 'docs/videos/freigabe-flow.json', author: dev, updatedAt: ago(30), meta: '0:48', visibility: mine, url },
   ];
 }

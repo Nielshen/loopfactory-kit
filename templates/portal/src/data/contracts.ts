@@ -401,10 +401,10 @@ export interface DocComment {
 }
 
 export interface DocPage {
+  /** The `DocItem` this page shows. */
+  readonly id: string;
   readonly path: string;
   readonly title: string;
-  /** Other docs of the project, for the file bar. */
-  readonly files: readonly string[];
   readonly blocks: readonly DocBlock[];
   readonly comments: readonly DocComment[];
 }
@@ -417,11 +417,44 @@ export interface ArchNode {
   readonly change: 'new' | 'changed' | 'same';
 }
 
-export interface GalleryItem {
+export type DocKind = 'doc' | 'adr' | 'rfc' | 'presentation' | 'video';
+
+/**
+ * Who sees an item: only me, named people, or everyone. Private and named
+ * shares live on the platform; "Alle" means it is in the project's repository.
+ */
+export type Visibility =
+  | { readonly kind: 'private' }
+  | { readonly kind: 'people'; readonly people: readonly Actor[] }
+  | { readonly kind: 'all' };
+
+/**
+ * Sharing with everyone is a pull request against the project's repository,
+ * so it is versioned and reviewed. A video's PR adds its manifest; the file
+ * itself lives in object storage.
+ */
+export interface ShareRequest {
+  readonly number: number;
+  readonly url: string;
+  readonly state: 'open' | 'merged';
+  /** What the PR adds to the repository: the item, or a video's manifest. */
+  readonly path: string;
+}
+
+/** One entry of the Docs tab: a document, ADR, RFC, presentation or video. */
+export interface DocItem {
   readonly id: string;
-  readonly kind: 'presentation' | 'video' | 'image';
+  readonly kind: DocKind;
   readonly title: string;
-  readonly tags: readonly Tag[];
+  /** Repository path, or for a video its manifest. */
+  readonly path: string;
+  readonly author: Actor;
+  readonly updatedAt: string;
+  /** A short fact, such as "8 Folien", "0:48" or "angenommen". */
+  readonly meta?: string;
+  readonly visibility: Visibility;
+  /** The open pull request that shares it with everyone. */
+  readonly share?: ShareRequest;
   readonly url: string;
 }
 
@@ -449,7 +482,11 @@ export interface ConsoleSource {
   monitoring(projectId: string): Promise<Monitoring>;
   /** For the platform: every project, for audits. */
   security(projectId: string): Promise<SecurityReport>;
+  /** Documents, ADRs, RFCs, presentations and videos, each with its visibility. */
+  docs(projectId: string, version: string): Promise<readonly DocItem[]>;
+  /** The open document with its margin comments and tracked changes. */
   doc(projectId: string, version: string): Promise<DocPage | undefined>;
+  /** "Für alle freigeben": opens a pull request against the project's repository. */
+  shareWithAll(projectId: string, itemId: string): Promise<void>;
   architecture(projectId: string, version: string): Promise<readonly ArchNode[]>;
-  gallery(projectId: string): Promise<readonly GalleryItem[]>;
 }

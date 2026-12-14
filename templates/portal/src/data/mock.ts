@@ -2,11 +2,11 @@
  * A `ConsoleSource` over fictitious data; writes change it in memory. Every
  * person, company and domain is made up; domains use the reserved `.test` TLD.
  */
-import type { AlertEntry, BallItem, ConsoleSource, CostSummary, DocRun, Message, Metric, Reply } from './contracts';
+import type { AlertEntry, BallItem, ConsoleSource, CostSummary, DocRun, Message, Metric, Reply, ShareRequest } from './contracts';
 import { ballItems, channels, CVE, drafts, messages } from './mock-chat';
 import { people } from './mock-people';
 import { projects, versions } from './mock-projects';
-import { architecture, doc, gallery, overview, security } from './mock-tabs';
+import { architecture, doc, docItems, overview, security } from './mock-tabs';
 
 export { people } from './mock-people';
 
@@ -44,6 +44,9 @@ export function createMockSource(now: number = Date.now()): ConsoleSource {
   const responses = new Map<string, string>();
   const added: Message[] = [];
   const replies = new Map<string, Reply[]>();
+  /** Pull requests opened by "Für alle freigeben", by item. */
+  const shares = new Map<string, ShareRequest>();
+  let nextPr = 143;
   let counter = 0;
   const stamp = () => new Date(now + ++counter * 1000).toISOString();
 
@@ -208,7 +211,17 @@ export function createMockSource(now: number = Date.now()): ConsoleSource {
         comments: page.comments.map((c) => (responses.has(c.id) ? { ...c, response: responses.get(c.id) } : c)),
       };
     },
+    docs: async (projectId) => docItems(projectId, now).map((item) => {
+      const share = shares.get(item.id);
+      return share === undefined ? item : { ...item, share };
+    }),
+    shareWithAll: async (projectId, itemId) => {
+      const item = docItems(projectId, now).find((i) => i.id === itemId);
+      if (item === undefined || item.visibility.kind === 'all' || item.share !== undefined || shares.has(itemId)) return;
+      const number = nextPr++;
+      // A video's PR adds its manifest (item.path); the file stays in object storage.
+      shares.set(itemId, { number, url: `https://git.loop.test/${projectId}/pulls/${number}`, state: 'open', path: item.path });
+    },
     architecture: async (projectId, version) => architecture(projectId, version),
-    gallery: async (projectId) => gallery(projectId),
   };
 }

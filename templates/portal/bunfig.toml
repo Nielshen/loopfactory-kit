@@ -1,2 +1,4 @@
 [test]
+# The screens; the server has its own run without a DOM (server/, `bun run test`).
+root = "src"
 preload = ["./test/setup.ts"]

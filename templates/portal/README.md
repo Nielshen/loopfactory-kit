@@ -12,12 +12,84 @@ colour direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
 bun install          # in the kit's root (the template is a workspace there)
 cd templates/portal
 bun run dev          # http://localhost:5173
-bun test             # component and a11y tests (happy-dom, axe-core)
+bun run test         # component and a11y tests (happy-dom, axe-core), then the server's
+bun run server       # the sign-in server, see "Sign-in with Zitadel"
 bun run build
 ```
 
 Open `http://localhost:5173/?als=jonas` or `?als=lea` to see the console as
 another sample account, or switch in the account menu.
+
+## Sign-in with Zitadel
+
+The login screens (`src/login/`) are the console's own, in its look, on
+Zitadel's Session API v2: sign-in with a password or a passkey, TOTP as the
+second factor (set up on the spot where the login policy forces one),
+sign-up where the policy allows it (the person then confirms the address
+from the email and signs in), a passkey offered once after a password
+sign-in, and password reset by email. They follow the flows of Zitadel's Login V2
+without copying it.
+
+How it fits together:
+
+- The console's server (`server/`, Bun, no dependencies) is an OIDC client
+  of Zitadel (code flow with PKCE and a client secret) and the login's
+  backend. `GET /auth/signin` sends the browser to Zitadel; Zitadel sends it
+  to `<origin>/login?authRequest=…` (the client's login base URI); the
+  screens walk through the steps under `POST /auth/login/*`; the server
+  finishes the auth request with the checked session, and Zitadel returns
+  the browser to `/auth/callback`, where the server opens the console
+  session.
+- Every secret stays on the server: the client secret, the login service
+  user's token (instance role `IAM_LOGIN_CLIENT`, which may act on every
+  account) and Zitadel's session tokens. The browser holds only opaque
+  HttpOnly cookies. Because the service user may do anything, the server
+  checks each step against what the person has proven (`server/login.ts`):
+  a TOTP is added only after the password and only to an account without a
+  second factor or passkey, a passkey only by a fully signed-in person, and
+  either only for an account with a verified email address (so a sign-up
+  for someone else's address gets no factor); sign-up only when the policy
+  allows it, and it does not sign in; a password reset answers the same
+  whether the name exists or not.
+- Writes are accepted only as JSON from the console's own origin. The
+  built console is served with a strict content security policy
+  (`server/main.ts`). Sessions live in memory: one replica, until a shared
+  store replaces `server/store.ts`.
+
+Run it against a Zitadel:
+
+1. In Zitadel: an OIDC web app with a client secret, redirect URI
+   `http://localhost:5173/auth/callback`, post-logout URI
+   `http://localhost:5173/`, development mode (plain http on localhost),
+   and Login V2 with base URI `http://localhost:5173`. A machine user with
+   the instance role `IAM_LOGIN_CLIENT` and a personal access token.
+2. `cp .env.example .env.local` and fill it in (`.env.local` is ignored by
+   git; never commit real values).
+3. `bun run server` (port 5174) and `bun run dev`; open
+   `http://localhost:5173`. Vite forwards `/auth` to the server.
+
+Passkeys use the console's host as relying party, so the passkey of
+`localhost` is not the passkey of the deployed console; Zitadel may need
+the console's host among the instance's trusted domains for them. Password
+reset and the sign-up email need SMTP in Zitadel. Set
+`ZITADEL_SIGNUP_ORG_ID` where sign-up is on, so new people land in the
+intended organization. The policy in force is the account's
+organization's (forced MFA there holds even where the instance does not
+force it).
+
+Known limits: one sign-in per browser at a time (a second `/login` tab
+takes over the first one's flow); wrong answers count five per flow and,
+for second-factor codes, ten per account in 15 minutes on this server;
+switch on Zitadel's lockout policy (password and code attempts, off by
+default) for the limit per account in Zitadel itself; after a TOTP set up on the
+spot, the session carries the password check only (the TOTP check follows
+on the next sign-in).
+
+Not built yet: the email verification screen (Zitadel's email carries the
+code; until the screen exists, an admin or Zitadel's own page verifies), other second factors (U2F, OTP by SMS or email:
+accounts with one are told so), external identity providers, a QR code for
+the TOTP key (the key and an `otpauth:` link are shown), per-customer
+branding of the login.
 
 ## What is built
 

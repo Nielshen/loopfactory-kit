@@ -6,4 +6,6 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  // The sign-in routes run in the console's server (server/main.ts, `bun run server`).
+  server: { proxy: { '/auth': { target: `http://127.0.0.1:${process.env.PORT ?? '5174'}` } } },
 });

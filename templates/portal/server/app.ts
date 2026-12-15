@@ -212,6 +212,7 @@ export function safeReturn(value: string | null, origin: string): string {
 }
 
 async function jsonBody(request: Request): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get('content-length') ?? '0') > 64 * 1024) throw new LoginFailure('invalid');
   const text = await request.text();
   if (text.length > 64 * 1024) throw new LoginFailure('invalid');
   if (text === '') return {};

@@ -8,11 +8,14 @@ import { ZitadelError, type AuthMethod, type LoginSettings, type NewPerson, type
 export interface FakeAccount {
   readonly id: string;
   readonly loginName: string;
+  readonly organizationId?: string;
   password?: string;
   methods: AuthMethod[];
 }
 
-export function fakeZitadel(options: { settings?: Partial<LoginSettings>; accounts?: FakeAccount[]; prompt?: string[]; clientId?: string } = {}) {
+export function fakeZitadel(
+  options: { settings?: Partial<LoginSettings>; orgSettings?: Record<string, Partial<LoginSettings>>; accounts?: FakeAccount[]; prompt?: string[]; clientId?: string } = {},
+) {
   const settings: LoginSettings = {
     allowUsernamePassword: true,
     allowRegister: false,
@@ -50,8 +53,9 @@ export function fakeZitadel(options: { settings?: Partial<LoginSettings>; accoun
   };
 
   const api: Zitadel = {
-    async loginSettings() {
-      return settings;
+    async loginSettings(organizationId) {
+      log('loginSettings', organizationId);
+      return organizationId !== undefined && options.orgSettings?.[organizationId] !== undefined ? { ...settings, ...options.orgSettings[organizationId] } : settings;
     },
     async authRequest(id) {
       log('authRequest', id);
@@ -67,7 +71,7 @@ export function fakeZitadel(options: { settings?: Partial<LoginSettings>; accoun
       log('createSession', loginName);
       const found = [...accounts.values()].find((a) => a.loginName === loginName);
       if (found === undefined) throw missing();
-      return { ...open(found.id), userId: found.id };
+      return { ...open(found.id), userId: found.id, organizationId: found.organizationId ?? 'org-default' };
     },
     async createSessionForUser(userId) {
       log('createSessionForUser', userId);

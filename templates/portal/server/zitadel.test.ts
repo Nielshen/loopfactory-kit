@@ -19,8 +19,11 @@ function recording(answers: Record<string, unknown> = {}, status = 200) {
 
 describe('Zitadel v2 client', () => {
   test('creates a session for a login name with the service token', async () => {
-    const z = recording({ 'POST /v2/sessions': { sessionId: 's1', sessionToken: 't1', factors: { user: { id: 'u1' } } } });
-    expect(await z.api.createSession('anna@example.test')).toEqual({ sessionId: 's1', sessionToken: 't1', userId: 'u1' });
+    const z = recording({
+      'POST /v2/sessions': { sessionId: 's1', sessionToken: 't1' },
+      'GET /v2/sessions/s1': { session: { factors: { user: { id: 'u1', organizationId: 'o1' } } } },
+    });
+    expect(await z.api.createSession('anna@example.test')).toEqual({ sessionId: 's1', sessionToken: 't1', userId: 'u1', organizationId: 'o1' });
     expect(z.calls[0]).toMatchObject({ method: 'POST', path: '/v2/sessions', body: { checks: { user: { loginName: 'anna@example.test' } } } });
     expect(z.calls[0]?.headers.get('authorization')).toBe('Bearer service-token');
   });
@@ -63,6 +66,12 @@ describe('Zitadel v2 client', () => {
     });
   });
 
+  test("reads an organization's login policy by its id", async () => {
+    const z = recording({ 'GET /v2/settings/login': { settings: { forceMfa: true } } });
+    expect((await z.api.loginSettings('o1')).forceMfa).toBe(true);
+    expect(z.calls[0]?.path).toBe('/v2/settings/login?ctx.orgId=o1');
+  });
+
   test('maps the authentication methods', async () => {
     const z = recording({
       'GET /v2/users/u1/authentication_methods': {
@@ -87,7 +96,7 @@ describe('Zitadel v2 client', () => {
   test('finds a user only by one exact login name', async () => {
     const one = recording({ 'POST /v2/users': { result: [{ userId: 'u1' }] } });
     expect(await one.api.findUserByLoginName('anna@example.test')).toBe('u1');
-    expect(one.calls[0]?.body).toMatchObject({ queries: [{ loginNameQuery: { loginName: 'anna@example.test', method: 'TEXT_QUERY_METHOD_EQUALS' } }] });
+    expect(one.calls[0]?.body).toMatchObject({ queries: [{ loginNameQuery: { loginName: 'anna@example.test', method: 'TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE' } }] });
     const two = recording({ 'POST /v2/users': { result: [{ userId: 'u1' }, { userId: 'u2' }] } });
     expect(await two.api.findUserByLoginName('a')).toBeUndefined();
   });

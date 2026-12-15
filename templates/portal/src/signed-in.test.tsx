@@ -29,8 +29,8 @@ describe('signed-in console', () => {
     expect(await screen.findByRole('button', { name: 'Konto: Anna Beispiel' })).toBeDefined();
   });
 
-  test('Zitadel role keys become console roles; unknown ones give nothing, no roles give Lesen', () => {
+  test('Zitadel role keys become console roles; unknown ones and none give no role', () => {
     expect(consoleSession(ANNA)).toMatchObject({ roles: ['entwickler'], platformAdmin: false, user: { initials: 'AB', kind: 'human' } });
-    expect(consoleSession({ ...ANNA, roles: [] }).roles).toEqual(['lesen']);
+    expect(consoleSession({ ...ANNA, roles: [] }).roles).toEqual([]);
   });
 });

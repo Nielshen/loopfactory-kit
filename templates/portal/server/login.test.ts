@@ -150,6 +150,57 @@ describe('second factor setup', () => {
   });
 });
 
+describe("the account's organization", () => {
+  test('its forced MFA holds even where the instance does not force it', async () => {
+    const fake = fakeZitadel({
+      orgSettings: { strict: { forceMfa: true } },
+      accounts: [{ id: 'u-eve', loginName: 'eve@example.test', organizationId: 'strict', password: 'eve password 123', methods: ['password'] }],
+    });
+    const login = loginFlows({ zitadel: fake.api, flows: memoryStore<Flow>(60_000), origin: 'http://localhost:5173', clientId: 'console' });
+    await login.start('f1', 'V2_1');
+    await login.loginName('f1', 'eve@example.test');
+    expect(await login.password('f1', 'eve password 123')).toEqual({ kind: 'totp-setup', required: true });
+    expect(fake.finished).toHaveLength(0);
+  });
+
+  test("a new login name goes back to the instance's policy", async () => {
+    const fake = fakeZitadel({
+      orgSettings: { strict: { forceMfa: true } },
+      accounts: [
+        { id: 'u-eve', loginName: 'eve@example.test', organizationId: 'strict', password: 'eve password 123', methods: ['password'] },
+        { id: 'u-anna', loginName: 'anna@example.test', password: 'correct horse battery', methods: ['password'] },
+      ],
+    });
+    const login = loginFlows({ zitadel: fake.api, flows: memoryStore<Flow>(60_000), origin: 'http://localhost:5173', clientId: 'console' });
+    await login.start('f1', 'V2_1');
+    await login.loginName('f1', 'eve@example.test');
+    await login.loginName('f1', 'anna@example.test');
+    expect(await login.password('f1', 'correct horse battery')).toMatchObject({ kind: 'done' });
+  });
+});
+
+describe('a passkey is a strong factor', () => {
+  const PIA: FakeAccount = { id: 'u-pia', loginName: 'pia@example.test', password: 'pia password 123', methods: ['password', 'passkey'] };
+
+  test('under forced MFA a password sign-in of a passkey account asks for the passkey, never a new TOTP', async () => {
+    const { fake, login } = setup({ forceMfa: true }, [PIA]);
+    await login.start('f1', 'V2_1');
+    await login.loginName('f1', 'pia@example.test');
+    expect(await login.password('f1', 'pia password 123')).toEqual({ kind: 'passkey', loginName: 'pia@example.test', password: false });
+    expect(await reason(login.totpSetup('f1'))).toBe('expired');
+    expect(fake.called('registerTotp')).toHaveLength(0);
+    await login.passkeyOptions('f1');
+    expect(await login.passkey('f1', { ok: true })).toMatchObject({ kind: 'done' });
+  });
+
+  test('without forced MFA the password alone still signs in', async () => {
+    const { login } = setup({}, [PIA]);
+    await login.start('f1', 'V2_1');
+    await login.loginName('f1', 'pia@example.test');
+    expect(await login.password('f1', 'pia password 123')).toMatchObject({ kind: 'done' });
+  });
+});
+
 describe('sign-up', () => {
   const person = { givenName: 'Eva', familyName: 'Muster', email: 'eva@example.test', password: 'a long enough passphrase' };
 
@@ -180,6 +231,12 @@ describe('sign-up', () => {
     expect(await reason(login.register('f1', { ...person, email: 'anna@example.test' }))).toBe('register-failed');
     expect(await reason(login.register('f1', { ...person, email: 'not an address' }))).toBe('invalid');
     expect(await reason(login.register('f1', { ...person, givenName: '' }))).toBe('invalid');
+  });
+
+  test('is refused where passwords are off, as nobody could sign in with the account', async () => {
+    const { fake, login } = await started({ allowRegister: true, allowUsernamePassword: false });
+    expect(await reason(login.register('f1', person))).toBe('method-unsupported');
+    expect(fake.called('addHuman')).toHaveLength(0);
   });
 
   test('forced MFA asks for TOTP before the passkey offer', async () => {

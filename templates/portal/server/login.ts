@@ -18,7 +18,9 @@ import { ZitadelError, type AuthMethod, type LoginSettings, type SessionTokens, 
 
 export interface Flow {
   readonly authRequest: string;
-  readonly settings: LoginSettings;
+  /** The policy in force: the instance's, then the account's organization's. */
+  settings: LoginSettings;
+  readonly instanceSettings: LoginSettings;
   loginName?: string;
   userId?: string;
   /** False when the login name matched nobody: every check then fails alike. */
@@ -108,7 +110,11 @@ export function loginFlows(deps: LoginDeps) {
       if (flow.methods.includes('totp')) return { kind: 'totp' };
       if (hasSecondFactor(flow.methods)) throw new LoginFailure('method-unsupported');
       if (flow.settings.forceMfa) {
-        if (!flow.settings.totpAllowed) throw new LoginFailure('method-unsupported');
+        // An account with a passkey proves itself with it, never with a TOTP a password alone could add.
+        if (flow.methods.includes('passkey') && flow.settings.passkeysAllowed) {
+          return { kind: 'passkey', loginName: flow.loginName ?? '', password: false };
+        }
+        if (hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) throw new LoginFailure('method-unsupported');
         return { kind: 'totp-setup', required: true };
       }
     }
@@ -153,7 +159,7 @@ export function loginFlows(deps: LoginDeps) {
       // These screens serve the console's client only.
       if (request.clientId !== deps.clientId) throw new LoginFailure('expired');
       const settings = await zitadel.loginSettings();
-      flows.set(newId, { authRequest: request.id, settings, known: false, methods: [], second: false, registered: false, passkeyOffered: false, totpPending: false, failures: 0 });
+      flows.set(newId, { authRequest: request.id, settings, instanceSettings: settings, known: false, methods: [], second: false, registered: false, passkeyOffered: false, totpPending: false, failures: 0 });
       return {
         options: publicOptions(settings),
         step: { kind: 'loginname', ...(request.loginHint === undefined ? {} : { loginHint: request.loginHint }) },
@@ -166,12 +172,27 @@ export function loginFlows(deps: LoginDeps) {
       if (typeof loginName !== 'string' || loginName.trim() === '' || loginName.length > 200) throw new LoginFailure('invalid');
       const name = loginName.trim();
       // A new name starts over: nothing proven for the last one carries over.
-      Object.assign(flow, { loginName: name, userId: undefined, session: undefined, known: false, methods: [], first: undefined, second: false, totpPending: false, passkeyPending: undefined });
+      Object.assign(flow, {
+        loginName: name,
+        userId: undefined,
+        session: undefined,
+        settings: flow.instanceSettings,
+        known: false,
+        methods: [],
+        first: undefined,
+        second: false,
+        registered: false,
+        passkeyOffered: false,
+        totpPending: false,
+        passkeyPending: undefined,
+      });
       try {
         const created = await zitadel.createSession(name);
         const methods = await zitadel.authMethods(created.userId);
+        // The account's organization may be stricter than the instance (forced MFA).
+        const settings = await zitadel.loginSettings(created.organizationId);
         // All at once, after every await.
-        Object.assign(flow, { userId: created.userId, session: { sessionId: created.sessionId, sessionToken: created.sessionToken }, methods, known: true });
+        Object.assign(flow, { userId: created.userId, session: { sessionId: created.sessionId, sessionToken: created.sessionToken }, methods, settings, known: true });
       } catch (error) {
         if (!notFound(error)) throw error;
       }
@@ -254,7 +275,7 @@ export function loginFlows(deps: LoginDeps) {
       const flow = flowOf(id);
       // Only after the password, and only for an account without any second
       // factor: otherwise a password alone could replace the second factor.
-      if (flow.first !== 'password' || flow.second || hasSecondFactor(flow.methods) || !flow.settings.totpAllowed) {
+      if (flow.first !== 'password' || flow.second || hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) {
         throw new LoginFailure('expired');
       }
       const userId = userOf(flow);
@@ -324,7 +345,11 @@ export function loginFlows(deps: LoginDeps) {
 
     async register(id: string | undefined, input: unknown): Promise<Step> {
       const flow = flowOf(id);
-      if (!flow.settings.allowRegister) throw new LoginFailure('register-off');
+      // The policy of the organization sign-ups go into, else the instance's.
+      const settings = deps.signupOrganization === undefined ? flow.instanceSettings : await zitadel.loginSettings(deps.signupOrganization);
+      if (!settings.allowRegister) throw new LoginFailure('register-off');
+      // Sign-up sets a password; where passwords are off it would make an account nobody can use.
+      if (!settings.allowUsernamePassword) throw new LoginFailure('method-unsupported');
       const person = registration(input);
       let userId: string;
       try {
@@ -341,6 +366,7 @@ export function loginFlows(deps: LoginDeps) {
         loginName: person.email,
         userId,
         session: checked,
+        settings,
         known: true,
         methods: ['password'],
         first: 'password',
@@ -412,6 +438,11 @@ function flowIdOf(id: string | undefined): string {
 
 function hasSecondFactor(methods: readonly AuthMethod[]): boolean {
   return methods.includes('totp') || methods.includes('second-other');
+}
+
+/** Any factor stronger than a password: a password alone must never add a factor next to one. */
+function hasStrongFactor(methods: readonly AuthMethod[]): boolean {
+  return hasSecondFactor(methods) || methods.includes('passkey');
 }
 
 function publicOptions(settings: LoginSettings): LoginOptions {

@@ -49,12 +49,13 @@ export type AuthMethod = 'password' | 'passkey' | 'totp' | 'second-other' | 'oth
 export type WebAuthnOptions = Record<string, unknown>;
 
 export interface Zitadel {
-  loginSettings(): Promise<LoginSettings>;
+  /** The login policy of an organization, or the instance's without one. */
+  loginSettings(organizationId?: string): Promise<LoginSettings>;
   authRequest(id: string): Promise<AuthRequest>;
   /** Finishes the OIDC auth request with a checked session; the browser goes to the returned URL. */
   finishAuthRequest(id: string, session: SessionTokens): Promise<string>;
   /** A session for a login name; unknown names fail with status 404. */
-  createSession(loginName: string): Promise<SessionTokens & { readonly userId: string }>;
+  createSession(loginName: string): Promise<SessionTokens & { readonly userId: string; readonly organizationId: string }>;
   createSessionForUser(userId: string): Promise<SessionTokens>;
   checkPassword(sessionId: string, password: string): Promise<SessionTokens>;
   checkTotp(sessionId: string, code: string): Promise<SessionTokens>;
@@ -94,6 +95,8 @@ export function zitadel(baseUrl: string, token: string, fetcher: Fetch = fetch):
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      // A hanging Zitadel must not hold the login open.
+      signal: AbortSignal.timeout(10_000),
     });
     const payload = record(await response.json().catch(() => ({})));
     if (!response.ok) {
@@ -111,8 +114,9 @@ export function zitadel(baseUrl: string, token: string, fetcher: Fetch = fetch):
   const session = (id: string) => `/v2/sessions/${encodeURIComponent(id)}`;
 
   return {
-    async loginSettings() {
-      const settings = record((await call('GET', '/v2/settings/login?ctx.instance=true')).settings);
+    async loginSettings(organizationId) {
+      const context = organizationId === undefined ? 'ctx.instance=true' : `ctx.orgId=${encodeURIComponent(organizationId)}`;
+      const settings = record((await call('GET', `/v2/settings/login?${context}`)).settings);
       const second = Array.isArray(settings.secondFactors) ? settings.secondFactors : [];
       return {
         allowUsernamePassword: settings.allowUsernamePassword === true,
@@ -138,10 +142,9 @@ export function zitadel(baseUrl: string, token: string, fetcher: Fetch = fetch):
     },
     async createSession(loginName) {
       const created = await call('POST', '/v2/sessions', { checks: { user: { loginName } } });
-      const factors = record(record(created.factors).user);
-      // Some versions return no factors on create: read the session back.
-      const userId = typeof factors.id === 'string' ? factors.id : await sessionUser(call, text(created.sessionId, 'session id'));
-      return { ...tokens(created), userId };
+      // The create answer carries no factors: read the session back for the user and organization.
+      const user = await sessionUser(call, text(created.sessionId, 'session id'));
+      return { ...tokens(created), ...user };
     },
     async createSessionForUser(userId) {
       return tokens(await call('POST', '/v2/sessions', { checks: { user: { userId } } }));
@@ -197,7 +200,7 @@ export function zitadel(baseUrl: string, token: string, fetcher: Fetch = fetch):
     async findUserByLoginName(loginName) {
       const found = await call('POST', '/v2/users', {
         query: { limit: 2 },
-        queries: [{ loginNameQuery: { loginName, method: 'TEXT_QUERY_METHOD_EQUALS' } }],
+        queries: [{ loginNameQuery: { loginName, method: 'TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE' } }],
       });
       const result = Array.isArray(found.result) ? found.result.map(record) : [];
       // Exactly one match, or nobody: a login name is unique in an instance.
@@ -222,9 +225,13 @@ export function zitadel(baseUrl: string, token: string, fetcher: Fetch = fetch):
   };
 }
 
-async function sessionUser(call: (method: 'GET', path: string) => Promise<Record<string, unknown>>, sessionId: string): Promise<string> {
+async function sessionUser(
+  call: (method: 'GET', path: string) => Promise<Record<string, unknown>>,
+  sessionId: string,
+): Promise<{ userId: string; organizationId: string }> {
   const found = record((await call('GET', `/v2/sessions/${encodeURIComponent(sessionId)}`)).session);
-  return text(record(record(found.factors).user).id, 'user id');
+  const user = record(record(found.factors).user);
+  return { userId: text(user.id, 'user id'), organizationId: text(user.organizationId, 'organization id') };
 }
 
 export function record(value: unknown): Record<string, unknown> {

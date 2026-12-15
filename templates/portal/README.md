@@ -66,8 +66,19 @@ Run it against a Zitadel:
    `http://localhost:5173`. Vite forwards `/auth` to the server.
 
 Passkeys use the console's host as relying party, so the passkey of
-`localhost` is not the passkey of the deployed console. Password reset and
-the sign-up email need SMTP in Zitadel.
+`localhost` is not the passkey of the deployed console; Zitadel may need
+the console's host among the instance's trusted domains for them. Password
+reset and the sign-up email need SMTP in Zitadel. Set
+`ZITADEL_SIGNUP_ORG_ID` where sign-up is on, so new people land in the
+intended organization. The policy in force is the account's
+organization's (forced MFA there holds even where the instance does not
+force it).
+
+Known limits: one sign-in per browser at a time (a second `/login` tab
+takes over the first one's flow); the five wrong answers count per flow,
+Zitadel's lockout policy counts per account; after a TOTP set up on the
+spot, the session carries the password check only (the TOTP check follows
+on the next sign-in).
 
 Not built yet: email verification after sign-up (Zitadel sends the code;
 its screen follows), other second factors (U2F, OTP by SMS or email:

@@ -8,7 +8,7 @@ import { fetchSession, signOut } from '@/login/http';
 
 type Signed = Extract<SessionInfo, { signedIn: true }>;
 
-/** Zitadel project role keys to the console's roles; an unknown key gives the least. */
+/** Zitadel project role keys to the console's roles; an unknown key gives nothing. */
 const ROLE_KEYS: Readonly<Record<string, Role>> = { owner: 'owner', admin: 'admin', entwickler: 'entwickler', developer: 'entwickler', lesen: 'lesen', read: 'lesen' };
 
 export function consoleSession(info: Signed): Session {
@@ -24,7 +24,8 @@ export function consoleSession(info: Signed): Session {
     user: { id: info.subject, kind: 'human', name: info.name, initials },
     loginName: info.loginName,
     organization: info.organization,
-    roles: roles.length > 0 ? roles : ['lesen'],
+    // No known role gives none: the console shows "ohne Rolle" and offers nothing.
+    roles,
     // Only the platform's own APIs can say so; the console never decides it.
     platformAdmin: false,
     expiresAt: info.expiresAt,

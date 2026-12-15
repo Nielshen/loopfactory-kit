@@ -35,13 +35,10 @@ export interface AuthDeps {
 
 const TEN_MINUTES = 10 * 60 * 1000;
 const EIGHT_HOURS = 8 * 60 * 60 * 1000;
-/** Cookie names; on https with the `__Host-`/`__Secure-` prefixes, so no sibling subdomain can plant them. */
+/** Cookie names; on https all `__Host-` (Path=/, no Domain), so no sibling subdomain can plant one. */
 export function cookieNames(secure: boolean) {
-  return {
-    pending: `${secure ? '__Secure-' : ''}lf_signin`,
-    flow: `${secure ? '__Secure-' : ''}lf_login`,
-    session: `${secure ? '__Host-' : ''}lf_session`,
-  } as const;
+  const prefix = secure ? '__Host-' : '';
+  return { pending: `${prefix}lf_signin`, flow: `${prefix}lf_login`, session: `${prefix}lf_session` } as const;
 }
 
 export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
@@ -81,7 +78,7 @@ export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
     const entry: Pending = { state, nonce: randomToken(), verifier: randomToken(48), returnTo: safeReturn(url.searchParams.get('returnTo'), config.origin) };
     pending.set(state, entry);
     const prompt = url.searchParams.get('prompt') === 'create' ? 'create' : undefined;
-    return redirect(await authorizeUrl(client, entry, prompt), [cookie(COOKIES.pending, state, '/auth', TEN_MINUTES / 1000)]);
+    return redirect(await authorizeUrl(client, entry, prompt), [cookie(COOKIES.pending, state, '/', TEN_MINUTES / 1000)]);
   }
 
   async function callback(request: Request, url: URL): Promise<Response> {
@@ -89,7 +86,7 @@ export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
     const code = url.searchParams.get('code');
     const remembered = cookies(request)[COOKIES.pending];
     const entry = state === null ? undefined : pending.get(state);
-    const done = clear(COOKIES.pending, '/auth');
+    const done = clear(COOKIES.pending, '/');
     // The state must be the one this browser started, used once.
     if (state === null || code === null || entry === undefined || remembered !== state) return redirect('/login?failed=1', [done]);
     pending.delete(state);
@@ -110,7 +107,7 @@ export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
     switch (step) {
       case 'start': {
         const id = randomToken();
-        return answer(await login.start(id, body.authRequest), [cookie(COOKIES.flow, id, '/auth/login', TEN_MINUTES / 1000)]);
+        return answer(await login.start(id, body.authRequest), [cookie(COOKIES.flow, id, '/', TEN_MINUTES / 1000)]);
       }
       case 'name':
         return answer(await login.loginName(flowId, body.loginName));
@@ -216,7 +213,9 @@ export function safeReturn(value: string | null, origin: string): string {
     return '/';
   }
   if (target.origin !== new URL(origin).origin) return '/';
-  return `${target.pathname}${target.search}${target.hash}`;
+  const path = `${target.pathname}${target.search}${target.hash}`;
+  // Dot segments can collapse into `//host`, which a browser reads as another origin.
+  return path.startsWith('//') ? '/' : path;
 }
 
 async function jsonBody(request: Request): Promise<Record<string, unknown>> {

@@ -52,10 +52,14 @@ export interface LoginDeps {
   readonly clientId: string;
   /** Remembers recent reset requests per login name (one a minute). */
   readonly resets?: Store<true>;
+  /** Wrong second-factor codes per account, across flows (15 minutes). */
+  readonly codeFailures?: Store<number>;
 }
 
 /** Wrong guesses one flow allows before it ends; Zitadel's lockout policy counts too. */
 export const MAX_FAILURES = 5;
+/** Wrong codes one account allows in 15 minutes, across flows: a new flow does not reset them. */
+export const MAX_CODE_FAILURES = 10;
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -64,6 +68,11 @@ export function loginFlows(deps: LoginDeps) {
   const { zitadel, flows } = deps;
   const domain = new URL(deps.origin).hostname;
   const resets = deps.resets ?? memoryStore<true>(60_000);
+  const codeFailures = deps.codeFailures ?? memoryStore<number>(15 * 60_000);
+  const codeBlocked = (userId: string | undefined): boolean => userId !== undefined && (codeFailures.get(userId) ?? 0) >= MAX_CODE_FAILURES;
+  const codeFailed = (userId: string | undefined): void => {
+    if (userId !== undefined) codeFailures.set(userId, (codeFailures.get(userId) ?? 0) + 1);
+  };
   /** The running step of each flow; the next waits for it. */
   const running = new Map<string, Promise<unknown>>();
 
@@ -265,11 +274,16 @@ export function loginFlows(deps: LoginDeps) {
       if (flow.first !== 'password' || !flow.methods.includes('totp')) throw new LoginFailure('expired');
       const { userId } = flow;
       const { sessionId } = sessionOf(flow);
+      // Too many wrong codes for this account lately: refused without asking Zitadel.
+      if (codeBlocked(userId)) throw failed(flowIdOf(id), flow);
       let checked: SessionTokens;
       try {
         checked = await zitadel.checkTotp(sessionId, code);
       } catch (error) {
-        if (refused(error)) throw failed(flowIdOf(id), flow);
+        if (refused(error)) {
+          codeFailed(userId);
+          throw failed(flowIdOf(id), flow);
+        }
         throw error;
       }
       same(flow, userId, sessionId);

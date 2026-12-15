@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { LoginFailure, type LoginError } from '../src/login/contract';
 import { fakeZitadel, type FakeAccount } from './fake-zitadel';
-import { loginFlows, MAX_FAILURES, type Flow } from './login';
+import { loginFlows, MAX_CODE_FAILURES, MAX_FAILURES, type Flow } from './login';
 import { memoryStore } from './store';
 import { ZitadelError, type AuthMethod, type LoginSettings } from './zitadel';
 
@@ -69,6 +69,23 @@ describe('sign-in', () => {
     expect(fake.finished).toHaveLength(0);
     expect(await reason(login.totp('f1', '000000'))).toBe('failed');
     expect(await login.totp('f1', '123456')).toMatchObject({ kind: 'done' });
+  });
+
+  test('wrong codes count per account across flows: a new flow does not reset them', async () => {
+    const { fake, login } = setup();
+    let attempts = 0;
+    for (let flow = 0; attempts < MAX_CODE_FAILURES; flow++) {
+      await login.start(`f${flow}`, 'V2_1');
+      await login.loginName(`f${flow}`, 'ben@example.test');
+      await login.password(`f${flow}`, 'ben password 123');
+      for (let i = 0; i < MAX_FAILURES - 1 && attempts < MAX_CODE_FAILURES; i++, attempts++) await login.totp(`f${flow}`, '000000').catch(() => undefined);
+    }
+    const checks = fake.called('checkTotp').length;
+    await login.start('last', 'V2_1');
+    await login.loginName('last', 'ben@example.test');
+    await login.password('last', 'ben password 123');
+    expect(await reason(login.totp('last', '123456'))).toBe('failed');
+    expect(fake.called('checkTotp')).toHaveLength(checks);
   });
 
   test('a TOTP code is refused before the password', async () => {

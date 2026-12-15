@@ -150,6 +150,7 @@ describe('OIDC sign-in', () => {
       expect(new URL(safeReturn(evil, ORIGIN), ORIGIN).origin).toBe(ORIGIN);
     }
     expect(safeReturn('/\t/evil.example', ORIGIN)).toBe('/');
+    for (const dots of ['/.//evil.example', '/..//evil.example', '/%2e//evil.example', '/x/..///evil.example']) expect(safeReturn(dots, ORIGIN)).toBe('/');
   });
 
   test('without a session the console is told so', async () => {
@@ -176,7 +177,7 @@ describe('login steps over HTTP', () => {
     const start = await s.app.handle(post('/auth/login/start', { authRequest: 'V2_42' }));
     expect(start.status).toBe(200);
     const flow = cookieOf(start, 'lf_login');
-    expect(start.headers.getSetCookie()[0]).toContain('Path=/auth/login');
+    expect(start.headers.getSetCookie()[0]).toContain('Path=/;');
     expect(start.headers.getSetCookie()[0]).toContain('HttpOnly');
     const name = await s.app.handle(post('/auth/login/name', { loginName: 'anna@example.test' }, flow));
     expect(await name.clone().json()).toEqual({ kind: 'password', loginName: 'anna@example.test', passkey: false });
@@ -229,7 +230,7 @@ describe('login steps over HTTP', () => {
 });
 
 test('on https the cookies carry the prefixes no sibling subdomain can plant', () => {
-  expect(cookieNames(true)).toEqual({ pending: '__Secure-lf_signin', flow: '__Secure-lf_login', session: '__Host-lf_session' });
+  expect(cookieNames(true)).toEqual({ pending: '__Host-lf_signin', flow: '__Host-lf_login', session: '__Host-lf_session' });
   expect(cookieNames(false).session).toBe('lf_session');
 });
 

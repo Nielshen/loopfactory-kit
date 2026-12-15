@@ -75,8 +75,10 @@ organization's (forced MFA there holds even where the instance does not
 force it).
 
 Known limits: one sign-in per browser at a time (a second `/login` tab
-takes over the first one's flow); the five wrong answers count per flow,
-Zitadel's lockout policy counts per account; after a TOTP set up on the
+takes over the first one's flow); wrong answers count five per flow and,
+for second-factor codes, ten per account in 15 minutes on this server;
+switch on Zitadel's lockout policy (password and code attempts, off by
+default) for the limit per account in Zitadel itself; after a TOTP set up on the
 spot, the session carries the password check only (the TOTP check follows
 on the next sign-in).
 

@@ -1,9 +1,10 @@
 /**
  * The data the console shows, shaped like the planned platform contracts:
- * open items (who has the ball), chat channels and messages, projects and
- * their environments, versions. Screens only see these types and a
- * `ConsoleSource`; the mock in `mock.ts` is one source, a NATS, Flux or
- * HTTP source is another.
+ * the session (who is signed in, with which roles), open items (who has the
+ * ball), chat channels and messages, projects and their environments,
+ * versions. Screens only see these types and a `ConsoleSource`; the mock in
+ * `mock.ts` is one source, a source on the real APIs is another. Each part of
+ * `ConsoleSource` below names the API that will fill it.
  */
 
 export type ActorKind = 'human' | 'agent';
@@ -89,6 +90,79 @@ export interface CostSummary {
   readonly forecast: number;
   readonly budget: number;
   readonly currency: string;
+}
+
+// Identity
+
+/**
+ * The roles of a customer's organization. What each may see is decided by
+ * `src/lib/roles.ts` for the screens and, always, by the server.
+ */
+export type Role = 'owner' | 'admin' | 'entwickler' | 'lesen';
+
+/** Who is signed in: one Zitadel session with the organization's roles. */
+export interface Session {
+  readonly user: Actor;
+  /** The login name, such as "jonas@nordwerk.test". */
+  readonly loginName: string;
+  readonly organization: { readonly id: string; readonly name: string };
+  readonly roles: readonly Role[];
+  /** Runs the platform itself: sees the platform in full and every customer. */
+  readonly platformAdmin: boolean;
+  readonly expiresAt: string;
+}
+
+/** One entry of "Wer hat Zugriff": a person or an agent with its role. */
+export interface Member {
+  readonly actor: Actor;
+  /** Agents have no role of their own: they act for a user, never with more rights. */
+  readonly role: Role | null;
+  readonly grantedBy?: Actor;
+  readonly lastActive: string;
+  /** A time-limited elevation, such as "Admin prod bis 16:40". */
+  readonly elevation?: string;
+  /** A least-privilege hint, such as "Admin-Rechte seit 64 T ungenutzt". */
+  readonly hint?: string;
+}
+
+// At a glance
+
+/** An agent at work, or waiting on a person. */
+export interface AgentRun {
+  readonly id: string;
+  readonly agent: Actor;
+  /** What it does, as a short phrase ("baut Sammelrechnung"). */
+  readonly task: string;
+  readonly projectId: string;
+  readonly state: 'working' | 'waiting';
+  readonly anchor?: Anchor;
+}
+
+/** An alert that is still open, with where it is discussed. */
+export interface AlertRef {
+  readonly id: string;
+  readonly title: string;
+  readonly projectId: string;
+  readonly health: Health;
+  readonly anchor: Anchor;
+}
+
+/** The console-wide summary under "Auf einen Blick": nothing to click to see it. */
+export interface Glance {
+  readonly deploys: { readonly today: number; readonly failed: number };
+  readonly agents: readonly AgentRun[];
+  readonly alerts: readonly AlertRef[];
+  /** What waits in Verwaltung: secrets about to expire, unused rights. */
+  readonly hints: { readonly secrets: number; readonly access: number };
+}
+
+/** A status or maintenance notice of the platform, the one thing customers see of it. */
+export interface Notice {
+  readonly id: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly at: string;
+  readonly tone: Tone;
 }
 
 // Chat
@@ -458,11 +532,19 @@ export interface DocItem {
   readonly url: string;
 }
 
-/** Where the console gets its data. Every call is async so a remote source fits. */
-export interface ConsoleSource {
+/** Identity, from Zitadel: the Session API v2 and the Management API. */
+export interface IdentitySource {
+  /** The signed-in session; login itself happens before the console opens. */
+  session(): Promise<Session>;
+  /** The signed-in person; the same as `session().user`. */
   me(): Promise<Actor>;
-  costs(): Promise<CostSummary>;
-  /** Open items across all projects, for me and for others. */
+  /** Who has access to the organization: people and agents. */
+  members(): Promise<readonly Member[]>;
+}
+
+/** Open items, chat and drafts, from `messaging` on NATS. */
+export interface MessagingSource {
+  /** Open items across all projects the session may see, for me and for others. */
   ball(): Promise<readonly BallItem[]>;
   /** Acts on an item; it leaves "Offen". `choice` is the picked `Choice.id`. */
   act(itemId: string, action: BallAction, choice?: string): Promise<void>;
@@ -475,13 +557,30 @@ export interface ConsoleSource {
   send(channelId: string, message: Outgoing): Promise<void>;
   /** A private AI draft for the channel's last question to me. */
   draft(channelId: string): Promise<Draft>;
+  /** Deploys, agent runs and open alerts, summarised from the NATS events. */
+  glance(): Promise<Glance>;
+}
+
+/** Projects, environments and versions, from Flux status and the Forgejo API. */
+export interface DeliverySource {
   projects(): Promise<readonly Project[]>;
   project(id: string): Promise<Project | undefined>;
   versions(projectId: string): Promise<readonly Version[]>;
   overview(projectId: string): Promise<Overview>;
+  /** The platform's status and maintenance notices, for everyone. */
+  notices(): Promise<readonly Notice[]>;
+}
+
+/** Monitoring, security and costs: the metrics and alert APIs, security findings, secret metadata, cost data. */
+export interface InsightSource {
+  costs(): Promise<CostSummary>;
   monitoring(projectId: string): Promise<Monitoring>;
   /** For the platform: every project, for audits. */
   security(projectId: string): Promise<SecurityReport>;
+}
+
+/** Docs and architecture, from the project's repository on Forgejo. */
+export interface RepositorySource {
   /** Documents, ADRs, RFCs, presentations and videos, each with its visibility. */
   docs(projectId: string, version: string): Promise<readonly DocItem[]>;
   /** The open document with its margin comments and tracked changes. */
@@ -490,3 +589,10 @@ export interface ConsoleSource {
   shareWithAll(projectId: string, itemId: string): Promise<void>;
   architecture(projectId: string, version: string): Promise<readonly ArchNode[]>;
 }
+
+/**
+ * Where the console gets its data. Every call is async so a remote source
+ * fits. A real source answers only with what the session may see: hiding
+ * things in the screens is a convenience, never the access check.
+ */
+export type ConsoleSource = IdentitySource & MessagingSource & DeliverySource & InsightSource & RepositorySource;

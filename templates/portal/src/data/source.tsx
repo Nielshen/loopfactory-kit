@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { BallAction, ConsoleSource, Outgoing } from './contracts';
+import type { BallAction, ConsoleSource, Outgoing, Session } from './contracts';
+import { can, type Capability } from '@/lib/roles';
 
 interface SourceState {
   readonly source: ConsoleSource;
@@ -42,6 +43,20 @@ export function useLoad<T>(load: (source: ConsoleSource) => Promise<T>, key: str
   }, [source, stamp]);
   // Keep showing the last value while a write reloads it.
   return state === undefined || !state.stamp.startsWith(`${key}#`) ? undefined : state.value;
+}
+
+/** The signed-in session; `undefined` until it arrives. */
+export function useSession(): Session | undefined {
+  return useLoad((s) => s.session(), 'session');
+}
+
+/**
+ * What the session may see, for hiding what a role cannot use. Until the
+ * session arrives nothing is allowed, so nothing flashes up and disappears.
+ */
+export function useCan(): (capability: Capability) => boolean {
+  const session = useSession();
+  return (capability) => can(session, capability);
 }
 
 /** Every write to the source; each one reloads every view. */

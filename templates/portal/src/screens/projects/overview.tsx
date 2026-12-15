@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { BallItem, Environment, Metric, Project } from '@/data/contracts';
-import { useLoad } from '@/data/source';
+import { useCan, useLoad } from '@/data/source';
 import { concerns } from '@/lib/open';
 import { byStage } from '@/lib/stages';
 import { ago, endsIn, minutesUntil } from '@/lib/time';
@@ -18,6 +18,7 @@ export function EnvironmentTile({ env }: { env: Environment }) {
   const label = `${STAGE_NAME[env.kind]}: ${env.title}`;
   const behind = env.behindDev;
   const soon = env.expiresAt !== undefined && minutesUntil(env.expiresAt) < 60;
+  const allowed = useCan();
   return (
     <Card aria-label={label} className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-3.5">
       <div className="flex items-center gap-2">
@@ -53,9 +54,11 @@ export function EnvironmentTile({ env }: { env: Environment }) {
       <div className="mt-auto flex flex-wrap items-center gap-1.5 text-xs">
         {env.kind === 'prod' ? (
           <>
-            <Button variant="default" size="sm" title={`Die ${behind} Commits von dev nach prod`} disabled={behind === 0}>
-              Ausrollen
-            </Button>
+            {allowed('deploy') && (
+              <Button variant="default" size="sm" title={`Die ${behind} Commits von dev nach prod`} disabled={behind === 0}>
+                Ausrollen
+              </Button>
+            )}
             <Button variant="ghost" size="sm">
               Diff
             </Button>

@@ -111,6 +111,16 @@ describe('A project', () => {
     for (const name of ['Richtlinien', 'Zugriff', 'Audit-Log']) expect(screen.getByRole('region', { name })).toBeTruthy();
   });
 
+  test('the secrets table runs dev before prod too, like the tiles', async () => {
+    renderConsole('#/projekte/plattform/sicherheit');
+    const secrets = await screen.findByRole('region', { name: 'Secrets' });
+    const envs = within(secrets)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[0]?.textContent);
+    expect(envs).toEqual(['dev', 'prod', 'prod', 'prod', 'alle', 'alle']);
+  });
+
   test('Monitoring lists runtime alerts that link into the chat', async () => {
     renderConsole('#/projekte/mara-b2b/monitoring');
     const alerts = await screen.findByRole('region', { name: 'Alarme' });

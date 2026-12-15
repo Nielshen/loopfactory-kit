@@ -12,9 +12,27 @@ const CHANGE: Record<ArchNode['change'], { label: string; tone: 'ok' | 'info' | 
 };
 
 /**
- * Architektur: the diagram as code, compared with main. A stub layout: the
- * services as boxes; the real diagram renders from the repository later.
+ * The slot for the diagram component: groups, boxes and lines laid out from
+ * the repository's architecture file, with the Fassung compared to main.
+ * Until it lands, the slot says so and the services below stand in.
  */
+export function DiagramSlot({ project, version }: { project: Project; version: string }) {
+  return (
+    <figure
+      aria-label="Diagramm, Platzhalter"
+      data-slot="architecture-diagram"
+      className="m-0 flex min-h-40 flex-col items-center justify-center gap-1.5 rounded-xl px-6 py-8 text-center outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-border"
+    >
+      <span className="text-sm font-[650]">Diagramm folgt</span>
+      <figcaption className="max-w-[56ch] text-[13px] text-muted-foreground">
+        Gruppen, Kästen und Linien aus <span className="font-mono">architecture/{project.id}.ts</span>
+        {version === 'main' ? '' : `, ${version} gegenüber main`}. Bis dahin die Dienste darunter.
+      </figcaption>
+    </figure>
+  );
+}
+
+/** Architektur: the diagram as code, compared with main; for now the slot and the services as boxes. */
 export function Architecture({ project, version }: { project: Project; version: string }) {
   const nodes = useLoad((s) => s.architecture(project.id, version), `arch:${project.id}:${version}`) ?? [];
   const count = (change: ArchNode['change']) => nodes.filter((n) => n.change === change).length;
@@ -30,7 +48,9 @@ export function Architecture({ project, version }: { project: Project; version: 
             </Badge>
           ))}
         </div>
-        <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 p-0">
+        <DiagramSlot project={project} version={version} />
+        <h2 className="m-0 pt-1 text-sm font-bold">Dienste</h2>
+        <ul aria-label="Dienste" className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 p-0">
           {nodes.map((n) => (
             <li
               key={n.name}

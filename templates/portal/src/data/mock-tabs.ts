@@ -9,7 +9,7 @@ const APPS = ['mara-b2b', 'shop', 'lager'];
 /** Every row knows its projects; the platform sees all of them. */
 export function security(projectId: string, now: number): SecurityReport {
   const { ago } = clock(now);
-  const { mara, jonas, lea, dev, ops } = people;
+  const { mara, jonas, lea, kai, dev, ops } = people;
   const COUNTS: Record<string, Record<Severity, number>> = {
     'mara-b2b': { critical: 1, high: 1, medium: 3, low: 5 },
     shop: { critical: 1, high: 1, medium: 2, low: 4 },
@@ -65,17 +65,18 @@ export function security(projectId: string, now: number): SecurityReport {
       { name: 'SECRETS_IDENTITY', env: 'alle', age: '6 T', rotated: 'vor 6 T', expiresSoon: false, usedBy: 'external-secrets', projectId: PLATFORM },
     ],
     access: [
-      { actor: mara, role: 'Inhaberin', warn: false, projectIds: [PLATFORM, ...APPS] },
-      { actor: jonas, role: 'Admin prod · 74 T ungenutzt', warn: true, projectIds: ['mara-b2b', 'shop'] },
-      { actor: lea, role: 'Schreiben', warn: false, projectIds: ['mara-b2b', 'shop'] },
-      { actor: dev, role: 'Schreiben, kein prod', warn: false, projectIds: [PLATFORM, ...APPS] },
-      { actor: ops, role: 'Ausrollen prod', warn: false, projectIds: [PLATFORM, ...APPS] },
+      { actor: mara, role: 'Owner', warn: false, projectIds: [PLATFORM, ...APPS] },
+      { actor: kai, role: 'Admin · 64 T ungenutzt', warn: true, projectIds: APPS },
+      { actor: jonas, role: 'Entwickler', warn: false, projectIds: ['mara-b2b', 'shop'] },
+      { actor: lea, role: 'Lesen', warn: false, projectIds: ['mara-b2b', 'shop'] },
+      { actor: dev, role: 'Agent · im Auftrag, kein prod', warn: false, projectIds: [PLATFORM, ...APPS] },
+      { actor: ops, role: 'Agent · Ausrollen prod', warn: false, projectIds: [PLATFORM, ...APPS] },
     ],
-    elevations: [{ text: 'Lea · Admin prod', left: 'noch 1:40 h', projectId: 'shop' }],
+    elevations: [{ text: 'Jonas · Admin prod', left: 'noch 1:40 h', projectId: 'shop' }],
     breakGlass: [{ text: 'Mara · Cluster-Admin prod, 14 min', when: '02.12.', projectId: PLATFORM }],
     audit: [
       { id: 'a1', at: ago(6), actor: ops, text: `Fund ${CVE} gemeldet`, projectIds: APPS },
-      { id: 'a2', at: ago(84), actor: lea, text: 'Admin prod auf Zeit, genehmigt von Mara', projectIds: ['shop'] },
+      { id: 'a2', at: ago(84), actor: jonas, text: 'Admin prod auf Zeit, genehmigt von Mara', projectIds: ['shop'] },
       { id: 'a3', at: ago(300), actor: ops, text: 'Plattform dev ← a91c3f2 · signiert ✓', projectIds: [PLATFORM] },
       { id: 'a4', at: ago(380), actor: ops, text: 'prod ← 4b11f07 · signiert ✓', projectIds: ['mara-b2b'] },
       { id: 'a5', at: ago(21 * 60), actor: ops, text: 'SBOMs für 12 Images erzeugt', projectIds: [PLATFORM, ...APPS] },

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/icons';
 import { Avatar } from '@/components/people';
 import type { Actor, BallItem, Channel as ChannelData, Project } from '@/data/contracts';
-import { useLoad } from '@/data/source';
+import { useCan, useLoad } from '@/data/source';
 import { split } from '@/lib/open';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
@@ -73,7 +74,10 @@ export function Channel({
   prefill: string;
 }) {
   const messages = useLoad((s) => s.messages(channel.id), `messages:${channel.id}`);
+  const allowed = useCan();
   const project = projects.find((p) => p.id === channel.projectId);
+  // Customers read the platform's channel: status and maintenance notices, no writing.
+  const readOnly = project?.kind === 'platform' && !allowed('platform.full');
   const title = channel.kind === 'direct' ? channel.name : `# ${channel.name}`;
 
   useEffect(() => {
@@ -107,7 +111,14 @@ export function Channel({
           <MessageItem key={m.id} message={m} highlighted={m.id === highlight} />
         ))}
       </ol>
-      <Composer key={channel.id} channel={channel} startWithDraft={startWithDraft} prefill={prefill} />
+      {readOnly ? (
+        <p className="m-0 flex items-center gap-2 border-t border-border px-4 py-3 text-sm text-muted-foreground">
+          <Icon name="lock" size={14} />
+          Nur lesen: Status und Wartungshinweise der Plattform.
+        </p>
+      ) : (
+        <Composer key={channel.id} channel={channel} startWithDraft={startWithDraft} prefill={prefill} />
+      )}
     </section>
   );
 }

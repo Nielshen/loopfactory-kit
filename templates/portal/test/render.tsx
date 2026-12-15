@@ -1,17 +1,12 @@
 import { render } from '@testing-library/react';
 import axe from 'axe-core';
-import { Console } from '@/console';
-import { createMockSource } from '@/data/mock';
-import { SourceProvider } from '@/data/source';
+import type { MockUser } from '@/data/mock';
+import { MockConsole } from '@/demo';
 
-/** Renders the whole console on a fresh mock source at a hash route. */
-export function renderConsole(hash: string = '#/') {
+/** Renders the whole console on a fresh mock source at a hash route, signed in as `user`. */
+export function renderConsole(hash: string = '#/', user: MockUser = 'mara') {
   window.location.hash = hash;
-  return render(
-    <SourceProvider source={createMockSource()}>
-      <Console />
-    </SourceProvider>,
-  );
+  return render(<MockConsole user={user} />);
 }
 
 /** axe-core violations in the document. Contrast is held by the tokens' own test. */

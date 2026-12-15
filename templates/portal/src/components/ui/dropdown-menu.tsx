@@ -14,7 +14,7 @@ export function DropdownMenuContent({ className, sideOffset = 8, ...props }: Com
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          'z-50 flex min-w-56 flex-col gap-0.5 rounded-[var(--radius-card)] bg-popover p-1.5 text-popover-foreground shadow-[0_12px_32px_rgba(0,0,0,0.14)] outline outline-1 -outline-offset-1 outline-border',
+          'z-50 flex min-w-56 flex-col gap-0.5 rounded-[var(--radius-card)] bg-popover p-1.5 text-popover-foreground shadow-[var(--shadow-popover)] outline outline-1 -outline-offset-1 outline-border',
           className,
         )}
         {...props}

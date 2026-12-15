@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { Project, Version } from '@/data/contracts';
-import { useLoad } from '@/data/source';
+import { useCan, useLoad, useSession } from '@/data/source';
 import { cn } from '@/lib/utils';
 import { navigate, to, type Route } from '@/router';
 import { Architecture } from './architecture';
@@ -18,6 +18,7 @@ import { Docs } from './docs';
 import { JumpLink, openFor, PlatformMark } from './list';
 import { MonitoringTab } from './monitoring';
 import { Overview } from './overview';
+import { PlatformStatus } from './platform-status';
 import { Security } from './security';
 
 export type ProjectTab = 'ueberblick' | 'monitoring' | 'sicherheit' | 'docs' | 'architektur';
@@ -137,8 +138,12 @@ export function ProjectScreen({ projectId, tab, route }: { projectId: string; ta
   const versions = useLoad((s) => s.versions(projectId), projectId);
   const ball = useLoad((s) => s.ball(), 'ball');
   const me = useLoad((s) => s.me());
+  const session = useSession();
+  const allowed = useCan();
   const version = route.query.get('fassung') ?? 'main';
-  if (project === undefined) return <main className="p-8 text-muted-foreground">Lädt …</main>;
+  if (project === undefined || session === undefined) return <main className="p-8 text-muted-foreground">Lädt …</main>;
+  // A customer sees the platform read-only, whichever tab a link names.
+  if (project.kind === 'platform' && !allowed('platform.full')) return <PlatformStatus project={project} />;
   return (
     <main className="mx-auto box-border flex max-w-[1360px] flex-col gap-5 px-3 pb-14 pt-4 md:px-8 md:pt-6">
       <Header project={project} tab={tab} version={version} versions={versions ?? []} open={openFor(ball, project.id, me?.id)} />

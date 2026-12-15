@@ -16,12 +16,32 @@ bun test             # component and a11y tests (happy-dom, axe-core)
 bun run build
 ```
 
+Open `http://localhost:5173/?als=jonas` or `?als=lea` to see the console as
+another sample account, or switch in the account menu.
+
 ## What is built
 
-- **Navigation:** Chat · Projekte, "Suchen oder Agent fragen" (⌘K, opens the
-  direct chat with the dev-agent), the gear for Verwaltung (Kosten, Secrets,
-  Team & Zugriff). There is no Home: the console starts in Chat. On a phone
-  the navigation collapses to icons.
+- **Navigation:** Chat · Projekte plus whatever is switched on in
+  `src/navigation.ts` (the sample switches on "Bestellungen", an extension of
+  the app Shop), "Suchen oder Agent fragen" (⌘K or Ctrl+K, opens the direct
+  chat with the dev-agent; Escape leaves it), the gear for Verwaltung
+  (Kosten, Secrets, Team & Zugriff and the module KI-Modelle) and the account
+  menu. There is no Home: the console starts in Chat. A skip link is the
+  first tab stop. On a phone the navigation collapses to icons.
+- **Signed in and roles:** the account menu shows who is signed in, the
+  organization and the roles, and the theme (System, Hell, Dunkel,
+  remembered on the device). Roles change what is visible
+  (`src/lib/roles.ts`): Owner and Admin see everything of their
+  organization; Entwickler roll out and see secrets, but no costs and no team
+  changes; Lesen sees and talks, but no secrets, no costs and no buttons that
+  change things. Only platform admins see the platform in full; for everyone
+  else it is a read-only entry with its status and maintenance notices, and
+  its channel is read-only. A page the role does not cover says so. Hiding is
+  a convenience: the source, like the real APIs, answers only with what the
+  session may see.
+- **Auf einen Blick**, above Offen: apps, agents at work, open alerts (the
+  worst named) and, for roles that see costs, this month's costs, plus
+  today's deploys, readable without a click.
 - **Chat, Offen:** the first sidebar entry and the default view, with its
   count: "Bei mir" and "Bei anderen" across all projects. Rows carry quick
   answers (A/B, Netto/Brutto), ✓ (with what it does), ✨ Entwurf, → Issue,
@@ -59,23 +79,36 @@ bun run build
   repository, for a video with its manifest while the file stays in object
   storage; the open document carries margin comments and tracked changes,
   each with "Im Chat ↗") and **Architektur** (services compared with main).
-- **Stubs:** the Verwaltung pages; the architecture diagram and the
-  presentation and video previews are placeholders with the real layout and navigation.
+- **Verwaltung:** Kosten (month, forecast, budget), Team & Zugriff (who
+  has access with role, grant, last activity, elevations and hints about
+  unused rights; each role in plain words; inviting and reducing for admins).
+- **Empty states:** Secrets, KI-Modelle and the extension "Bestellungen"
+  show their place and what they will hold. The architecture diagram (a slot
+  for the diagram component) and the presentation and video previews are
+  placeholders with the real layout and navigation.
 
 ## Data
 
-Screens read only the types in `src/data/contracts.ts` (open items,
-channels and messages, drafts, projects, environments, versions and
-the project tabs) through a
-`ConsoleSource`; writes (`act`, `respond`, `send`, `shareWithAll`) go through it too, so the
-source decides what an answer changes. `src/data/mock.ts` is a source over
-fictitious data; write one on NATS, Flux or the platform APIs and pass it to
-`<SourceProvider>` in `src/main.tsx`.
+Screens read only the types in `src/data/contracts.ts` (the session, open
+items, channels and messages, drafts, projects, environments, versions and
+the project tabs) through a `ConsoleSource`; writes (`act`, `respond`,
+`send`, `shareWithAll`) go through it too, so the source decides what an
+answer changes. `ConsoleSource` is made of parts, each named after the API
+that fills it: `IdentitySource` (Zitadel session and members),
+`MessagingSource` (NATS: Offen, chat, the summary), `DeliverySource` (Flux
+status and Forgejo: projects, environments, versions, notices),
+`InsightSource` (monitoring, security, costs) and `RepositorySource` (docs
+and architecture). `src/data/mock.ts` is a source over fictitious data with
+three sample accounts; write one on the platform APIs and render
+`<SourceProvider source={…}><Console /></SourceProvider>` in `src/main.tsx`
+instead of `<MockConsole>`.
 
 ## After copying
 
 - Replace `"@loopfactory/tokens": "workspace:*"` with a pinned version.
-- Restyle by overriding token variables after the import in `src/index.css`.
+- Restyle by overriding token variables after the import in `src/index.css`;
+  put your name and mark in `src/brand.ts`.
+- Switch modules and extensions on or off in `src/navigation.ts`.
 - Add shadcn/ui components with its CLI (`components.json` is set up).
 - Routing is a tiny hash router in `src/router.ts`; swap it for a router
   when the portal grows.

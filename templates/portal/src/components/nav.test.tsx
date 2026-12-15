@@ -19,11 +19,11 @@ describe('Navigation', () => {
     expect(await screen.findByRole('heading', { name: 'Offen', level: 1 })).toBeTruthy();
   });
 
-  test('the gear opens Verwaltung with Kosten, Secrets and Team & Zugriff', async () => {
+  test('the gear opens Verwaltung with Kosten, Secrets, Team & Zugriff and the switched-on KI-Modelle', async () => {
     const user = userEvent.setup();
     renderConsole('#/chat');
     await user.click(await screen.findByRole('button', { name: 'Verwaltung' }));
-    for (const name of [/Kosten/, /Secrets/, /Team & Zugriff/]) {
+    for (const name of [/Kosten/, /Secrets/, /Team & Zugriff/, /KI-Modelle/]) {
       expect(await screen.findByRole('menuitem', { name })).toBeTruthy();
     }
     expect(screen.queryByRole('menuitem', { name: /Plattform/ })).toBeNull();
@@ -37,8 +37,9 @@ describe('Navigation', () => {
     expect((screen.getByRole('textbox', { name: 'Nachricht an dev-agent' }) as HTMLInputElement).value).toBe('Was kostet lager?');
   });
 
-  test('the Verwaltung pages are stubs for now', async () => {
+  test('the Verwaltung pages open by deep link', async () => {
     renderConsole('#/verwaltung/team');
-    expect(await screen.findByRole('heading', { name: 'Team & Zugriff' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Team & Zugriff', level: 1 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Verwaltung' }).className).toContain('bg-accent');
   });
 });

@@ -9,6 +9,7 @@ import { split, waitsOnMe } from '@/lib/open';
 import { cn } from '@/lib/utils';
 import { to, type Route } from '@/router';
 import { Channel } from './channel';
+import { Glance } from './glance';
 import { Offen } from './offen';
 
 interface Groups {
@@ -214,7 +215,10 @@ export function Chat({ channelId, route }: { channelId: string | undefined; rout
             <h1 className="m-0 text-[19px] font-[650]">Kanal nicht gefunden</h1>
           </section>
         ) : channel === undefined ? (
-          <Offen items={items} me={me} projects={projects} />
+          <>
+            <Glance projects={projects} />
+            <Offen items={items} me={me} projects={projects} />
+          </>
         ) : (
           <Channel
             channel={channel}

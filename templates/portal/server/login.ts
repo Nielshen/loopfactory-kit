@@ -32,6 +32,8 @@ export interface Flow {
   /** Signed up in this flow: offered a passkey once. */
   registered: boolean;
   passkeyOffered: boolean;
+  /** The setup the last step offered; only that setup may start. */
+  offer?: 'totp-setup' | 'passkey-setup';
   /** A started TOTP registration, verified next. */
   totpPending: boolean;
   /** A started passkey registration. */
@@ -106,6 +108,7 @@ export function loginFlows(deps: LoginDeps) {
   };
 
   const next = async (id: string, flow: Flow): Promise<Step> => {
+    flow.offer = undefined;
     if (flow.first === 'password' && !flow.second) {
       if (flow.methods.includes('totp')) return { kind: 'totp' };
       if (hasSecondFactor(flow.methods)) throw new LoginFailure('method-unsupported');
@@ -115,28 +118,28 @@ export function loginFlows(deps: LoginDeps) {
           return { kind: 'passkey', loginName: flow.loginName ?? '', password: false };
         }
         if (hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) throw new LoginFailure('method-unsupported');
+        flow.offer = 'totp-setup';
         return { kind: 'totp-setup', required: true };
       }
     }
     if (!satisfied(flow)) throw new LoginFailure('expired');
     if (flow.registered && !flow.passkeyOffered && flow.settings.passkeysAllowed && !flow.methods.includes('passkey')) {
       flow.passkeyOffered = true;
+      flow.offer = 'passkey-setup';
       return { kind: 'passkey-setup' };
     }
     const session = flow.session;
     if (session === undefined) throw new LoginFailure('expired');
+    // The flow ends here whatever happens: a proven sign-in never lingers to set something up.
+    flows.delete(id);
     let redirect: string;
     try {
       redirect = await zitadel.finishAuthRequest(flow.authRequest, session);
     } catch (error) {
-      // Finished elsewhere or gone: this flow can never finish, so it ends.
-      if (error instanceof ZitadelError && error.status < 500) {
-        flows.delete(id);
-        throw new LoginFailure('expired');
-      }
+      // Finished elsewhere or gone: start again.
+      if (error instanceof ZitadelError && error.status < 500) throw new LoginFailure('expired');
       throw error;
     }
-    flows.delete(id);
     return { kind: 'done', redirect };
   };
 
@@ -159,11 +162,13 @@ export function loginFlows(deps: LoginDeps) {
       // These screens serve the console's client only.
       if (request.clientId !== deps.clientId) throw new LoginFailure('expired');
       const settings = await zitadel.loginSettings();
+      // Sign-up follows the policy of the organization it goes into.
+      const signup = deps.signupOrganization === undefined ? settings : await zitadel.loginSettings(deps.signupOrganization);
       flows.set(newId, { authRequest: request.id, settings, instanceSettings: settings, known: false, methods: [], second: false, registered: false, passkeyOffered: false, totpPending: false, failures: 0 });
       return {
-        options: publicOptions(settings),
+        options: { ...publicOptions(settings), allowRegister: signup.allowRegister && signup.allowUsernamePassword },
         step: { kind: 'loginname', ...(request.loginHint === undefined ? {} : { loginHint: request.loginHint }) },
-        register: request.prompt.includes('PROMPT_CREATE') && settings.allowRegister,
+        register: request.prompt.includes('PROMPT_CREATE') && signup.allowRegister && signup.allowUsernamePassword,
       };
     },
 
@@ -183,6 +188,7 @@ export function loginFlows(deps: LoginDeps) {
         second: false,
         registered: false,
         passkeyOffered: false,
+        offer: undefined,
         totpPending: false,
         passkeyPending: undefined,
       });
@@ -194,7 +200,8 @@ export function loginFlows(deps: LoginDeps) {
         // All at once, after every await.
         Object.assign(flow, { userId: created.userId, session: { sessionId: created.sessionId, sessionToken: created.sessionToken }, methods, settings, known: true });
       } catch (error) {
-        if (!notFound(error)) throw error;
+        // Unknown, locked or deactivated: all look the same from here.
+        if (!refused(error)) throw error;
       }
       const passkey = flow.known && flow.settings.passkeysAllowed && flow.methods.includes('passkey');
       const password = flow.settings.allowUsernamePassword && (!flow.known || flow.methods.includes('password'));
@@ -275,7 +282,7 @@ export function loginFlows(deps: LoginDeps) {
       const flow = flowOf(id);
       // Only after the password, and only for an account without any second
       // factor: otherwise a password alone could replace the second factor.
-      if (flow.first !== 'password' || flow.second || hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) {
+      if (flow.offer !== 'totp-setup' || flow.first !== 'password' || flow.second || hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) {
         throw new LoginFailure('expired');
       }
       const userId = userOf(flow);
@@ -308,7 +315,7 @@ export function loginFlows(deps: LoginDeps) {
 
     async passkeySetupOptions(id: string | undefined): Promise<WebAuthnJson> {
       const flow = flowOf(id);
-      if (!satisfied(flow) || !flow.settings.passkeysAllowed) throw new LoginFailure('expired');
+      if (flow.offer !== 'passkey-setup' || !satisfied(flow) || !flow.settings.passkeysAllowed) throw new LoginFailure('expired');
       const userId = userOf(flow);
       const sessionId = flow.session?.sessionId;
       const started = await zitadel.registerPasskey(userId, domain);
@@ -320,7 +327,7 @@ export function loginFlows(deps: LoginDeps) {
     async passkeySetup(id: string | undefined, credential: unknown): Promise<Step> {
       const flow = flowOf(id);
       if (typeof credential !== 'object' || credential === null) throw new LoginFailure('invalid');
-      if (flow.passkeyPending === undefined || !satisfied(flow)) throw new LoginFailure('expired');
+      if (flow.offer !== 'passkey-setup' || flow.passkeyPending === undefined || !satisfied(flow)) throw new LoginFailure('expired');
       const userId = userOf(flow);
       const sessionId = flow.session?.sessionId;
       try {
@@ -338,7 +345,7 @@ export function loginFlows(deps: LoginDeps) {
     async skip(id: string | undefined): Promise<Step> {
       const flow = flowOf(id);
       // Only the optional passkey offer can be skipped, never a required step.
-      if (!satisfied(flow)) throw new LoginFailure('expired');
+      if (flow.offer !== 'passkey-setup' || !satisfied(flow)) throw new LoginFailure('expired');
       flow.passkeyOffered = true;
       return next(flowIdOf(id), flow);
     },

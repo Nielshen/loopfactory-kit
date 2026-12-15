@@ -3,7 +3,7 @@ import { LoginFailure, type LoginError } from '../src/login/contract';
 import { fakeZitadel, type FakeAccount } from './fake-zitadel';
 import { loginFlows, MAX_FAILURES, type Flow } from './login';
 import { memoryStore } from './store';
-import { ZitadelError, type LoginSettings } from './zitadel';
+import { ZitadelError, type AuthMethod, type LoginSettings } from './zitadel';
 
 // The login flows against a Zitadel in memory: each step moves on only with
 // what the person proved, and nothing a password alone may not do happens.
@@ -290,6 +290,24 @@ describe('start', () => {
     expect(flows.get('f1')).toBeUndefined();
   });
 
+  test('sign-up is offered by the policy of the organization it goes into', async () => {
+    const fake = fakeZitadel({ settings: { allowRegister: false }, orgSettings: { open: { allowRegister: true } }, prompt: ['PROMPT_CREATE'] });
+    const login = loginFlows({ zitadel: fake.api, flows: memoryStore<Flow>(60_000), origin: 'http://localhost:5173', clientId: 'console', signupOrganization: 'open' });
+    const started = await login.start('f1', 'V2_1');
+    expect(started.options.allowRegister).toBe(true);
+    expect(started.register).toBe(true);
+    expect(await login.register('f1', { givenName: 'E', familyName: 'M', email: 'e@example.test', password: 'a long enough passphrase' })).toEqual({ kind: 'passkey-setup' });
+  });
+
+  test('a locked or deactivated account looks like an unknown one', async () => {
+    const fake = fakeZitadel();
+    const api = { ...fake.api, createSession: async () => Promise.reject(new ZitadelError(400, 9, 'user locked')) };
+    const login = loginFlows({ zitadel: api, flows: memoryStore<Flow>(60_000), origin: 'http://localhost:5173', clientId: 'console' });
+    await login.start('f1', 'V2_1');
+    expect(await login.loginName('f1', 'locked@example.test')).toEqual({ kind: 'password', loginName: 'locked@example.test', passkey: false });
+    expect(await reason(login.password('f1', 'x'))).toBe('failed');
+  });
+
   test('a flow nobody started is expired', async () => {
     const { login } = setup();
     expect(await reason(login.loginName(undefined, 'anna@example.test'))).toBe('expired');
@@ -351,6 +369,22 @@ describe('steps of one flow never interleave', () => {
     await switched;
     expect(await reason(login.passkeySetupOptions('f1'))).toBe('expired');
     expect(fake.called('registerPasskey')).toEqual([]);
+  });
+
+  test('a finish that fails for any reason ends the flow: nothing can be set up afterwards', async () => {
+    for (const methods of [['password'], ['password', 'passkey']] as AuthMethod[][]) {
+      const fake = fakeZitadel({ accounts: [{ id: 'a', loginName: 'a', password: 'a password 1234', methods }] });
+      const api = { ...fake.api, finishAuthRequest: async () => Promise.reject(new ZitadelError(503, 14, 'unavailable')) };
+      const flows = memoryStore<Flow>(60_000);
+      const login = loginFlows({ zitadel: api, flows, origin: 'http://localhost:5173', clientId: 'console' });
+      await login.start('f1', 'V2_1');
+      await login.loginName('f1', 'a');
+      await login.password('f1', 'a password 1234').catch(() => undefined);
+      expect(flows.get('f1')).toBeUndefined();
+      expect(await reason(login.totpSetup('f1'))).toBe('expired');
+      expect(await reason(login.passkeySetupOptions('f1'))).toBe('expired');
+      expect(fake.called('registerTotp').concat(fake.called('registerPasskey'))).toEqual([]);
+    }
   });
 
   test('a flow whose auth request was finished elsewhere ends', async () => {

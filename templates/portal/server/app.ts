@@ -35,13 +35,21 @@ export interface AuthDeps {
 
 const TEN_MINUTES = 10 * 60 * 1000;
 const EIGHT_HOURS = 8 * 60 * 60 * 1000;
-export const COOKIES = { pending: 'lf_signin', flow: 'lf_login', session: 'lf_session' } as const;
+/** Cookie names; on https with the `__Host-`/`__Secure-` prefixes, so no sibling subdomain can plant them. */
+export function cookieNames(secure: boolean) {
+  return {
+    pending: `${secure ? '__Secure-' : ''}lf_signin`,
+    flow: `${secure ? '__Secure-' : ''}lf_login`,
+    session: `${secure ? '__Host-' : ''}lf_session`,
+  } as const;
+}
 
 export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
   const fetcher = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
   const zitadel = deps.zitadel ?? zitadelApi(config.issuer, config.loginToken, fetcher);
   const secure = new URL(config.origin).protocol === 'https:';
+  const COOKIES = cookieNames(secure);
   const client: OidcClient = {
     issuer: config.issuer,
     clientId: config.clientId,

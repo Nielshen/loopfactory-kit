@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { authApp, cookies, safeReturn, type AuthConfig } from './app';
+import { authApp, cookieNames, cookies, safeReturn, type AuthConfig } from './app';
 import { fakeZitadel } from './fake-zitadel';
 import { base64url } from './oidc';
 
@@ -43,7 +43,7 @@ function setup(claims: (nonce: string) => Record<string, unknown> = () => ({})) 
         preferred_username: 'anna@example.test',
         'urn:zitadel:iam:user:resourceowner:id': 'org-1',
         'urn:zitadel:iam:user:resourceowner:name': 'Beispiel GmbH',
-        'urn:zitadel:iam:org:project:roles': { admin: { 'org-1': 'example' } },
+        'urn:zitadel:iam:org:project:roles': { admin: { 'org-1': 'example' }, owner: { 'org-other': 'other' } },
         ...claims(nonce),
       }),
     });
@@ -226,6 +226,11 @@ describe('login steps over HTTP', () => {
     expect(await (await s.app.handle(broken)).json()).toEqual({ error: 'invalid' });
     expect((await s.app.handle(post('/auth/login/nothing', {}))).status).toBe(404);
   });
+});
+
+test('on https the cookies carry the prefixes no sibling subdomain can plant', () => {
+  expect(cookieNames(true)).toEqual({ pending: '__Secure-lf_signin', flow: '__Secure-lf_login', session: '__Host-lf_session' });
+  expect(cookieNames(false).session).toBe('lf_session');
 });
 
 test('cookies are parsed by name', () => {

@@ -85,6 +85,7 @@ export async function exchangeCode(
       'content-type': 'application/x-www-form-urlencoded',
       accept: 'application/json',
     },
+    signal: AbortSignal.timeout(10_000),
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
@@ -113,7 +114,7 @@ export async function exchangeCode(
       id: str(claims['urn:zitadel:iam:user:resourceowner:id']),
       name: str(claims['urn:zitadel:iam:user:resourceowner:name']),
     },
-    roles: typeof roleClaim === 'object' && roleClaim !== null ? Object.keys(roleClaim) : [],
+    roles: ownRoles(roleClaim, str(claims['urn:zitadel:iam:user:resourceowner:id'])),
     idToken,
     accessToken,
     expiresAt: now + expiresIn * 1000,
@@ -137,6 +138,14 @@ function jwtClaims(token: string): Record<string, unknown> {
   const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0))));
   if (typeof claims !== 'object' || claims === null) throw new Error('ID token: malformed');
   return claims as Record<string, unknown>;
+}
+
+/** Role keys granted in the person's own organization only: `{ role: { orgId: domain } }`. */
+function ownRoles(claim: unknown, organizationId: string): string[] {
+  if (typeof claim !== 'object' || claim === null || organizationId === '') return [];
+  return Object.entries(claim as Record<string, unknown>)
+    .filter(([, orgs]) => typeof orgs === 'object' && orgs !== null && organizationId in orgs)
+    .map(([role]) => role);
 }
 
 function str(value: unknown): string {

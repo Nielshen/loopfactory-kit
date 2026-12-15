@@ -1,7 +1,10 @@
 /**
  * Server-side state behind an opaque cookie: sign-in attempts, login flows
- * and console sessions. In memory, so it holds for one replica; several
- * replicas need a shared store with the same interface (NATS KV, Valkey).
+ * and console sessions. In memory, so it holds for one replica. Login flows
+ * are changed in place and their steps are serialized in this process
+ * (login.ts), so several replicas need more than a shared store with this
+ * interface: sticky sessions, or a store that saves after every step plus
+ * a lock per flow.
  */
 export interface Store<T> {
   get(id: string): T | undefined;

@@ -5,7 +5,7 @@ import { Segmented } from '@/components/segmented';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { DocComment, DocItem, DocKind, DocRun, Project, Visibility } from '@/data/contracts';
-import { useActions, useLoad } from '@/data/source';
+import { useActions, useCan, useLoad } from '@/data/source';
 import { ago, at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
@@ -56,6 +56,7 @@ function VisibilityBadge({ visibility }: { visibility: Visibility }) {
 /** "Für alle freigeben" opens a pull request; once open, the item shows it until the merge. */
 function Share({ project, item }: { project: Project; item: DocItem }) {
   const { shareWithAll } = useActions();
+  const canWrite = useCan()('write');
   const hint = `share-${item.id}`;
   if (item.visibility.kind === 'all') return null;
   if (item.share !== undefined) {
@@ -68,6 +69,7 @@ function Share({ project, item }: { project: Project; item: DocItem }) {
       </span>
     );
   }
+  if (!canWrite) return null;
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       <Button size="sm" aria-describedby={hint} onClick={() => void shareWithAll(project.id, item.id)}>
@@ -82,6 +84,7 @@ function Share({ project, item }: { project: Project; item: DocItem }) {
 
 /** Every document, ADR, RFC, presentation and video of the project, with who sees it. */
 function Library({ project, items, openId }: { project: Project; items: readonly DocItem[]; openId: string | undefined }) {
+  const allowed = useCan();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('alle');
   const shown = items.filter((i) => filter === 'alle' || i.kind === filter);
   return (
@@ -89,9 +92,11 @@ function Library({ project, items, openId }: { project: Project; items: readonly
       <div className="flex flex-wrap items-center gap-2.5">
         <Segmented label="Art filtern" options={FILTERS} value={filter} onChange={setFilter} />
         <span className="flex-1" />
-        <Button size="sm" title="Der dev-agent erstellt Folien aus Docs und Fahrplan">
-          + Präsentation
-        </Button>
+        {allowed('write') && (
+          <Button size="sm" title="Der dev-agent erstellt Folien aus Docs und Fahrplan">
+            + Präsentation
+          </Button>
+        )}
       </div>
       <ul aria-label="Docs" className="surface m-0 flex list-none flex-col p-0">
         {shown.map((item) => (
@@ -135,6 +140,7 @@ function Run({ run, selected }: { run: DocRun; selected: string | undefined }): 
 
 function Margin({ comment, selected, onPick }: { comment: DocComment; selected: boolean; onPick: () => void }) {
   const { respond } = useActions();
+  const canWrite = useCan()('write');
   const chat = to(`chat/${comment.anchor.channelId}`, comment.anchor.messageId ? { m: comment.anchor.messageId } : {});
   return (
     <li className={cn('surface flex flex-col gap-1.5 px-3 py-2.5', comment.author.kind === 'agent' && 'surface-agent', selected && 'shadow-[var(--shadow-selected)]')}>
@@ -153,7 +159,7 @@ function Margin({ comment, selected, onPick }: { comment: DocComment; selected: 
         <span className="text-sm">{comment.text}</span>
       </button>
       <span className="flex flex-wrap items-center gap-1.5">
-        {comment.kind === 'change' && comment.response === undefined && (
+        {canWrite && comment.kind === 'change' && comment.response === undefined && (
           <>
             <Button size="sm" variant="default" onClick={() => void respond(comment.id, 'accept')}>
               Annehmen
@@ -166,9 +172,11 @@ function Margin({ comment, selected, onPick }: { comment: DocComment; selected: 
         {comment.kind === 'change' && comment.response !== undefined && (
           <>
             <Badge tone={comment.response === 'accept' ? 'ok' : 'neutral'}>{comment.response === 'accept' ? '✓ Angenommen' : 'Abgelehnt'}</Badge>
-            <Button size="sm" variant="ghost" onClick={() => void respond(comment.id, null)}>
-              Rückgängig
-            </Button>
+            {canWrite && (
+              <Button size="sm" variant="ghost" onClick={() => void respond(comment.id, null)}>
+                Rückgängig
+              </Button>
+            )}
           </>
         )}
         {comment.kind !== 'change' && <span className="text-xs text-muted-foreground">{comment.meta}</span>}

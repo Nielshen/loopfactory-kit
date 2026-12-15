@@ -79,3 +79,19 @@ test('sharing with everyone opens a pull request; a video’s PR carries its man
   await source.shareWithAll('mara-b2b', 'd-freigabe');
   expect((await find('d-freigabe'))?.share).toBeUndefined();
 });
+
+test('like a server, the mock refuses what the session may not read', async () => {
+  const lea = createMockSource({ user: 'lea' });
+  await expect(lea.costs()).rejects.toThrow('Kein Zugriff');
+  expect((await lea.security('mara-b2b')).secrets).toEqual([]);
+  await expect(lea.shareWithAll('mara-b2b', 'd-grosskunden')).rejects.toThrow('Kein Zugriff');
+  const jonas = createMockSource({ user: 'jonas' });
+  for (const read of [() => jonas.overview('plattform'), () => jonas.monitoring('plattform'), () => jonas.security('plattform'), () => jonas.versions('plattform')]) {
+    await expect(read()).rejects.toThrow('Kein Zugriff');
+  }
+  expect((await jonas.security('mara-b2b')).secrets.length).toBeGreaterThan(0);
+  expect((await jonas.ball()).some((item) => item.projectIds.every((id) => id === 'plattform'))).toBe(false);
+  expect((await jonas.messages('plattform')).every((m) => m.kind === 'event')).toBe(true);
+  expect((await jonas.channels()).find((c) => c.id === 'dm-jonas')?.name).toBe('Mara Lindqvist');
+  expect((await jonas.messages('dm-lea'))).toEqual([]);
+});

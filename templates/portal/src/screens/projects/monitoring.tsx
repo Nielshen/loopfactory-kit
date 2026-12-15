@@ -4,7 +4,7 @@ import { Segmented } from '@/components/segmented';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { Project } from '@/data/contracts';
-import { useActions, useLoad } from '@/data/source';
+import { useActions, useCan, useLoad } from '@/data/source';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
 import { JumpLink } from './list';
@@ -20,6 +20,7 @@ const RANGES = [
 export function MonitoringTab({ project }: { project: Project }) {
   const data = useLoad((s) => s.monitoring(project.id), `monitoring:${project.id}`);
   const { respond } = useActions();
+  const canWrite = useCan()('write');
   const [range, setRange] = useState<(typeof RANGES)[number]['id']>('24h');
   if (data === undefined) return <p className="text-muted-foreground">Lädt …</p>;
   return (
@@ -58,7 +59,7 @@ export function MonitoringTab({ project }: { project: Project }) {
               {a.open ? <strong className="font-[650]">{a.title}</strong> : <span>{a.title}</span>}
               <span className="text-[13px] text-muted-foreground">{a.detail}</span>
               <span className="flex-1" />
-              {a.open && a.response === undefined && (
+              {canWrite && a.open && a.response === undefined && (
                 <Button size="sm" className="bg-card" onClick={() => void respond(a.id, 'issue')}>
                   → Issue
                 </Button>

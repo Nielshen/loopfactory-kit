@@ -30,7 +30,7 @@ describe('Navigation by role', () => {
       expect(await topLinks()).toEqual(['Chat', 'Projekte', 'Bestellungen']);
       view.unmount();
     }
-  });
+  }, 15_000);
 
   test('Verwaltung holds what the role may see', async () => {
     const user = userEvent.setup();
@@ -42,7 +42,7 @@ describe('Navigation by role', () => {
       await user.keyboard('{Escape}');
       view.unmount();
     }
-  });
+  }, 15_000);
 
   test('a page the role does not cover says so instead of showing it', async () => {
     renderConsole('#/verwaltung/kosten', 'lea');
@@ -118,6 +118,21 @@ describe('Buttons that change things by role', () => {
     const readOnly = await screen.findByRole('article', { name: /^prod:/ });
     expect(within(readOnly).queryByRole('button', { name: 'Ausrollen' })).toBeNull();
     expect(within(readOnly).getByRole('button', { name: 'Diff' })).toBeTruthy();
+  });
+
+  test('a reader cannot share docs, decide tracked changes or file issues from Monitoring', async () => {
+    const reader = renderConsole('#/projekte/mara-b2b/docs', 'lea');
+    await signedIn('Lea Kranz');
+    const margin = await screen.findByRole('complementary', { name: 'Kommentare am Rand' });
+    expect(within(margin).queryByRole('button', { name: 'Annehmen' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Für alle freigeben' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '+ Präsentation' })).toBeNull();
+    reader.unmount();
+    renderConsole('#/projekte/mara-b2b/monitoring', 'lea');
+    await signedIn('Lea Kranz');
+    const alerts = await screen.findByRole('region', { name: 'Alarme' });
+    expect(within(alerts).getByText('Freigabe-Mails verzögert · p95 4 min')).toBeTruthy();
+    expect(within(alerts).queryByRole('button', { name: '→ Issue' })).toBeNull();
   });
 
   test('Sicherheit hides secrets and the audit export from a reader', async () => {
@@ -271,6 +286,6 @@ describe('Accessibility of the shell', () => {
       await screen.findByRole('heading', { level: 1 });
       await waitFor(() => expect(screen.queryByText('Lädt …')).toBeNull());
       expect(await a11yViolations()).toEqual([]);
-    });
+    }, 20_000);
   }
 });

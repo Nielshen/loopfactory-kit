@@ -21,6 +21,7 @@ import type {
   ShareRequest,
 } from './contracts';
 import { ballItems, channels, CVE, drafts, messages } from './mock-chat';
+import { can } from '@/lib/roles';
 import { clock, people } from './mock-people';
 import { projects, versions } from './mock-projects';
 import { architecture, doc, docItems, overview, security } from './mock-tabs';
@@ -99,6 +100,9 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
   // What a real source does on the server: a customer never receives the platform's insides.
   const visibleItem = (item: BallItem) => full || item.projectIds.some((id) => id !== PLATFORM);
   const items = ballItems(now).filter(visibleItem);
+  /** Like a server, the mock refuses what the session may not read; the screens never ask for it. */
+  const refuse = (what: string) => Promise.reject(new Error(`Kein Zugriff: ${what}`));
+  const insidePlatform = (projectId: string) => projectId === PLATFORM && !full;
   const channelList = channels().flatMap((c) => directFor(c, me) ?? []);
   const allMessages = messages(now);
   const ownDirect = new Set(channels().filter((c) => c.kind === 'direct' && c.members.some((m) => m.id === me.id)).map((c) => c.id));
@@ -215,7 +219,7 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
     members: async () => memberList,
     glance: async () => glance(),
     notices: async () => noticeList,
-    costs: async () => costs,
+    costs: async () => (can(session, 'costs.view') ? costs : refuse('Kosten')),
     ball: async () => items.filter((item) => !closed.has(item.id)),
     act: async (itemId, action, choice) => {
       const item = items.find((i) => i.id === itemId);
@@ -269,9 +273,10 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
     draft: async (channelId) => draftList[channelId] ?? { by: people.dev, text: GENERIC_DRAFT, sources: [] },
     projects: async () => projectList,
     project: async (id) => projectList.find((p) => p.id === id),
-    versions: async (projectId) => versions(projectId),
-    overview: async (projectId) => overview(projectId),
+    versions: async (projectId) => (insidePlatform(projectId) ? refuse('Plattform') : versions(projectId)),
+    overview: async (projectId) => (insidePlatform(projectId) ? refuse('Plattform') : overview(projectId)),
     monitoring: async (projectId) => {
+      if (insidePlatform(projectId)) return refuse('Plattform');
       const project = projectList.find((p) => p.id === projectId);
       const channelId = project?.channelId ?? projectId;
       const live: AlertEntry[] = base
@@ -303,7 +308,10 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
       };
     },
     security: async (projectId) => {
-      const report = security(projectId, now);
+      if (insidePlatform(projectId)) return refuse('Plattform');
+      const found = security(projectId, now);
+      // Secrets are metadata, and still only for roles that may see them.
+      const report = can(session, 'secrets.view') ? found : { ...found, secrets: [] };
       const decided = responses.get(CVE);
       if (decided === undefined) return report;
       return {
@@ -312,6 +320,7 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
       };
     },
     doc: async (projectId, version) => {
+      if (insidePlatform(projectId)) return refuse('Plattform');
       const page = doc(projectId, version, now);
       if (page === undefined) return undefined;
       // A decided tracked change becomes plain text: the inserted one if accepted, the removed one if not.
@@ -332,17 +341,18 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
         comments: page.comments.map((c) => (responses.has(c.id) ? { ...c, response: responses.get(c.id) } : c)),
       };
     },
-    docs: async (projectId) => docItems(projectId, now).map((item) => {
+    docs: async (projectId) => insidePlatform(projectId) ? refuse('Plattform') : docItems(projectId, now).map((item) => {
       const share = shares.get(item.id);
       return share === undefined ? item : { ...item, share };
     }),
     shareWithAll: async (projectId, itemId) => {
+      if (!can(session, 'write')) return refuse('Freigeben');
       const item = docItems(projectId, now).find((i) => i.id === itemId);
       if (item === undefined || item.visibility.kind === 'all' || item.share !== undefined || shares.has(itemId)) return;
       const number = nextPr++;
       // A video's PR adds its manifest (item.path); the file stays in object storage.
       shares.set(itemId, { number, url: `https://git.loop.test/${projectId}/pulls/${number}`, state: 'open', path: item.path });
     },
-    architecture: async (projectId, version) => architecture(projectId, version),
+    architecture: async (projectId, version) => (insidePlatform(projectId) ? refuse('Plattform') : architecture(projectId, version)),
   };
 }

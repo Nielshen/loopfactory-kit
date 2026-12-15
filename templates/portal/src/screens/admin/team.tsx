@@ -50,7 +50,7 @@ export function Team({ entry }: { entry: NavEntry }) {
                     </th>
                     <td className="border-b border-muted px-3 py-2.5">
                       <span className="flex flex-wrap items-center gap-1.5">
-                        {m.role === null ? <KindBadge actor={m.actor} /> : <Badge>{ROLES[m.role].label}</Badge>}
+                        {m.role === null ? <KindBadge actor={m.actor} /> : <Badge>{(ROLES[m.role] as { label: string } | undefined)?.label ?? m.role}</Badge>}
                         {m.role === null && <span className="text-xs text-muted-foreground">handelt im Auftrag eines Menschen, nie mit mehr Rechten</span>}
                         {m.elevation && <Badge tone="info">{m.elevation}</Badge>}
                         {m.hint && <Badge tone="warn">{m.hint}</Badge>}

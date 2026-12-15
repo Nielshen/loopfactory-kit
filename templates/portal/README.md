@@ -33,12 +33,14 @@ another sample account, or switch in the account menu.
   remembered on the device). Roles change what is visible
   (`src/lib/roles.ts`): Owner and Admin see everything of their
   organization; Entwickler roll out and see secrets, but no costs and no team
-  changes; Lesen sees and talks, but no secrets, no costs and no buttons that
-  change things. Only platform admins see the platform in full; for everyone
+  changes; Lesen sees everything else and talks in the chat, but gets no
+  secrets, no costs and none of the buttons that change projects (roll out,
+  new app, share a doc, decide tracked changes, issues from Monitoring). Only platform admins see the platform in full; for everyone
   else it is a read-only entry with its status and maintenance notices, and
   its channel is read-only. A page the role does not cover says so. Hiding is
-  a convenience: the source, like the real APIs, answers only with what the
-  session may see.
+  a convenience: the mock source, as the real APIs must, refuses what the
+  session may not read (costs, secrets, the platform's tabs) and filters the
+  rest (platform items, other people's direct chats).
 - **Auf einen Blick**, above Offen: apps, agents at work, open alerts (the
   worst named) and, for roles that see costs, this month's costs, plus
   today's deploys, readable without a click.

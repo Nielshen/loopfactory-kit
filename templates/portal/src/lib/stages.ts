@@ -9,7 +9,7 @@ export function byStage<T extends Pick<Environment, 'kind'>>(environments: reado
 
 /** Where a named environment goes in a row or a table: sandboxes, dev, prod, then anything else ("alle"). */
 export function stageRank(name: string): number {
-  return name in RANK ? RANK[name as EnvironmentKind] : name.startsWith('sandbox') || name.startsWith('pr-') ? 0 : 3;
+  return Object.hasOwn(RANK, name) ? RANK[name as EnvironmentKind] : name.startsWith('sandbox') || name.startsWith('pr-') ? 0 : 3;
 }
 
 /** Rows ordered by their environment, the same order as the tiles; ties keep their order. */

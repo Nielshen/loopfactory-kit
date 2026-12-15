@@ -167,7 +167,8 @@ describe('A project', () => {
     await screen.findByRole('list', { name: 'Docs' });
     const row = () => within(screen.getByRole('list', { name: 'Docs' })).getByRole('listitem', { name: 'Für Großkunden' });
     expect(within(row()).getByText('öffnet einen PR gegen das Repo')).toBeTruthy();
-    await user.click(within(row()).getByRole('button', { name: 'Für alle freigeben' }));
+    // The button shows once the session's role allows writing: wait for it.
+    await user.click(await within(row()).findByRole('button', { name: 'Für alle freigeben' }));
     const pr = await within(row()).findByRole('link', { name: /PR #143 offen/ });
     expect(pr.getAttribute('href')).toBe('https://git.loop.test/mara-b2b/pulls/143');
     expect(within(row()).queryByRole('button', { name: 'Für alle freigeben' })).toBeNull();

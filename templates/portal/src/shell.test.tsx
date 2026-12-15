@@ -172,7 +172,8 @@ describe('Auf einen Blick', () => {
     // The worst alert is the one named, and the tile opens it in the chat.
     expect(within(alerts).getByText('Shop: Checkout p95 900 ms')).toBeTruthy();
     expect(within(alerts).getByRole('link').getAttribute('href')).toBe('#/chat/shop?m=m-checkout');
-    expect(within(within(glance).getByRole('region', { name: 'Kosten ↗' })).getByText(/1\.084/)).toBeTruthy();
+    // Costs show once the session says the role may see them: wait for it.
+    expect(within(await within(glance).findByRole('region', { name: 'Kosten ↗' })).getByText(/1\.084/)).toBeTruthy();
   });
 
   test('a developer sees no costs and nothing of the platform', async () => {

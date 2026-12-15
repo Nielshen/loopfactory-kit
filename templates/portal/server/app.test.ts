@@ -22,7 +22,7 @@ const idToken = (claims: Record<string, unknown>) =>
   ['e30', base64url(new TextEncoder().encode(JSON.stringify(claims))), 'signature-part'].join('.');
 
 function setup(claims: (nonce: string) => Record<string, unknown> = () => ({})) {
-  const fake = fakeZitadel({ clientId: 'console-client', accounts: [{ id: 'u-anna', loginName: 'anna@example.test', password: 'correct horse battery', methods: ['password'] }] });
+  const fake = fakeZitadel({ clientId: 'console-client', accounts: [{ id: 'u-anna', loginName: 'anna@example.test', password: 'correct horse battery', methods: ['password'], emailVerified: false }] });
   const tokenCalls: { headers: Headers; body: URLSearchParams }[] = [];
   let nonce = '';
   const fetcher = async (input: string, init?: RequestInit): Promise<Response> => {

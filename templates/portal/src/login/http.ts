@@ -1,6 +1,6 @@
 import { LoginFailure, type LoginApi, type LoginError, type SessionInfo, type Step, type WebAuthnJson } from './contract';
 
-const ERRORS: readonly LoginError[] = ['failed', 'expired', 'register-off', 'password-policy', 'register-failed', 'method-unsupported', 'invalid', 'unavailable'];
+const ERRORS: readonly LoginError[] = ['failed', 'expired', 'register-off', 'password-policy', 'register-failed', 'method-unsupported', 'email-unverified', 'invalid', 'unavailable'];
 
 async function post<T>(path: string, body: unknown = {}): Promise<T> {
   let response: Response;

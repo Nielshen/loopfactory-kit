@@ -25,8 +25,9 @@ another sample account, or switch in the account menu.
 The login screens (`src/login/`) are the console's own, in its look, on
 Zitadel's Session API v2: sign-in with a password or a passkey, TOTP as the
 second factor (set up on the spot where the login policy forces one),
-sign-up where the policy allows it (then a passkey is offered), and
-password reset by email. They follow the flows of Zitadel's Login V2
+sign-up where the policy allows it (the person then confirms the address
+from the email and signs in), a passkey offered once after a password
+sign-in, and password reset by email. They follow the flows of Zitadel's Login V2
 without copying it.
 
 How it fits together:
@@ -45,9 +46,11 @@ How it fits together:
   HttpOnly cookies. Because the service user may do anything, the server
   checks each step against what the person has proven (`server/login.ts`):
   a TOTP is added only after the password and only to an account without a
-  second factor, a passkey only by a fully signed-in person, sign-up only
-  when the policy allows it, and a password reset answers the same whether
-  the name exists or not.
+  second factor or passkey, a passkey only by a fully signed-in person, and
+  either only for an account with a verified email address (so a sign-up
+  for someone else's address gets no factor); sign-up only when the policy
+  allows it, and it does not sign in; a password reset answers the same
+  whether the name exists or not.
 - Writes are accepted only as JSON from the console's own origin. The
   built console is served with a strict content security policy
   (`server/main.ts`). Sessions live in memory: one replica, until a shared
@@ -82,8 +85,8 @@ default) for the limit per account in Zitadel itself; after a TOTP set up on the
 spot, the session carries the password check only (the TOTP check follows
 on the next sign-in).
 
-Not built yet: email verification after sign-up (Zitadel sends the code;
-its screen follows), other second factors (U2F, OTP by SMS or email:
+Not built yet: the email verification screen (Zitadel's email carries the
+code; until the screen exists, an admin or Zitadel's own page verifies), other second factors (U2F, OTP by SMS or email:
 accounts with one are told so), external identity providers, a QR code for
 the TOTP key (the key and an `otpauth:` link are shown), per-customer
 branding of the login.

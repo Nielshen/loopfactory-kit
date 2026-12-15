@@ -29,8 +29,8 @@ export interface Flow {
   methods: readonly AuthMethod[];
   first?: 'password' | 'passkey';
   second: boolean;
-  /** Signed up in this flow: offered a passkey once. */
-  registered: boolean;
+  /** The account's email is verified: only then may a new factor be added. */
+  emailVerified: boolean;
   passkeyOffered: boolean;
   /** The setup the last step offered; only that setup may start. */
   offer?: 'totp-setup' | 'passkey-setup';
@@ -54,6 +54,10 @@ export interface LoginDeps {
   readonly resets?: Store<true>;
   /** Wrong second-factor codes per account, across flows (15 minutes). */
   readonly codeFailures?: Store<number>;
+  /** Offer a passkey after a password sign-in, once per account (default on). */
+  readonly offerPasskey?: boolean;
+  /** Accounts offered a passkey lately (30 days), so the offer does not nag. */
+  readonly passkeyOffers?: Store<true>;
 }
 
 /** Wrong guesses one flow allows before it ends; Zitadel's lockout policy counts too. */
@@ -69,9 +73,14 @@ export function loginFlows(deps: LoginDeps) {
   const domain = new URL(deps.origin).hostname;
   const resets = deps.resets ?? memoryStore<true>(60_000);
   const codeFailures = deps.codeFailures ?? memoryStore<number>(15 * 60_000);
+  const passkeyOffers = deps.passkeyOffers ?? memoryStore<true>(30 * 24 * 60 * 60_000);
   const codeBlocked = (userId: string | undefined): boolean => userId !== undefined && (codeFailures.get(userId) ?? 0) >= MAX_CODE_FAILURES;
   const codeFailed = (userId: string | undefined): void => {
     if (userId !== undefined) codeFailures.set(userId, (codeFailures.get(userId) ?? 0) + 1);
+  };
+  const codeSucceeded = (userId: string | undefined): void => {
+    const count = userId === undefined ? undefined : codeFailures.get(userId);
+    if (userId !== undefined && count !== undefined) codeFailures.set(userId, Math.max(0, count - 1));
   };
   /** The running step of each flow; the next waits for it. */
   const running = new Map<string, Promise<unknown>>();
@@ -127,13 +136,26 @@ export function loginFlows(deps: LoginDeps) {
           return { kind: 'passkey', loginName: flow.loginName ?? '', password: false };
         }
         if (hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) throw new LoginFailure('method-unsupported');
+        if (!flow.emailVerified) throw new LoginFailure('email-unverified');
         flow.offer = 'totp-setup';
         return { kind: 'totp-setup', required: true };
       }
     }
     if (!satisfied(flow)) throw new LoginFailure('expired');
-    if (flow.registered && !flow.passkeyOffered && flow.settings.passkeysAllowed && !flow.methods.includes('passkey')) {
+    // A passkey is offered after a password sign-in, only to an account whose
+    // email is verified: a sign-up for someone else's address gets no factor.
+    if (
+      deps.offerPasskey !== false &&
+      flow.first === 'password' &&
+      flow.emailVerified &&
+      !flow.passkeyOffered &&
+      flow.userId !== undefined &&
+      passkeyOffers.get(flow.userId) === undefined &&
+      flow.settings.passkeysAllowed &&
+      !flow.methods.includes('passkey')
+    ) {
       flow.passkeyOffered = true;
+      passkeyOffers.set(flow.userId, true);
       flow.offer = 'passkey-setup';
       return { kind: 'passkey-setup' };
     }
@@ -173,7 +195,7 @@ export function loginFlows(deps: LoginDeps) {
       const settings = await zitadel.loginSettings();
       // Sign-up follows the policy of the organization it goes into.
       const signup = deps.signupOrganization === undefined ? settings : await zitadel.loginSettings(deps.signupOrganization);
-      flows.set(newId, { authRequest: request.id, settings, instanceSettings: settings, known: false, methods: [], second: false, registered: false, passkeyOffered: false, totpPending: false, failures: 0 });
+      flows.set(newId, { authRequest: request.id, settings, instanceSettings: settings, known: false, methods: [], second: false, emailVerified: false, passkeyOffered: false, totpPending: false, failures: 0 });
       return {
         options: { ...publicOptions(settings), allowRegister: signup.allowRegister && signup.allowUsernamePassword },
         step: { kind: 'loginname', ...(request.loginHint === undefined ? {} : { loginHint: request.loginHint }) },
@@ -195,7 +217,7 @@ export function loginFlows(deps: LoginDeps) {
         methods: [],
         first: undefined,
         second: false,
-        registered: false,
+        emailVerified: false,
         passkeyOffered: false,
         offer: undefined,
         totpPending: false,
@@ -206,8 +228,9 @@ export function loginFlows(deps: LoginDeps) {
         const methods = await zitadel.authMethods(created.userId);
         // The account's organization may be stricter than the instance (forced MFA).
         const settings = await zitadel.loginSettings(created.organizationId);
+        const emailVerified = await zitadel.emailVerified(created.userId);
         // All at once, after every await.
-        Object.assign(flow, { userId: created.userId, session: { sessionId: created.sessionId, sessionToken: created.sessionToken }, methods, settings, known: true });
+        Object.assign(flow, { userId: created.userId, session: { sessionId: created.sessionId, sessionToken: created.sessionToken }, methods, settings, emailVerified, known: true });
       } catch (error) {
         // Unknown, locked or deactivated: all look the same from here.
         if (!refused(error)) throw error;
@@ -276,16 +299,16 @@ export function loginFlows(deps: LoginDeps) {
       const { sessionId } = sessionOf(flow);
       // Too many wrong codes for this account lately: refused without asking Zitadel.
       if (codeBlocked(userId)) throw failed(flowIdOf(id), flow);
+      // Counted before the call, so parallel flows cannot all pass the limit at once.
+      codeFailed(userId);
       let checked: SessionTokens;
       try {
         checked = await zitadel.checkTotp(sessionId, code);
       } catch (error) {
-        if (refused(error)) {
-          codeFailed(userId);
-          throw failed(flowIdOf(id), flow);
-        }
+        if (refused(error)) throw failed(flowIdOf(id), flow);
         throw error;
       }
+      codeSucceeded(userId);
       same(flow, userId, sessionId);
       flow.session = checked;
       flow.second = true;
@@ -296,7 +319,7 @@ export function loginFlows(deps: LoginDeps) {
       const flow = flowOf(id);
       // Only after the password, and only for an account without any second
       // factor: otherwise a password alone could replace the second factor.
-      if (flow.offer !== 'totp-setup' || flow.first !== 'password' || flow.second || hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) {
+      if (flow.offer !== 'totp-setup' || flow.first !== 'password' || flow.second || !flow.emailVerified || hasStrongFactor(flow.methods) || !flow.settings.totpAllowed) {
         throw new LoginFailure('expired');
       }
       const userId = userOf(flow);
@@ -329,7 +352,7 @@ export function loginFlows(deps: LoginDeps) {
 
     async passkeySetupOptions(id: string | undefined): Promise<WebAuthnJson> {
       const flow = flowOf(id);
-      if (flow.offer !== 'passkey-setup' || !satisfied(flow) || !flow.settings.passkeysAllowed) throw new LoginFailure('expired');
+      if (flow.offer !== 'passkey-setup' || !flow.emailVerified || !satisfied(flow) || !flow.settings.passkeysAllowed) throw new LoginFailure('expired');
       const userId = userOf(flow);
       const sessionId = flow.session?.sessionId;
       const started = await zitadel.registerPasskey(userId, domain);
@@ -372,32 +395,17 @@ export function loginFlows(deps: LoginDeps) {
       // Sign-up sets a password; where passwords are off it would make an account nobody can use.
       if (!settings.allowUsernamePassword) throw new LoginFailure('method-unsupported');
       const person = registration(input);
-      let userId: string;
       try {
-        userId = await zitadel.addHuman({ ...person, organizationId: deps.signupOrganization });
+        await zitadel.addHuman({ ...person, organizationId: deps.signupOrganization });
       } catch (error) {
         if (error instanceof ZitadelError && error.code === 3) throw new LoginFailure('password-policy');
         if (error instanceof ZitadelError && error.status < 500) throw new LoginFailure('register-failed');
         throw error;
       }
-      const session = await zitadel.createSessionForUser(userId);
-      const checked = await zitadel.checkPassword(session.sessionId, person.password);
-      // All at once, after every await; nothing pending from before carries over.
-      Object.assign(flow, {
-        loginName: person.email,
-        userId,
-        session: checked,
-        settings,
-        known: true,
-        methods: ['password'],
-        first: 'password',
-        second: false,
-        registered: true,
-        passkeyOffered: false,
-        totpPending: false,
-        passkeyPending: undefined,
-      });
-      return next(flowIdOf(id), flow);
+      // No sign-in yet: the address may be someone else's. The person
+      // confirms it from the email and then signs in like everyone.
+      flows.delete(flowIdOf(id));
+      return { kind: 'registered', email: person.email };
     },
 
     async requestReset(loginName: unknown): Promise<void> {

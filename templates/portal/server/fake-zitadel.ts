@@ -9,6 +9,8 @@ export interface FakeAccount {
   readonly id: string;
   readonly loginName: string;
   readonly organizationId?: string;
+  /** Verified unless false. */
+  emailVerified?: boolean;
   password?: string;
   methods: AuthMethod[];
 }
@@ -73,10 +75,8 @@ export function fakeZitadel(
       if (found === undefined) throw missing();
       return { ...open(found.id), userId: found.id, organizationId: found.organizationId ?? 'org-default' };
     },
-    async createSessionForUser(userId) {
-      log('createSessionForUser', userId);
-      account(userId);
-      return open(userId);
+    async emailVerified(userId) {
+      return account(userId).emailVerified !== false;
     },
     async checkPassword(sessionId, password) {
       log('checkPassword', sessionId);
@@ -139,7 +139,7 @@ export function fakeZitadel(
       if ([...accounts.values()].some((a) => a.loginName === person.email)) throw new ZitadelError(409, 6, 'exists');
       if (person.password.length < 12) throw new ZitadelError(400, 3, 'too short');
       const id = `u${++counter}`;
-      accounts.set(id, { id, loginName: person.email, password: person.password, methods: ['password'] });
+      accounts.set(id, { id, loginName: person.email, password: person.password, methods: ['password'], emailVerified: false });
       return id;
     },
   };

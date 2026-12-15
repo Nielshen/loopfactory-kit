@@ -127,10 +127,12 @@ describe('Login', () => {
     expect(await screen.findByLabelText('Passwort')).toBeDefined();
   });
 
-  test('after sign-up a passkey is offered and may wait', async () => {
-    const skip = mock(async () => DONE);
+  test('after sign-up the person is asked to confirm the address, then to sign in', async () => {
     const api = fakeApi(
-      { register: async () => ({ kind: 'passkey-setup' }), skip, start: async () => ({ options: { ...OPTIONS, allowRegister: true }, step: { kind: 'loginname' }, register: true }) },
+      {
+        register: async (person) => ({ kind: 'registered', email: person.email }),
+        start: async () => ({ options: { ...OPTIONS, allowRegister: true }, step: { kind: 'loginname' }, register: true }),
+      },
       { allowRegister: true },
     );
     const { go, user } = show(api);
@@ -139,6 +141,19 @@ describe('Login', () => {
     await user.type(screen.getByLabelText('E-Mail'), 'eva@example.test');
     await user.type(screen.getByLabelText('Passwort'), 'ein langes passwort');
     await user.click(screen.getByRole('button', { name: 'Konto anlegen' }));
+    expect(await screen.findByRole('heading', { name: 'Konto angelegt' })).toBeDefined();
+    expect(screen.getByText(/eva@example\.test/)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Anmelden' }));
+    expect(go).toHaveBeenCalledWith('/auth/signin');
+  });
+
+  test('a passkey offered after sign-in may wait', async () => {
+    const skip = mock(async () => DONE);
+    const { go, user } = show(fakeApi({ password: async () => ({ kind: 'passkey-setup' }), skip }));
+    await user.type(await screen.findByLabelText('E-Mail oder Benutzername'), 'anna');
+    await user.click(screen.getByRole('button', { name: 'Weiter' }));
+    await user.type(await screen.findByLabelText('Passwort'), 'pw');
+    await user.click(screen.getByRole('button', { name: 'Anmelden' }));
     await user.click(await screen.findByRole('button', { name: 'Später' }));
     expect(skip).toHaveBeenCalled();
     expect(go).toHaveBeenCalledWith(DONE.redirect);

@@ -72,6 +72,13 @@ describe('Zitadel v2 client', () => {
     expect(z.calls[0]?.path).toBe('/v2/settings/login?ctx.orgId=o1');
   });
 
+  test("reads whether a person's email is verified", async () => {
+    const yes = recording({ 'GET /v2/users/u1': { user: { human: { email: { email: 'a@example.test', isVerified: true } } } } });
+    expect(await yes.api.emailVerified('u1')).toBe(true);
+    const no = recording({ 'GET /v2/users/u1': { user: { human: { email: { email: 'a@example.test' } } } } });
+    expect(await no.api.emailVerified('u1')).toBe(false);
+  });
+
   test('maps the authentication methods', async () => {
     const z = recording({
       'GET /v2/users/u1/authentication_methods': {

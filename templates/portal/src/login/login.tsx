@@ -41,6 +41,7 @@ const MESSAGES: Readonly<Record<LoginError, string>> = {
   'password-policy': 'Das Passwort ist zu kurz oder zu einfach. Nimm mindestens 12 Zeichen, gern einen Satz.',
   'register-failed': 'Mit diesen Angaben lässt sich kein Konto anlegen. Ist die Adresse schon registriert?',
   'method-unsupported': 'Dieses Konto braucht eine Anmeldeart, die es hier noch nicht gibt. Wende dich an einen Admin.',
+  'email-unverified': 'Bestätige zuerst deine E-Mail-Adresse über den Link in der Mail, dann melde dich wieder an.',
   invalid: 'Bitte prüfe die Eingabe.',
   unavailable: 'Die Anmeldung ist gerade nicht erreichbar. Versuch es gleich noch einmal.',
 };
@@ -98,7 +99,7 @@ export function Login({ api, params, webauthn = browserWebAuthn, go = (url) => w
     show({ kind: 'step', step });
   };
 
-  const common = { busy, run, onStep, show, api, webauthn, options };
+  const common = { busy, run, onStep, show, api, webauthn, options, go };
   return <Frame error={error}>{render(view, common, go)}</Frame>;
 }
 
@@ -110,6 +111,7 @@ interface Common {
   readonly api: LoginApi;
   readonly webauthn: WebAuthn;
   readonly options: LoginOptions | undefined;
+  readonly go: (url: string) => void;
 }
 
 function render(view: View, c: Common, go: (url: string) => void): ReactNode {
@@ -174,6 +176,15 @@ function StepView({ step, c }: { step: Step; c: Common }): ReactNode {
       return <PasskeySetup c={c} />;
     case 'done':
       return <Heading title="Angemeldet" text="Weiter zur Konsole …" />;
+    case 'registered':
+      return (
+        <>
+          <Heading title="Konto angelegt" text={`Wir haben dir eine E-Mail an ${step.email} geschickt. Bestätige deine Adresse, dann melde dich an.`} />
+          <Button variant="default" className="w-full" onClick={() => c.go(SIGN_IN)}>
+            Anmelden
+          </Button>
+        </>
+      );
   }
 }
 
@@ -319,7 +330,7 @@ function PasskeySetup({ c }: { c: Common }) {
   const create = () => void c.run(async () => c.api.passkeySetup(await c.webauthn.create(await c.api.passkeySetupOptions())), c.onStep);
   return (
     <>
-      <Heading title="Passkey einrichten?" text="Mit einem Passkey meldest du dich künftig ohne Passwort an, mit Fingerabdruck, Gesicht oder der PIN deines Geräts." />
+      <Heading title="Passkey einrichten?" text="Mit einem Passkey meldest du dich künftig ohne Passwort an, mit Fingerabdruck, Gesicht oder der PIN deines Geräts. Wir fragen nur dieses eine Mal." />
       <Button variant="default" className="w-full" onClick={create} disabled={c.busy}>
         <Icon name="key" size={16} />
         Passkey einrichten

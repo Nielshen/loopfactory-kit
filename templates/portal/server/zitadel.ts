@@ -56,7 +56,8 @@ export interface Zitadel {
   finishAuthRequest(id: string, session: SessionTokens): Promise<string>;
   /** A session for a login name; unknown names fail with status 404. */
   createSession(loginName: string): Promise<SessionTokens & { readonly userId: string; readonly organizationId: string }>;
-  createSessionForUser(userId: string): Promise<SessionTokens>;
+  /** Whether the person's email address is verified. */
+  emailVerified(userId: string): Promise<boolean>;
   checkPassword(sessionId: string, password: string): Promise<SessionTokens>;
   checkTotp(sessionId: string, code: string): Promise<SessionTokens>;
   /** Asks for a passkey challenge on the session's user. */
@@ -146,8 +147,9 @@ export function zitadel(baseUrl: string, token: string, fetcher: Fetch = fetch):
       const user = await sessionUser(call, text(created.sessionId, 'session id'));
       return { ...tokens(created), ...user };
     },
-    async createSessionForUser(userId) {
-      return tokens(await call('POST', '/v2/sessions', { checks: { user: { userId } } }));
+    async emailVerified(userId) {
+      const found = record((await call('GET', user(userId))).user);
+      return record(record(found.human).email).isVerified === true;
     },
     async checkPassword(sessionId, password) {
       return tokens(await call('PATCH', session(sessionId), { checks: { password: { password } } }), sessionId);

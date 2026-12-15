@@ -20,6 +20,8 @@ export type Step =
   | { readonly kind: 'totp' }
   | { readonly kind: 'totp-setup'; readonly required: boolean }
   | { readonly kind: 'passkey-setup' }
+  /** Signed up: the person confirms the address from the email, then signs in. */
+  | { readonly kind: 'registered'; readonly email: string }
   | { readonly kind: 'done'; readonly redirect: string };
 
 export interface Started {
@@ -42,6 +44,8 @@ export type LoginError =
   | 'register-failed'
   /** The account needs a second factor these screens do not offer yet. */
   | 'method-unsupported'
+  /** A new factor needs a verified email address first. */
+  | 'email-unverified'
   | 'invalid'
   | 'unavailable';
 
@@ -64,7 +68,7 @@ export interface LoginApi {
   totpVerify(code: string): Promise<Step>;
   passkeySetupOptions(): Promise<WebAuthnJson>;
   passkeySetup(credential: unknown): Promise<Step>;
-  /** Skips an optional setup (a passkey after sign-up). */
+  /** Skips an optional setup (the passkey offer). */
   skip(): Promise<Step>;
   register(person: Registration): Promise<Step>;
   /** Always answers the same, whether the login name exists or not. */

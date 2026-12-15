@@ -8,7 +8,7 @@
  * Secret provides it. Nothing secret is ever logged.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join, normalize } from 'node:path';
+import { join, normalize, sep } from 'node:path';
 import { authApp, type AuthConfig } from './app';
 
 export function configFrom(env: Record<string, string | undefined>, read: (path: string) => string): AuthConfig {
@@ -72,8 +72,14 @@ if (import.meta.main) {
       if (url.pathname.startsWith('/auth/')) return app.handle(request);
       if (!existsSync(dist)) return new Response('Not found', { status: 404 });
       // The built console: a file if it exists, else the page (it routes /login itself).
-      const path = normalize(join(dist, decodeURIComponent(url.pathname)));
-      const file = path.startsWith(dist) && url.pathname !== '/' ? Bun.file(path) : undefined;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(url.pathname);
+      } catch {
+        return new Response('Bad request', { status: 400, headers });
+      }
+      const path = normalize(join(dist, decoded));
+      const file = path.startsWith(`${dist}${sep}`) ? Bun.file(path) : undefined;
       const body = file !== undefined && (await file.exists()) ? file : Bun.file(join(dist, 'index.html'));
       return new Response(body, { headers });
     },

@@ -51,7 +51,7 @@ export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
   const pending: Store<Pending> = memoryStore(TEN_MINUTES, now);
   const flows: Store<Flow> = memoryStore(TEN_MINUTES, now);
   const sessions: Store<Signed> = memoryStore(EIGHT_HOURS, now);
-  const login = loginFlows({ zitadel, flows, origin: config.origin, signupOrganization: config.signupOrganization });
+  const login = loginFlows({ zitadel, flows, origin: config.origin, signupOrganization: config.signupOrganization, clientId: config.clientId, resets: memoryStore(60_000, now) });
 
   const cookie = (name: string, value: string, path: string, maxAge: number): string =>
     [`${name}=${value}`, `Path=${path}`, `Max-Age=${maxAge}`, 'HttpOnly', 'SameSite=Lax', ...(secure ? ['Secure'] : [])].join('; ');
@@ -70,7 +70,7 @@ export function authApp(config: AuthConfig, deps: AuthDeps = {}) {
 
   async function signin(url: URL): Promise<Response> {
     const state = randomToken();
-    const entry: Pending = { state, nonce: randomToken(), verifier: randomToken(48), returnTo: safeReturn(url.searchParams.get('returnTo')) };
+    const entry: Pending = { state, nonce: randomToken(), verifier: randomToken(48), returnTo: safeReturn(url.searchParams.get('returnTo'), config.origin) };
     pending.set(state, entry);
     const prompt = url.searchParams.get('prompt') === 'create' ? 'create' : undefined;
     return redirect(await authorizeUrl(client, entry, prompt), [cookie(COOKIES.pending, state, '/auth', TEN_MINUTES / 1000)]);
@@ -197,10 +197,18 @@ function statusOf(reason: LoginError): number {
   return 400;
 }
 
-/** Only a path of the console: never another origin (open redirect). */
-export function safeReturn(value: string | null): string {
-  if (value === null || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/';
-  return value;
+/** Only a place on the console: never another origin (open redirect). */
+export function safeReturn(value: string | null, origin: string): string {
+  // Control characters and backslashes are dropped or rewritten by browsers.
+  if (value === null || !value.startsWith('/') || [...value].some((c) => c <= ' ' || c === '\u007f' || c === '\\')) return '/';
+  let target: URL;
+  try {
+    target = new URL(value, origin);
+  } catch {
+    return '/';
+  }
+  if (target.origin !== new URL(origin).origin) return '/';
+  return `${target.pathname}${target.search}${target.hash}`;
 }
 
 async function jsonBody(request: Request): Promise<Record<string, unknown>> {

@@ -9,10 +9,11 @@
  * the person has already proven: a second factor is set up only after the
  * password and only when the account has none, a passkey is added only by
  * a fully signed-in person, and the auth request is finished only when the
- * policy is met.
+ * policy is met. The steps of one flow run one at a time, so a step cannot
+ * prove something for one account while another step switches to another.
  */
 import { LoginFailure, type LoginOptions, type Registration, type Started, type Step, type WebAuthnJson } from '../src/login/contract';
-import type { Store } from './store';
+import { memoryStore, type Store } from './store';
 import { ZitadelError, type AuthMethod, type LoginSettings, type SessionTokens, type Zitadel } from './zitadel';
 
 export interface Flow {
@@ -43,6 +44,10 @@ export interface LoginDeps {
   readonly origin: string;
   /** The organization sign-ups go into; the instance's default when unset. */
   readonly signupOrganization?: string | undefined;
+  /** The only OIDC client whose auth requests these screens finish. */
+  readonly clientId: string;
+  /** Remembers recent reset requests per login name (one a minute). */
+  readonly resets?: Store<true>;
 }
 
 /** Wrong guesses one flow allows before it ends; Zitadel's lockout policy counts too. */
@@ -54,6 +59,29 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function loginFlows(deps: LoginDeps) {
   const { zitadel, flows } = deps;
   const domain = new URL(deps.origin).hostname;
+  const resets = deps.resets ?? memoryStore<true>(60_000);
+  /** The running step of each flow; the next waits for it. */
+  const running = new Map<string, Promise<unknown>>();
+
+  /** Runs a flow's steps one after another, never interleaved. */
+  const serial = <A extends unknown[], T>(step: (id: string | undefined, ...args: A) => Promise<T>) => {
+    return (id: string | undefined, ...args: A): Promise<T> => {
+      if (id === undefined) return step(id, ...args);
+      const before = running.get(id) ?? Promise.resolve();
+      const result = before.catch(() => undefined).then(() => step(id, ...args));
+      const settled = result.catch(() => undefined);
+      running.set(id, settled);
+      void settled.then(() => {
+        if (running.get(id) === settled) running.delete(id);
+      });
+      return result;
+    };
+  };
+
+  /** After an await: the flow still belongs to the same account, else this step is void. */
+  const same = (flow: Flow, userId: string | undefined, sessionId: string | undefined): void => {
+    if (flow.userId !== userId || flow.session?.sessionId !== sessionId) throw new LoginFailure('expired');
+  };
 
   const flowOf = (id: string | undefined): Flow => {
     const flow = id === undefined ? undefined : flows.get(id);
@@ -91,7 +119,17 @@ export function loginFlows(deps: LoginDeps) {
     }
     const session = flow.session;
     if (session === undefined) throw new LoginFailure('expired');
-    const redirect = await zitadel.finishAuthRequest(flow.authRequest, session);
+    let redirect: string;
+    try {
+      redirect = await zitadel.finishAuthRequest(flow.authRequest, session);
+    } catch (error) {
+      // Finished elsewhere or gone: this flow can never finish, so it ends.
+      if (error instanceof ZitadelError && error.status < 500) {
+        flows.delete(id);
+        throw new LoginFailure('expired');
+      }
+      throw error;
+    }
     flows.delete(id);
     return { kind: 'done', redirect };
   };
@@ -106,12 +144,14 @@ export function loginFlows(deps: LoginDeps) {
     return flow.userId;
   };
 
-  return {
+  const steps = {
     async start(newId: string, authRequest: unknown): Promise<Started> {
       if (typeof authRequest !== 'string' || !ID.test(authRequest)) throw new LoginFailure('invalid');
       const request = await zitadel.authRequest(authRequest).catch((error: unknown) => {
         throw notFound(error) ? new LoginFailure('expired') : error;
       });
+      // These screens serve the console's client only.
+      if (request.clientId !== deps.clientId) throw new LoginFailure('expired');
       const settings = await zitadel.loginSettings();
       flows.set(newId, { authRequest: request.id, settings, known: false, methods: [], second: false, registered: false, passkeyOffered: false, totpPending: false, failures: 0 });
       return {
@@ -129,10 +169,9 @@ export function loginFlows(deps: LoginDeps) {
       Object.assign(flow, { loginName: name, userId: undefined, session: undefined, known: false, methods: [], first: undefined, second: false, totpPending: false, passkeyPending: undefined });
       try {
         const created = await zitadel.createSession(name);
-        flow.userId = created.userId;
-        flow.session = { sessionId: created.sessionId, sessionToken: created.sessionToken };
-        flow.methods = await zitadel.authMethods(created.userId);
-        flow.known = true;
+        const methods = await zitadel.authMethods(created.userId);
+        // All at once, after every await.
+        Object.assign(flow, { userId: created.userId, session: { sessionId: created.sessionId, sessionToken: created.sessionToken }, methods, known: true });
       } catch (error) {
         if (!notFound(error)) throw error;
       }
@@ -148,12 +187,17 @@ export function loginFlows(deps: LoginDeps) {
       if (typeof password !== 'string' || password === '' || password.length > 1000) throw new LoginFailure('invalid');
       if (!flow.settings.allowUsernamePassword) throw new LoginFailure('method-unsupported');
       if (!flow.known || flow.session === undefined) throw failed(flowIdOf(id), flow);
+      const { userId } = flow;
+      const { sessionId } = flow.session;
+      let checked: SessionTokens;
       try {
-        flow.session = await zitadel.checkPassword(flow.session.sessionId, password);
+        checked = await zitadel.checkPassword(sessionId, password);
       } catch (error) {
         if (refused(error)) throw failed(flowIdOf(id), flow);
         throw error;
       }
+      same(flow, userId, sessionId);
+      flow.session = checked;
       flow.first = 'password';
       return next(flowIdOf(id), flow);
     },
@@ -161,7 +205,10 @@ export function loginFlows(deps: LoginDeps) {
     async passkeyOptions(id: string | undefined): Promise<WebAuthnJson> {
       const flow = flowOf(id);
       if (!flow.known || !flow.settings.passkeysAllowed) throw new LoginFailure('method-unsupported');
-      const challenged = await zitadel.passkeyChallenge(sessionOf(flow).sessionId, domain);
+      const { userId } = flow;
+      const { sessionId } = sessionOf(flow);
+      const challenged = await zitadel.passkeyChallenge(sessionId, domain);
+      same(flow, userId, sessionId);
       flow.session = { sessionId: challenged.sessionId, sessionToken: challenged.sessionToken };
       return challenged.options;
     },
@@ -169,12 +216,17 @@ export function loginFlows(deps: LoginDeps) {
     async passkey(id: string | undefined, credential: unknown): Promise<Step> {
       const flow = flowOf(id);
       if (typeof credential !== 'object' || credential === null) throw new LoginFailure('invalid');
+      const { userId } = flow;
+      const { sessionId } = sessionOf(flow);
+      let checked: SessionTokens;
       try {
-        flow.session = await zitadel.checkPasskey(sessionOf(flow).sessionId, credential);
+        checked = await zitadel.checkPasskey(sessionId, credential);
       } catch (error) {
         if (refused(error)) throw failed(flowIdOf(id), flow);
         throw error;
       }
+      same(flow, userId, sessionId);
+      flow.session = checked;
       flow.first = 'passkey';
       return next(flowIdOf(id), flow);
     },
@@ -183,12 +235,17 @@ export function loginFlows(deps: LoginDeps) {
       const flow = flowOf(id);
       if (!isCode(code)) throw new LoginFailure('invalid');
       if (flow.first !== 'password' || !flow.methods.includes('totp')) throw new LoginFailure('expired');
+      const { userId } = flow;
+      const { sessionId } = sessionOf(flow);
+      let checked: SessionTokens;
       try {
-        flow.session = await zitadel.checkTotp(sessionOf(flow).sessionId, code);
+        checked = await zitadel.checkTotp(sessionId, code);
       } catch (error) {
         if (refused(error)) throw failed(flowIdOf(id), flow);
         throw error;
       }
+      same(flow, userId, sessionId);
+      flow.session = checked;
       flow.second = true;
       return next(flowIdOf(id), flow);
     },
@@ -200,7 +257,10 @@ export function loginFlows(deps: LoginDeps) {
       if (flow.first !== 'password' || flow.second || hasSecondFactor(flow.methods) || !flow.settings.totpAllowed) {
         throw new LoginFailure('expired');
       }
-      const started = await zitadel.registerTotp(userOf(flow));
+      const userId = userOf(flow);
+      const sessionId = flow.session?.sessionId;
+      const started = await zitadel.registerTotp(userId);
+      same(flow, userId, sessionId);
       flow.totpPending = true;
       return started;
     },
@@ -209,12 +269,15 @@ export function loginFlows(deps: LoginDeps) {
       const flow = flowOf(id);
       if (!isCode(code)) throw new LoginFailure('invalid');
       if (!flow.totpPending) throw new LoginFailure('expired');
+      const userId = userOf(flow);
+      const sessionId = flow.session?.sessionId;
       try {
-        await zitadel.verifyTotp(userOf(flow), code);
+        await zitadel.verifyTotp(userId, code);
       } catch (error) {
         if (refused(error)) throw failed(flowIdOf(id), flow);
         throw error;
       }
+      same(flow, userId, sessionId);
       flow.totpPending = false;
       flow.methods = [...flow.methods, 'totp'];
       // The person just proved the new factor; the session's TOTP check follows on the next sign-in.
@@ -225,7 +288,10 @@ export function loginFlows(deps: LoginDeps) {
     async passkeySetupOptions(id: string | undefined): Promise<WebAuthnJson> {
       const flow = flowOf(id);
       if (!satisfied(flow) || !flow.settings.passkeysAllowed) throw new LoginFailure('expired');
-      const started = await zitadel.registerPasskey(userOf(flow), domain);
+      const userId = userOf(flow);
+      const sessionId = flow.session?.sessionId;
+      const started = await zitadel.registerPasskey(userId, domain);
+      same(flow, userId, sessionId);
       flow.passkeyPending = started.passkeyId;
       return started.options;
     },
@@ -234,12 +300,15 @@ export function loginFlows(deps: LoginDeps) {
       const flow = flowOf(id);
       if (typeof credential !== 'object' || credential === null) throw new LoginFailure('invalid');
       if (flow.passkeyPending === undefined || !satisfied(flow)) throw new LoginFailure('expired');
+      const userId = userOf(flow);
+      const sessionId = flow.session?.sessionId;
       try {
-        await zitadel.verifyPasskey(userOf(flow), flow.passkeyPending, credential, 'Passkey');
+        await zitadel.verifyPasskey(userId, flow.passkeyPending, credential, 'Passkey');
       } catch (error) {
         if (refused(error)) throw failed(flowIdOf(id), flow);
         throw error;
       }
+      same(flow, userId, sessionId);
       flow.passkeyPending = undefined;
       flow.methods = [...flow.methods, 'passkey'];
       return next(flowIdOf(id), flow);
@@ -266,14 +335,34 @@ export function loginFlows(deps: LoginDeps) {
         throw error;
       }
       const session = await zitadel.createSessionForUser(userId);
-      flow.session = await zitadel.checkPassword(session.sessionId, person.password);
-      Object.assign(flow, { loginName: person.email, userId, known: true, methods: ['password'], first: 'password', second: false, registered: true });
+      const checked = await zitadel.checkPassword(session.sessionId, person.password);
+      // All at once, after every await; nothing pending from before carries over.
+      Object.assign(flow, {
+        loginName: person.email,
+        userId,
+        session: checked,
+        known: true,
+        methods: ['password'],
+        first: 'password',
+        second: false,
+        registered: true,
+        passkeyOffered: false,
+        totpPending: false,
+        passkeyPending: undefined,
+      });
       return next(flowIdOf(id), flow);
     },
 
     async requestReset(loginName: unknown): Promise<void> {
       if (typeof loginName !== 'string' || loginName.trim() === '' || loginName.length > 200) throw new LoginFailure('invalid');
-      const userId = await zitadel.findUserByLoginName(loginName.trim());
+      const name = loginName.trim();
+      const settings = await zitadel.loginSettings();
+      if (!settings.allowUsernamePassword || settings.hidePasswordReset) throw new LoginFailure('method-unsupported');
+      // One email a minute per name: the same answer, no flood of mails.
+      const key = name.toLowerCase();
+      if (resets.get(key) !== undefined) return;
+      resets.set(key, true);
+      const userId = await zitadel.findUserByLoginName(name);
       if (userId === undefined) return;
       const template = `${deps.origin}/login?reset=1&user={{.UserID}}&code={{.Code}}`;
       await zitadel.sendPasswordReset(userId, template).catch((error: unknown) => {
@@ -294,6 +383,23 @@ export function loginFlows(deps: LoginDeps) {
         throw error;
       }
     },
+  };
+
+  return {
+    start: steps.start,
+    loginName: serial(steps.loginName),
+    password: serial(steps.password),
+    passkeyOptions: serial(steps.passkeyOptions),
+    passkey: serial(steps.passkey),
+    totp: serial(steps.totp),
+    totpSetup: serial(steps.totpSetup),
+    totpVerify: serial(steps.totpVerify),
+    passkeySetupOptions: serial(steps.passkeySetupOptions),
+    passkeySetup: serial(steps.passkeySetup),
+    skip: serial(steps.skip),
+    register: serial(steps.register),
+    requestReset: steps.requestReset,
+    confirmReset: steps.confirmReset,
   };
 }
 

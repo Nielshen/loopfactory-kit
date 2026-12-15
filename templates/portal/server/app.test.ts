@@ -22,7 +22,7 @@ const idToken = (claims: Record<string, unknown>) =>
   ['e30', base64url(new TextEncoder().encode(JSON.stringify(claims))), 'signature-part'].join('.');
 
 function setup(claims: (nonce: string) => Record<string, unknown> = () => ({})) {
-  const fake = fakeZitadel({ accounts: [{ id: 'u-anna', loginName: 'anna@example.test', password: 'correct horse battery', methods: ['password'] }] });
+  const fake = fakeZitadel({ clientId: 'console-client', accounts: [{ id: 'u-anna', loginName: 'anna@example.test', password: 'correct horse battery', methods: ['password'] }] });
   const tokenCalls: { headers: Headers; body: URLSearchParams }[] = [];
   let nonce = '';
   const fetcher = async (input: string, init?: RequestInit): Promise<Response> => {
@@ -143,8 +143,13 @@ describe('OIDC sign-in', () => {
   });
 
   test('returnTo stays on the console', () => {
-    expect(safeReturn('/#/projekte')).toBe('/#/projekte');
-    for (const evil of ['https://evil.example', '//evil.example', '/\\evil.example', null]) expect(safeReturn(evil)).toBe('/');
+    expect(safeReturn('/#/projekte', ORIGIN)).toBe('/#/projekte');
+    expect(safeReturn('/chat?x=1#a', ORIGIN)).toBe('/chat?x=1#a');
+    for (const evil of ['https://evil.example', '//evil.example', '/\\evil.example', '/\t/evil.example', '/\n/evil.example', '/%09/x', null]) {
+      expect(safeReturn(evil, ORIGIN)).toMatch(/^\/(?!\/)/);
+      expect(new URL(safeReturn(evil, ORIGIN), ORIGIN).origin).toBe(ORIGIN);
+    }
+    expect(safeReturn('/\t/evil.example', ORIGIN)).toBe('/');
   });
 
   test('without a session the console is told so', async () => {

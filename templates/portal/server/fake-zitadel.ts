@@ -12,7 +12,7 @@ export interface FakeAccount {
   methods: AuthMethod[];
 }
 
-export function fakeZitadel(options: { settings?: Partial<LoginSettings>; accounts?: FakeAccount[]; prompt?: string[] } = {}) {
+export function fakeZitadel(options: { settings?: Partial<LoginSettings>; accounts?: FakeAccount[]; prompt?: string[]; clientId?: string } = {}) {
   const settings: LoginSettings = {
     allowUsernamePassword: true,
     allowRegister: false,
@@ -56,7 +56,7 @@ export function fakeZitadel(options: { settings?: Partial<LoginSettings>; accoun
     async authRequest(id) {
       log('authRequest', id);
       if (!id.startsWith('V2_')) throw missing();
-      return { id, clientId: 'console', prompt: options.prompt ?? [] };
+      return { id, clientId: id.startsWith('V2_other') ? 'another-app' : (options.clientId ?? 'console'), prompt: options.prompt ?? [] };
     },
     async finishAuthRequest(authRequest, session) {
       log('finishAuthRequest', authRequest, session);

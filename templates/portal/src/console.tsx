@@ -45,9 +45,10 @@ function screen(route: Route, session: Session | undefined): { section: string; 
 
 /**
  * The console shell: navigation plus the screen for the current route. Chat
- * is the start. `demo` offers other sample accounts in the account menu.
+ * is the start. `demo` offers other sample accounts in the account menu;
+ * `signOut` adds "Abmelden" there.
  */
-export function Console({ demo }: { demo?: DemoAccounts }) {
+export function Console({ demo, signOut }: { demo?: DemoAccounts; signOut?: () => void }) {
   const route = useRoute();
   const session = useSession();
   const atRoot = route.path.length === 0;
@@ -57,7 +58,7 @@ export function Console({ demo }: { demo?: DemoAccounts }) {
   const { section, view } = atRoot ? { section: 'chat', view: null } : screen(route, session);
   return (
     <div className="min-h-screen">
-      <Nav active={section} demo={demo} />
+      <Nav active={section} demo={demo} signOut={signOut} />
       {view}
     </div>
   );

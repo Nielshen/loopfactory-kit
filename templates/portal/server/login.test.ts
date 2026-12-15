@@ -1,0 +1,232 @@
+import { describe, expect, test } from 'bun:test';
+import { LoginFailure, type LoginError } from '../src/login/contract';
+import { fakeZitadel, type FakeAccount } from './fake-zitadel';
+import { loginFlows, MAX_FAILURES, type Flow } from './login';
+import { memoryStore } from './store';
+import type { LoginSettings } from './zitadel';
+
+// The login flows against a Zitadel in memory: each step moves on only with
+// what the person proved, and nothing a password alone may not do happens.
+
+const ANNA: FakeAccount = { id: 'u-anna', loginName: 'anna@example.test', password: 'correct horse battery', methods: ['password'] };
+const BEN: FakeAccount = { id: 'u-ben', loginName: 'ben@example.test', password: 'ben password 123', methods: ['password', 'totp'] };
+const CARA: FakeAccount = { id: 'u-cara', loginName: 'cara@example.test', methods: ['passkey'] };
+const DORA: FakeAccount = { id: 'u-dora', loginName: 'dora@example.test', password: 'dora password 123', methods: ['password', 'second-other'] };
+
+function setup(settings: Partial<LoginSettings> = {}, accounts: FakeAccount[] = [ANNA, BEN, CARA, DORA]) {
+  const fake = fakeZitadel({ settings, accounts: accounts.map((a) => ({ ...a, methods: [...a.methods] })) });
+  const flows = memoryStore<Flow>(60_000);
+  const login = loginFlows({ zitadel: fake.api, flows, origin: 'http://localhost:5173' });
+  return { fake, flows, login };
+}
+
+async function started(settings: Partial<LoginSettings> = {}) {
+  const s = setup(settings);
+  await s.login.start('f1', 'V2_1');
+  return s;
+}
+
+async function reason(promise: Promise<unknown>): Promise<LoginError | 'resolved'> {
+  try {
+    await promise;
+    return 'resolved';
+  } catch (error) {
+    if (error instanceof LoginFailure) return error.reason;
+    throw error;
+  }
+}
+
+describe('sign-in', () => {
+  test('a password account signs in and the auth request is finished with the latest session token', async () => {
+    const { fake, login } = await started();
+    expect(await login.loginName('f1', 'anna@example.test')).toEqual({ kind: 'password', loginName: 'anna@example.test', passkey: false });
+    const done = await login.password('f1', 'correct horse battery');
+    expect(done).toEqual({ kind: 'done', redirect: 'http://localhost:5173/auth/callback?code=C-V2_1&state=x' });
+    expect(fake.finished).toEqual([{ authRequest: 'V2_1', session: { sessionId: 's1', sessionToken: 'token-s1-2' } }]);
+    // The flow is used up.
+    expect(await reason(login.password('f1', 'correct horse battery'))).toBe('expired');
+  });
+
+  test('an unknown login name looks like a known one and fails at the password, without asking Zitadel', async () => {
+    const { fake, login } = await started();
+    expect(await login.loginName('f1', 'nobody@example.test')).toEqual({ kind: 'password', loginName: 'nobody@example.test', passkey: false });
+    expect(await reason(login.password('f1', 'anything'))).toBe('failed');
+    expect(fake.called('checkPassword')).toHaveLength(0);
+  });
+
+  test('a wrong password fails, and the flow ends after too many', async () => {
+    const { login } = await started();
+    await login.loginName('f1', 'anna@example.test');
+    for (let i = 1; i < MAX_FAILURES; i++) expect(await reason(login.password('f1', 'wrong'))).toBe('failed');
+    expect(await reason(login.password('f1', 'wrong'))).toBe('failed');
+    expect(await reason(login.password('f1', 'correct horse battery'))).toBe('expired');
+  });
+
+  test('an account with TOTP needs its code after the password', async () => {
+    const { fake, login } = await started();
+    await login.loginName('f1', 'ben@example.test');
+    expect(await login.password('f1', 'ben password 123')).toEqual({ kind: 'totp' });
+    expect(fake.finished).toHaveLength(0);
+    expect(await reason(login.totp('f1', '000000'))).toBe('failed');
+    expect(await login.totp('f1', '123456')).toMatchObject({ kind: 'done' });
+  });
+
+  test('a TOTP code is refused before the password', async () => {
+    const { login } = await started();
+    await login.loginName('f1', 'ben@example.test');
+    expect(await reason(login.totp('f1', '123456'))).toBe('expired');
+  });
+
+  test('a passkey account signs in with its passkey on the console host', async () => {
+    const { fake, login } = await started();
+    expect(await login.loginName('f1', 'cara@example.test')).toEqual({ kind: 'passkey', loginName: 'cara@example.test', password: false });
+    const options = await login.passkeyOptions('f1');
+    expect(options).toEqual({ publicKey: { challenge: 'Y2hhbGxlbmdl', rpId: 'localhost' } });
+    expect(await reason(login.passkey('f1', { ok: false }))).toBe('failed');
+    expect(await login.passkey('f1', { ok: true })).toMatchObject({ kind: 'done' });
+    expect(fake.called('passkeyChallenge')[0]?.args[1]).toBe('localhost');
+  });
+
+  test('an account with a second factor these screens lack is told so after the password', async () => {
+    const { fake, login } = await started();
+    await login.loginName('f1', 'dora@example.test');
+    expect(await reason(login.password('f1', 'dora password 123'))).toBe('method-unsupported');
+    expect(fake.finished).toHaveLength(0);
+  });
+
+  test('a new login name starts over: what was proven for the last one does not carry over', async () => {
+    const { fake, login } = await started({ forceMfa: true });
+    await login.loginName('f1', 'anna@example.test');
+    expect(await login.password('f1', 'correct horse battery')).toEqual({ kind: 'totp-setup', required: true });
+    await login.loginName('f1', 'ben@example.test');
+    expect(await reason(login.totpSetup('f1'))).toBe('expired');
+    expect(await reason(login.skip('f1'))).toBe('expired');
+    expect(fake.called('registerTotp')).toHaveLength(0);
+  });
+});
+
+describe('second factor setup', () => {
+  test('a forced second factor is set up after the password, then the sign-in finishes', async () => {
+    const { fake, login } = await started({ forceMfa: true });
+    await login.loginName('f1', 'anna@example.test');
+    expect(await login.password('f1', 'correct horse battery')).toEqual({ kind: 'totp-setup', required: true });
+    expect(await reason(login.skip('f1'))).toBe('expired');
+    expect(await login.totpSetup('f1')).toEqual({ uri: 'otpauth://totp/Loopfactory:a?secret=ABCDEFGH', secret: 'ABCDEFGH' });
+    expect(await reason(login.totpVerify('f1', '000000'))).toBe('failed');
+    expect(await login.totpVerify('f1', '123456')).toMatchObject({ kind: 'done' });
+    expect(fake.called('registerTotp')[0]?.args).toEqual(['u-anna']);
+  });
+
+  test('TOTP setup is refused before the password', async () => {
+    const { fake, login } = await started({ forceMfa: true });
+    await login.loginName('f1', 'anna@example.test');
+    expect(await reason(login.totpSetup('f1'))).toBe('expired');
+    expect(fake.called('registerTotp')).toHaveLength(0);
+  });
+
+  test('a password alone can never add a TOTP to an account that has a second factor', async () => {
+    for (const name of ['ben@example.test', 'dora@example.test']) {
+      const { fake, login } = await started();
+      await login.loginName('f1', name);
+      await login.password('f1', name.startsWith('ben') ? 'ben password 123' : 'dora password 123').catch(() => undefined);
+      expect(await reason(login.totpSetup('f1'))).toBe('expired');
+      expect(fake.called('registerTotp')).toHaveLength(0);
+    }
+  });
+
+  test('a passkey is added only by a fully signed-in person', async () => {
+    const { fake, login } = await started();
+    await login.loginName('f1', 'ben@example.test');
+    await login.password('f1', 'ben password 123');
+    expect(await reason(login.passkeySetupOptions('f1'))).toBe('expired');
+    expect(await reason(login.passkeySetup('f1', { ok: true }))).toBe('expired');
+    expect(fake.called('registerPasskey')).toHaveLength(0);
+  });
+
+  test('forced MFA without TOTP allowed cannot be met here', async () => {
+    const { login } = await started({ forceMfa: true, totpAllowed: false });
+    await login.loginName('f1', 'anna@example.test');
+    expect(await reason(login.password('f1', 'correct horse battery'))).toBe('method-unsupported');
+  });
+});
+
+describe('sign-up', () => {
+  const person = { givenName: 'Eva', familyName: 'Muster', email: 'eva@example.test', password: 'a long enough passphrase' };
+
+  test('is refused when the login policy does not allow it, and nobody is created', async () => {
+    const { fake, login } = await started({ allowRegister: false });
+    expect(await reason(login.register('f1', person))).toBe('register-off');
+    expect(fake.called('addHuman')).toHaveLength(0);
+  });
+
+  test('creates the person, signs them in and offers a passkey, which they may skip', async () => {
+    const { fake, login } = await started({ allowRegister: true });
+    expect(await login.register('f1', person)).toEqual({ kind: 'passkey-setup' });
+    expect(fake.called('addHuman')).toHaveLength(1);
+    expect(await login.skip('f1')).toMatchObject({ kind: 'done' });
+  });
+
+  test('a passkey set up after sign-up finishes the sign-in', async () => {
+    const { fake, login } = await started({ allowRegister: true });
+    await login.register('f1', person);
+    expect(await login.passkeySetupOptions('f1')).toEqual({ publicKey: { challenge: 'Y2hhbGxlbmdl', user: { id: 'dXNlcg' } } });
+    expect(await login.passkeySetup('f1', { ok: true })).toMatchObject({ kind: 'done' });
+    expect(fake.called('registerPasskey')[0]?.args[1]).toBe('localhost');
+  });
+
+  test('a weak password, a taken address and bad input each get their reason', async () => {
+    const { login } = await started({ allowRegister: true });
+    expect(await reason(login.register('f1', { ...person, password: 'short' }))).toBe('password-policy');
+    expect(await reason(login.register('f1', { ...person, email: 'anna@example.test' }))).toBe('register-failed');
+    expect(await reason(login.register('f1', { ...person, email: 'not an address' }))).toBe('invalid');
+    expect(await reason(login.register('f1', { ...person, givenName: '' }))).toBe('invalid');
+  });
+
+  test('forced MFA asks for TOTP before the passkey offer', async () => {
+    const { login } = await started({ allowRegister: true, forceMfa: true });
+    expect(await login.register('f1', person)).toEqual({ kind: 'totp-setup', required: true });
+  });
+});
+
+describe('password reset', () => {
+  test('sends a link only to a known account, and answers the same either way', async () => {
+    const { fake, login } = setup();
+    await login.requestReset('anna@example.test');
+    await login.requestReset('nobody@example.test');
+    expect(fake.resets).toEqual([{ userId: 'u-anna', template: 'http://localhost:5173/login?reset=1&user={{.UserID}}&code={{.Code}}' }]);
+  });
+
+  test('sets the new password with the emailed code', async () => {
+    const { fake, login } = setup();
+    expect(await reason(login.confirmReset('u-anna', 'wrong', 'a new long passphrase'))).toBe('failed');
+    expect(await reason(login.confirmReset('u-anna', 'R-1', 'short'))).toBe('password-policy');
+    expect(await reason(login.confirmReset('../admin', 'R-1', 'a new long passphrase'))).toBe('invalid');
+    await login.confirmReset('u-anna', 'R-1', 'a new long passphrase');
+    expect(fake.accounts.get('u-anna')?.password).toBe('a new long passphrase');
+  });
+});
+
+describe('start', () => {
+  test('an unknown or malformed auth request ends before any flow exists', async () => {
+    const { flows, login } = setup();
+    expect(await reason(login.start('f1', 'nope'))).toBe('expired');
+    expect(await reason(login.start('f1', 'V2_1/../x'))).toBe('invalid');
+    expect(flows.get('f1')).toBeUndefined();
+  });
+
+  test('a flow nobody started is expired', async () => {
+    const { login } = setup();
+    expect(await reason(login.loginName(undefined, 'anna@example.test'))).toBe('expired');
+    expect(await reason(login.loginName('other', 'anna@example.test'))).toBe('expired');
+  });
+
+  test('tells the screens what the policy offers, and a sign-up prompt only when sign-up is allowed', async () => {
+    const fake = fakeZitadel({ settings: { allowRegister: true, hidePasswordReset: true }, prompt: ['PROMPT_CREATE'] });
+    const login = loginFlows({ zitadel: fake.api, flows: memoryStore<Flow>(60_000), origin: 'https://console.example.test' });
+    expect(await login.start('f1', 'V2_9')).toEqual({
+      options: { allowPassword: true, allowRegister: true, passkeys: true, passwordReset: false },
+      step: { kind: 'loginname' },
+      register: true,
+    });
+  });
+});

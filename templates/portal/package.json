@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "server": "bun --watch server/main.ts",
     "build": "vite build",
     "preview": "vite preview",
+    "start": "bun server/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "bun test"
+    "test": "bun test && cd server && bun test"
   },
   "dependencies": {
     "@loopfactory/tokens": "workspace:*",

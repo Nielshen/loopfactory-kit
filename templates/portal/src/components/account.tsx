@@ -5,6 +5,7 @@ import { Avatar } from './people';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -20,7 +21,7 @@ export interface DemoAccounts {
 }
 
 /** The signed-in person: name, login, organization and roles, the theme, and in the mock other accounts. */
-export function AccountMenu({ demo }: { demo?: DemoAccounts | undefined }) {
+export function AccountMenu({ demo, signOut }: { demo?: DemoAccounts | undefined; signOut?: (() => void) | undefined }) {
   const session = useSession();
   const [theme, setTheme] = useTheme();
   if (session === undefined) return null;
@@ -70,6 +71,14 @@ export function AccountMenu({ demo }: { demo?: DemoAccounts | undefined }) {
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
+          </>
+        )}
+        {signOut && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="min-h-10" onSelect={signOut}>
+              Abmelden
+            </DropdownMenuItem>
           </>
         )}
       </DropdownMenuContent>

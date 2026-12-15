@@ -54,7 +54,7 @@ function EntryHint({ entry, hints, monthToDate }: { entry: NavEntry; hints: { se
  * the agent (⌘K), the gear for Verwaltung and the account. Each entry shows
  * only when the session's roles allow it. On a phone it collapses to icons.
  */
-export function Nav({ active, demo }: { active: string; demo?: DemoAccounts | undefined }) {
+export function Nav({ active, demo, signOut }: { active: string; demo?: DemoAccounts | undefined; signOut?: (() => void) | undefined }) {
   const allowed = useCan();
   const me = useLoad((s) => s.me(), 'me');
   const ball = useLoad((s) => s.ball(), 'ball');
@@ -176,7 +176,7 @@ export function Nav({ active, demo }: { active: string; demo?: DemoAccounts | un
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <AccountMenu demo={demo} />
+      <AccountMenu demo={demo} signOut={signOut} />
     </nav>
   );
 }

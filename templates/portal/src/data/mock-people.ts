@@ -17,6 +17,7 @@ export const people = {
   mara: human('mara', 'Mara Lindqvist'),
   jonas: human('jonas', 'Jonas Falk'),
   lea: human('lea', 'Lea Kranz'),
+  kai: human('kai', 'Kai Brandt'),
   dev: agent('dev-agent', 'DA'),
   ops: agent('ops-agent', 'OA'),
   review: agent('review-agent', 'RA'),

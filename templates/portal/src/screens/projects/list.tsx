@@ -4,7 +4,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { BallItem, Project, Tone } from '@/data/contracts';
-import { useLoad } from '@/data/source';
+import { useCan, useLoad } from '@/data/source';
+import { Notices } from './platform-status';
 import { concerns } from '@/lib/open';
 import { byStage } from '@/lib/stages';
 import { cn } from '@/lib/utils';
@@ -112,6 +113,27 @@ function PlatformCard({ project, open }: { project: Project; open: number }) {
   );
 }
 
+/** The platform for a customer: its status and the next maintenance, nothing of its insides. */
+function PlatformReadOnlyCard({ project }: { project: Project }) {
+  const notices = useLoad((s) => s.notices(), 'notices');
+  return (
+    <Card aria-labelledby={`project-${project.id}`} className="flex flex-wrap items-center gap-4 px-[18px] py-4">
+      <div className="flex items-center gap-2.5">
+        <PlatformMark size="lg" />
+        <h3 id={`project-${project.id}`} className="m-0 text-lg font-[650]">
+          <a href={to(`projekte/${project.id}`)} className="no-underline hover:underline">
+            {project.name}
+          </a>
+        </h3>
+        <StatusDot health={project.health} label={project.healthText} />
+        <Badge tone="line">nur lesen</Badge>
+      </div>
+      <div className="min-w-0 flex-[1_1_360px]">{notices && <Notices notices={notices.slice(0, 1)} />}</div>
+      <JumpLink label={`# ${project.channelId}`} url={to(`chat/${project.channelId}`)} title="Kanal der Plattform: Status und Wartung" />
+    </Card>
+  );
+}
+
 function AppCard({ project, open }: { project: Project; open: number }) {
   const prod = prodState(project);
   const dev = project.environments.find((e) => e.kind === 'dev');
@@ -158,6 +180,7 @@ export function Projects() {
   const projects = useLoad((s) => s.projects());
   const ball = useLoad((s) => s.ball(), 'ball');
   const me = useLoad((s) => s.me());
+  const allowed = useCan();
   const platform = projects?.filter((p) => p.kind === 'platform') ?? [];
   const apps = projects?.filter((p) => p.kind === 'app') ?? [];
   return (
@@ -165,17 +188,19 @@ export function Projects() {
       <div className="flex flex-wrap items-center gap-2.5">
         <h1 className="m-0 text-[28px] font-[650] tracking-tight">Projekte</h1>
         <span className="flex-1" />
-        <Button variant="default" title="Der dev-agent legt Repo, Umgebungen, Docs und Kanal an">
-          + Neue App
-        </Button>
+        {allowed('deploy') && (
+          <Button variant="default" title="Der dev-agent legt Repo, Umgebungen, Docs und Kanal an">
+            + Neue App
+          </Button>
+        )}
       </div>
       <section aria-labelledby="group-platform" className="flex flex-col gap-2">
         <h2 id="group-platform" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
           Plattform
         </h2>
-        {platform.map((p) => (
-          <PlatformCard key={p.id} project={p} open={openFor(ball, p.id, me?.id)} />
-        ))}
+        {platform.map((p) =>
+          allowed('platform.full') ? <PlatformCard key={p.id} project={p} open={openFor(ball, p.id, me?.id)} /> : <PlatformReadOnlyCard key={p.id} project={p} />,
+        )}
       </section>
       <section aria-labelledby="group-apps" className="flex flex-col gap-2">
         <h2 id="group-apps" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">

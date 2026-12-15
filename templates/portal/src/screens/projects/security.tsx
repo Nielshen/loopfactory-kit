@@ -4,7 +4,8 @@ import { Segmented } from '@/components/segmented';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { Project, SecurityReport, Severity } from '@/data/contracts';
-import { useLoad } from '@/data/source';
+import { useCan, useLoad } from '@/data/source';
+import { byEnv } from '@/lib/stages';
 import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
@@ -57,6 +58,7 @@ export function Security({ project }: { project: Project }) {
   const projects = useLoad((s) => s.projects());
   const [filter, setFilter] = useState('alle');
   const [exported, setExported] = useState(false);
+  const allowed = useCan();
   if (full === undefined || projects === undefined) return <p className="text-muted-foreground">Lädt …</p>;
   const platform = project.kind === 'platform';
   const report = platform && filter !== 'alle' ? only(full, filter) : full;
@@ -71,7 +73,7 @@ export function Security({ project }: { project: Project }) {
         <a href={to(`chat/${project.channelId}`)} className="jump">
           Wochenbericht ↗
         </a>
-        <Button onClick={() => setExported(!exported)}>{exported ? '✓ Export erstellt' : 'Export für Audit'}</Button>
+        {allowed('audit.export') && <Button onClick={() => setExported(!exported)}>{exported ? '✓ Export erstellt' : 'Export für Audit'}</Button>}
       </div>
       <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
         <Card id="findings-title" title="Offene Funde">
@@ -130,34 +132,36 @@ export function Security({ project }: { project: Project }) {
         </Card>
       </div>
       <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
-        <Card id="secrets-title" title="Secrets" aside={<span className="text-xs text-muted-foreground">nur Metadaten, nie Werte</span>}>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  {['Name', 'Umgebung', 'Alter', 'Rotiert', 'Genutzt von'].map((h) => (
-                    <th key={h} scope="col" className="border-b border-muted px-3 py-2.5 font-bold">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {report.secrets.map((s) => (
-                  <tr key={s.name}>
-                    <th scope="row" className="border-b border-muted px-3 py-2.5 text-left font-mono text-xs font-semibold">
-                      {s.name}
-                    </th>
-                    <td className="border-b border-muted px-3 py-2.5">{s.env}</td>
-                    <td className="border-b border-muted px-3 py-2.5 text-muted-foreground">{s.age}</td>
-                    <td className={cn('border-b border-muted px-3 py-2.5', s.expiresSoon ? 'font-[650] text-warn' : 'text-muted-foreground')}>{s.rotated}</td>
-                    <td className="border-b border-muted px-3 py-2.5 font-mono text-xs text-muted-foreground">{s.usedBy}</td>
+        {allowed('secrets.view') && (
+          <Card id="secrets-title" title="Secrets" aside={<span className="text-xs text-muted-foreground">nur Metadaten, nie Werte</span>}>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-muted-foreground">
+                    {['Name', 'Umgebung', 'Alter', 'Rotiert', 'Genutzt von'].map((h) => (
+                      <th key={h} scope="col" className="border-b border-muted px-3 py-2.5 font-bold">
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+                </thead>
+                <tbody>
+                  {byEnv(report.secrets, (s) => s.env).map((s) => (
+                    <tr key={s.name}>
+                      <th scope="row" className="border-b border-muted px-3 py-2.5 text-left font-mono text-xs font-semibold">
+                        {s.name}
+                      </th>
+                      <td className="border-b border-muted px-3 py-2.5">{s.env}</td>
+                      <td className="border-b border-muted px-3 py-2.5 text-muted-foreground">{s.age}</td>
+                      <td className={cn('border-b border-muted px-3 py-2.5', s.expiresSoon ? 'font-[650] text-warn' : 'text-muted-foreground')}>{s.rotated}</td>
+                      <td className="border-b border-muted px-3 py-2.5 font-mono text-xs text-muted-foreground">{s.usedBy}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
         <Card
           id="access-title"
           title="Zugriff"

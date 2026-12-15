@@ -71,6 +71,7 @@
   --agent-tint: #f5faf7;
   --agent-ring: #2c6e5f33;
   --shadow-card: 0 1px 2px rgba(23, 32, 29, 0.04), 0 6px 20px rgba(23, 32, 29, 0.05);
+  --shadow-popover: 0 12px 32px rgba(23, 32, 29, 0.14);
   --shadow-selected: 0 0 0 2px #2c6e5f;
 }
 
@@ -109,6 +110,7 @@
     --agent-tint: #16221e;
     --agent-ring: #7cc4ae40;
     --shadow-card: none;
+    --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
     --shadow-selected: 0 0 0 2px #7cc4ae;
   }
 }
@@ -147,5 +149,6 @@
   --agent-tint: #16221e;
   --agent-ring: #7cc4ae40;
   --shadow-card: none;
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
   --shadow-selected: 0 0 0 2px #7cc4ae;
 }

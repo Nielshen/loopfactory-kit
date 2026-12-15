@@ -72,6 +72,11 @@ export const shadows = {
     dark: 'none',
     usage: 'Every card and tile; dark relies on surface steps instead.',
   },
+  'shadow-popover': {
+    light: '0 12px 32px rgba(23, 32, 29, 0.14)',
+    dark: '0 12px 32px rgba(0, 0, 0, 0.5)',
+    usage: 'Menus and popovers that float above the page, such as the account menu and the version picker.',
+  },
   'shadow-selected': {
     light: '0 0 0 2px #2c6e5f',
     dark: '0 0 0 2px #7cc4ae',

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { browser } from '@/lib/download';
+import { browser, safeDownloadUrl } from '@/lib/download';
 import { a11yViolations, renderConsole } from '../../../test/render';
 
 const spies: { mockRestore(): void }[] = [];
@@ -28,7 +28,7 @@ describe('Dateien', () => {
     expect(within(rows[0] as HTMLElement).getByText('1,2 MB')).toBeTruthy();
     expect(within(rows[0] as HTMLElement).getByText('PDF')).toBeTruthy();
     expect(within(rows[1] as HTMLElement).getByText('XLSX')).toBeTruthy();
-    expect(screen.getByText(/2 Dateien · 1,3 MB/)).toBeTruthy();
+    expect(screen.getByText('2 Dateien')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Hochladen' })).toBeTruthy();
     expect(await a11yViolations()).toEqual([]);
   });
@@ -98,7 +98,8 @@ describe('Dateien', () => {
     await user.click(screen.getByRole('button', { name: 'Behalten' }));
     expect(screen.getByRole('rowheader', { name: 'Preisliste Q1.xlsx' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Preisliste Q1.xlsx löschen' }));
-    await user.click(screen.getByRole('button', { name: 'Preisliste Q1.xlsx endgültig löschen' }));
+    // The confirm replaces the first button; it moves the file to the bin (a soft delete).
+    await user.click(screen.getByRole('button', { name: 'Preisliste Q1.xlsx löschen' }));
     await waitFor(() => expect(screen.queryByRole('rowheader', { name: 'Preisliste Q1.xlsx' })).toBeNull());
   });
 
@@ -110,5 +111,15 @@ describe('Dateien', () => {
     expect(screen.getByRole('button', { name: 'Notizen Kundentermin.txt herunterladen' })).toBeTruthy();
     expect(screen.getByText('Hochladen und Löschen können Owner, Admins und Entwickler.')).toBeTruthy();
     expect(await a11yViolations()).toEqual([]);
+  });
+});
+
+describe('download URLs', () => {
+  test('only https, or http on this machine, is followed', () => {
+    expect(safeDownloadUrl('https://objects.example.test/x?sig=1')).toBe('https://objects.example.test/x?sig=1');
+    expect(safeDownloadUrl('http://127.0.0.1:9000/b/k')).toBe('http://127.0.0.1:9000/b/k');
+    for (const bad of ['javascript:alert(1)', 'data:text/html,<b>x</b>', 'http://objects.example.test/x', 'blob:http://localhost/x']) {
+      expect(() => safeDownloadUrl(bad)).toThrow();
+    }
   });
 });

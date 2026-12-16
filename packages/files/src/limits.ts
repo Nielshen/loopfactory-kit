@@ -1,4 +1,4 @@
-import { typeAllowed } from './client.ts';
+import { isScriptable, typeAllowed } from './client.ts';
 import type { Limits } from './config.ts';
 import { FilesError } from './errors.ts';
 import { cleanName } from './keys.ts';
@@ -25,9 +25,10 @@ export function checkUpload(limits: Limits, upload: { name: unknown; size: unkno
   return { name, size: upload.size, type };
 }
 
-/** Whether a stored file may be shown in the browser rather than saved. */
+/** Whether a stored file may be shown in the browser rather than saved: exact, listed, never scriptable. */
 export function mayShowInline(limits: Limits, type: string): boolean {
-  return typeAllowed(type, limits.inlineTypes);
+  const t = type.toLowerCase();
+  return !isScriptable(t) && limits.inlineTypes.some((i) => i.trim().toLowerCase() === t);
 }
 
 /** Single PUT or multipart: decided by size alone, the same rule in browser and server. */

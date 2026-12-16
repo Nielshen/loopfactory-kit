@@ -31,7 +31,7 @@ describe('single upload (presigned PUT)', () => {
     const { service, fake, events } = harness();
     const { file, key } = await service.start(alice, { name: 'Foto.png', size: 1000, type: 'image/png' });
     expect(file.status).toBe('pending');
-    expect(key).toBe(`files/tenants/acme/owners/alice/${file.id}`);
+    expect(key).toBe(`files/tenants/acme/owners/alice/incoming/${file.id}`);
 
     const presigned = await service.sign(alice, { method: 'PUT', key, contentType: 'image/png' });
     expect(presigned.headers).toEqual({ 'content-type': 'image/png' });
@@ -44,10 +44,12 @@ describe('single upload (presigned PUT)', () => {
     expect((await send(presigned, 'PUT', bytes(1000))).status).toBe(200);
     const ready = await service.complete(alice, file.id);
     expect(ready.status).toBe('ready');
-    expect(fake.objects.get(key)?.type).toBe('image/png');
+    // Copied to the final key, which no URL can write; the incoming object is gone.
+    expect(fake.objects.has(key)).toBe(false);
+    expect(fake.objects.get(`files/tenants/acme/owners/alice/${file.id}`)?.type).toBe('image/png');
     expect(events.map((e) => e.type)).toEqual(['file.uploaded']);
     expect(events[0]?.file.checksum).toMatch(/^[0-9a-f]{32}$/);
-    expect((await service.list(alice, 'alice')).map((f) => f.id)).toEqual([file.id]);
+    expect((await service.list(alice, { owner: 'alice' })).files.map((f) => f.id)).toEqual([file.id]);
   });
 
   test('the store refuses another size or type than the signed one', async () => {
@@ -176,7 +178,7 @@ describe('multipart upload', () => {
     expect(await refused(h.service.sign(alice, { method: 'PUT', key, uploadId: 'second', partNumber: 1 }))).toBe('conflict');
   });
 
-  test('cancel aborts the multipart upload in the store and frees the quota', async () => {
+  test('cancel aborts the multipart upload in the store', async () => {
     const h = harness();
     const { file, key } = await h.service.start(alice, { name: 'Film.mp4', size, type: 'video/mp4' });
     const uploadId = /<UploadId>([^<]+)</.exec(await (await send(await h.service.sign(alice, { method: 'POST', key }), 'POST')).text())?.[1] ?? '';
@@ -184,7 +186,8 @@ describe('multipart upload', () => {
     expect(h.fake.uploads.size).toBe(1);
     await h.service.cancel(alice, file.id);
     expect(h.fake.uploads.size).toBe(0);
-    expect(await h.repository.usedBytes('acme')).toBe(0);
+    // The part URLs it signed are still valid for a while; until then the bytes count.
+    expect(await h.repository.usedBytes('acme')).toBe(size);
   });
 });
 
@@ -238,15 +241,15 @@ describe('authorisation hook', () => {
     expect(await refused(h.service.sign(mallory, { method: 'PUT', key }))).toBe('not_found');
     expect(await refused(h.service.download(mallory, file.id))).toBe('not_found');
     expect(await refused(h.service.erase(mallory, file.id))).toBe('not_found');
-    expect(await h.service.list(mallory)).toEqual([]);
+    expect((await h.service.list(mallory)).files).toEqual([]);
   });
 
   test('an admin of the tenant may act for others; a member lists only their own', async () => {
     const h = harness();
     await h.service.start(admin, { name: 'a.png', size: 3, type: 'image/png', owner: 'alice' });
     expect(await refused(h.service.list(alice))).toBe('forbidden');
-    expect(await h.service.list(alice, 'alice')).toEqual([]);
-    expect(await h.service.list(admin)).toEqual([]);
+    expect(await h.service.list(alice, { owner: 'alice' })).toEqual({ files: [], next: null });
+    expect(await h.service.list(admin)).toEqual({ files: [], next: null });
   });
 });
 
@@ -307,15 +310,16 @@ describe('download and deletion', () => {
     const h = harness({ now: () => new Date(clock) });
     const { file, key } = await readyFile(h);
     await h.service.remove(alice, file.id);
-    expect(await h.service.list(alice, 'alice')).toEqual([]);
+    expect((await h.service.list(alice, { owner: 'alice' })).files).toEqual([]);
     expect(await refused(h.service.download(alice, file.id))).toBe('not_found');
-    expect(h.fake.objects.has(key)).toBe(true);
+    expect(h.fake.objects.has(`files/tenants/acme/owners/alice/${file.id}`)).toBe(true);
     expect(h.events.map((e) => e.type)).toEqual(['file.uploaded', 'file.deleted']);
 
-    expect(await h.service.sweep({ retentionSeconds: 3600 })).toEqual({ stale: 0, purged: 0 });
+    expect(await h.service.sweep({ retentionSeconds: 3600 })).toMatchObject({ stale: 0, purged: 0 });
     clock += 3601_000;
-    expect(await h.service.sweep({ retentionSeconds: 3600 })).toEqual({ stale: 0, purged: 1 });
-    expect(h.fake.objects.has(key)).toBe(false);
+    expect(await h.service.sweep({ retentionSeconds: 3600 })).toMatchObject({ stale: 0, purged: 1 });
+    expect(h.fake.objects.size).toBe(0);
+    expect(key).toContain('/incoming/');
     expect(await h.repository.get('acme', file.id)).toBeUndefined();
     expect(h.events.at(-1)?.type).toBe('file.erased');
   });
@@ -325,15 +329,20 @@ describe('download and deletion', () => {
     const h = harness({ now: () => new Date(clock) });
     await h.service.start(alice, { name: 'a.png', size: 3, type: 'image/png' });
     clock += 24 * 3600_000 + 1000;
-    expect(await h.service.sweep({ retentionSeconds: 3600 })).toEqual({ stale: 1, purged: 0 });
+    expect(await h.service.sweep({ retentionSeconds: 3600 })).toMatchObject({ stale: 1, purged: 0 });
     expect(await h.repository.usedBytes('acme')).toBe(0);
   });
 
-  test('erase deletes the bytes and the row now', async () => {
-    const h = harness();
-    const { file, key } = await readyFile(h);
+  test('erase deletes the bytes now and leaves a nameless tombstone only while its upload URL is valid', async () => {
+    let clock = Date.now();
+    const h = harness({ now: () => new Date(clock) });
+    const { file } = await readyFile(h);
     await h.service.erase(alice, file.id);
-    expect(h.fake.objects.has(key)).toBe(false);
+    expect(h.fake.objects.size).toBe(0);
+    expect(await h.repository.get('acme', file.id)).toMatchObject({ status: 'cancelled', name: '(erased)' });
+    expect(await refused(h.service.download(alice, file.id))).toBe('not_found');
+    clock += 301_000;
+    expect(await h.service.sweep({ retentionSeconds: 3600 })).toMatchObject({ tombstones: 1 });
     expect(await h.repository.get('acme', file.id)).toBeUndefined();
   });
 
@@ -350,7 +359,11 @@ describe('download and deletion', () => {
     expect(await h.service.eraseOwner(admin, 'alice')).toBe(2);
     expect([...h.fake.objects.keys()].filter((k) => k.includes('/owners/alice/'))).toEqual([]);
     expect(h.fake.uploads.size).toBe(0);
-    expect(await h.repository.listByOwner('acme', 'alice')).toEqual([]);
+    // Only nameless tombstones stay, until their upload URLs expired.
+    expect((await h.repository.listByOwner('acme', 'alice')).map((r) => [r.status, r.name])).toEqual([
+      ['cancelled', '(erased)'],
+      ['cancelled', '(erased)'],
+    ]);
     // Bob's file is untouched.
     expect(h.fake.objects.has(bobs.key)).toBe(true);
     expect(await h.repository.get('acme', bobs.file.id)).toBeDefined();

@@ -32,13 +32,39 @@ function fail(status: number, code: string, message: string): Response {
   return json(status, body);
 }
 
+/** Reads at most `MAX_BODY_BYTES`, refusing a larger body before or while it streams in. */
+async function readCapped(request: Request): Promise<string> {
+  const declared = request.headers.get('content-length');
+  if (declared !== null && !(Number(declared) <= MAX_BODY_BYTES)) throw new FilesError('invalid', 'the body is too large');
+  if (request.body === null) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new FilesError('invalid', 'the body is too large');
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 async function readJson(request: Request): Promise<Record<string, unknown>> {
   // A JSON content type forces a CORS preflight on cross-site requests, which is the CSRF guard for cookie sessions.
   if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) {
     throw new FilesError('invalid', 'send application/json');
   }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw new FilesError('invalid', 'the body is too large');
+  const text = await readCapped(request);
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -72,7 +98,7 @@ const optionalString = (value: unknown, what: string): string | undefined => {
  * | Method and path | What |
  * |---|---|
  * | `GET /limits` | sizes and types accepted |
- * | `GET /?owner=` | ready files, of one owner or the tenant |
+ * | `GET /?owner=&cursor=&limit=` | ready files, of one owner or the tenant, a page at a time |
  * | `POST /uploads` | start an upload: `{ name, size, type, owner? }` |
  * | `POST /uploads/sign` | presign one S3 request of it (Uppy's `signRequest`) |
  * | `POST /uploads/:id/complete` | verify the object and mark the file ready |
@@ -89,7 +115,21 @@ export function createFilesHandler(options: FilesHandlerOptions): (request: Requ
     const { method } = request;
     const [first, second, third] = path;
     if (first === undefined) {
-      if (method === 'GET') return json(200, { files: await service.list(principal, url.searchParams.get('owner') ?? undefined) });
+      if (method === 'GET') {
+        const q = url.searchParams;
+        const owner = q.get('owner');
+        const cursor = q.get('cursor');
+        const limit = q.get('limit');
+        if (limit !== null && !/^\d{1,4}$/.test(limit)) throw new FilesError('invalid', 'limit must be a number');
+        return json(
+          200,
+          await service.list(principal, {
+            ...(owner === null ? {} : { owner }),
+            ...(cursor === null ? {} : { cursor }),
+            ...(limit === null ? {} : { limit: Number(limit) }),
+          }),
+        );
+      }
       return undefined;
     }
     if (first === 'limits' && second === undefined && method === 'GET') return json(200, service.limits());

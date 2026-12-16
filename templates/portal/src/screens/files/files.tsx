@@ -3,7 +3,7 @@ import { Icon } from '@/components/icons';
 import { Segmented } from '@/components/segmented';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import type { FilesLimits, FileView } from '@/data/contracts';
+import type { FilePage, FilesLimits, FileView } from '@/data/contracts';
 import { useCan, useFilesSource, useLoad, useSession } from '@/data/source';
 import { acceptedLine, formatBytes, typeLabel } from '@/lib/bytes';
 import { browser } from '@/lib/download';
@@ -192,7 +192,7 @@ function FileRowView({ file, showOwner, canDelete, onDeleted }: { file: FileView
         {confirm ? (
           <span className="inline-flex items-center gap-1.5">
             <span className="text-xs text-muted-foreground">Wirklich löschen?</span>
-            <Button size="sm" variant="default" aria-label={`${file.name} endgültig löschen`} onClick={() => void remove()}>
+            <Button size="sm" variant="default" aria-label={`${file.name} löschen`} onClick={() => void remove()}>
               Löschen
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
@@ -229,26 +229,38 @@ export function Files({ entry }: { entry: NavEntry }) {
   const seesAll = allowed('team.manage');
   const [view, setView] = useState<View>('mine');
   const [tick, setTick] = useState(0);
+  /** Pages loaded beyond the first, with the cursor of the one after them. */
+  const [more, setMore] = useState<{ files: readonly FileView[]; next: string | null; key: string }>();
   const reload = () => setTick((t) => t + 1);
   const limits = useLoad((s) => s.files.limits(), 'files:limits');
   const me = session?.user.id;
   const owner = view === 'all' && seesAll ? undefined : me;
-  const loaded = useLoad((s) => (me === undefined ? Promise.resolve(undefined) : s.files.list(owner)), `files:${owner ?? '*'}:${me ?? ''}:${tick}`);
+  const listKey = `files:${owner ?? '*'}:${me ?? ''}:${tick}`;
+  const loaded = useLoad((s) => (me === undefined ? Promise.resolve(undefined) : s.files.list(owner === undefined ? {} : { owner })), listKey);
   // Keep the last list on screen while it reloads, so uploads in progress stay put.
-  const last = useRef<readonly FileView[] | undefined>(undefined);
+  const last = useRef<FilePage | undefined>(undefined);
   if (loaded !== undefined) last.current = loaded;
-  const list = loaded ?? last.current;
+  const firstPage = loaded ?? last.current;
+  const extra = more?.key === listKey ? more : undefined;
+  const list = firstPage === undefined ? undefined : [...firstPage.files, ...(extra?.files ?? [])];
+  const next = extra === undefined ? (firstPage?.next ?? null) : extra.next;
+  const { files: api } = useFilesSource();
+  const loadMore = async () => {
+    if (next === null) return;
+    const page = await api.list({ ...(owner === undefined ? {} : { owner }), cursor: next });
+    setMore({ files: [...(extra?.files ?? []), ...page.files], next: page.next, key: listKey });
+  };
   const uploader = useUploader(canWrite ? limits : undefined, reload);
   const rows = useSyncExternalStore(uploader?.subscribe ?? noSubscription, uploader?.rows ?? (() => NO_ROWS));
 
   if (limits === undefined || list === undefined) return <main className="p-8 text-muted-foreground">Lädt …</main>;
-  const total = list.reduce((sum, f) => sum + f.size, 0);
   const showOwner = owner === undefined;
+  const count = `${list.length}${next === null ? '' : '+'}`;
   return (
     <Page
       title={entry.label}
       icon={entry.icon}
-      lead={`${list.length} ${list.length === 1 ? 'Datei' : 'Dateien'} · ${formatBytes(total)}`}
+      lead={`${count} ${count === '1' ? 'Datei' : 'Dateien'}`}
       aside={
         seesAll && (
           <Segmented<View>
@@ -293,6 +305,11 @@ export function Files({ entry }: { entry: NavEntry }) {
               </tbody>
             </table>
           </div>
+        )}
+        {next !== null && (
+          <Button size="sm" className="self-start" onClick={() => void loadMore()}>
+            Mehr laden
+          </Button>
         )}
         {!canWrite && <p className="m-0 pt-1 text-[13px] text-muted-foreground">Hochladen und Löschen können Owner, Admins und Entwickler.</p>}
       </section>

@@ -1,58 +1,107 @@
-import type { FileStatus } from './client.ts';
+/**
+ * `pending` until verified, then `ready`. `cancelled` is a tombstone: the
+ * file is gone (cancelled, failed verification, erased or swept), but an
+ * upload URL signed for it may still be valid, so its bytes still count
+ * against the quota until the sweeper has deleted the object after the URL
+ * expired.
+ */
+export type RecordStatus = 'pending' | 'ready' | 'cancelled';
 
 /** One file's metadata. The bytes live in the object store under `key`. */
 export interface FileRecord {
   readonly id: string;
   readonly tenant: string;
   readonly owner: string;
+  /** Where the verified bytes live. */
   readonly key: string;
+  /** Where the browser uploads to: `incoming/<id>` for a single PUT, `key` itself for multipart. */
+  readonly uploadKey: string;
   readonly name: string;
   readonly size: number;
   readonly type: string;
   /** The store's ETag once the upload is verified; `null` while pending. */
   readonly checksum: string | null;
-  readonly status: FileStatus;
+  readonly status: RecordStatus;
   /** The multipart upload id, once the browser started one. */
   readonly uploadId: string | null;
+  /** The latest expiry of an upload URL signed for `uploadKey`; cleared once leftovers there are deleted. */
+  readonly signedUntil: Date | null;
   readonly createdAt: Date;
   readonly readyAt: Date | null;
-  /** Set by a soft delete; the bytes stay until the file is erased. */
+  /** Set by a soft delete or when the row became a tombstone. */
   readonly deletedAt: Date | null;
 }
 
-export type NewFile = Omit<FileRecord, 'checksum' | 'status' | 'uploadId' | 'readyAt' | 'deletedAt'>;
+export type NewFile = Pick<FileRecord, 'id' | 'tenant' | 'owner' | 'key' | 'uploadKey' | 'name' | 'size' | 'type' | 'createdAt'>;
+
+/** A position in a list: the last row of the page before. */
+export interface ListCursor {
+  readonly createdAt: Date;
+  readonly id: string;
+}
+
+export interface ListOptions {
+  readonly owner?: string;
+  readonly after?: ListCursor;
+  readonly limit: number;
+}
+
+/** What a tombstone keeps of the name: nothing personal. */
+export const ERASED_NAME = '(erased)';
 
 /**
- * Where file metadata lives. Every call is scoped to one tenant, so a query
- * can never return another tenant's row. `postgresFileRepository` is the real
- * one; `memoryFileRepository` is for tests and demos.
+ * Where file metadata lives. Every call but the sweeper's is scoped to one
+ * tenant, so a query can never return another tenant's row.
+ * `postgresFileRepository` is the real one; `memoryFileRepository` is for
+ * tests and demos.
  */
 export interface FileRepository {
   /**
-   * Inserts a pending file if the tenant's files (pending and ready, not yet
-   * erased) plus this one stay within `quotaBytes`. The check and the insert
-   * are one step, so two uploads at once cannot both slip past the quota.
+   * Inserts a pending file if the tenant's bytes (see `usedBytes`) plus this
+   * one stay within `quotaBytes`. Check and insert are one step, so two
+   * uploads at once cannot both slip past the quota.
    */
   insertPending(file: NewFile, quotaBytes: number): Promise<'inserted' | 'quota_exceeded'>;
   get(tenant: string, id: string): Promise<FileRecord | undefined>;
-  findByKey(tenant: string, key: string): Promise<FileRecord | undefined>;
-  /** Records the multipart upload id of a pending file (first one wins). */
-  setUploadId(tenant: string, id: string, uploadId: string): Promise<void>;
+  findByUploadKey(tenant: string, uploadKey: string): Promise<FileRecord | undefined>;
+  /** Records that an upload URL valid until `until` exists; only for a pending file. False if it is not pending any more. */
+  extendSigned(tenant: string, id: string, until: Date): Promise<boolean>;
+  /** Takes `uploadId` as the file's multipart upload if it has none; true if the file's id is now `uploadId`. */
+  claimUploadId(tenant: string, id: string, uploadId: string): Promise<boolean>;
   markReady(tenant: string, id: string, checksum: string, at: Date): Promise<FileRecord | undefined>;
   /** Ready files that are not deleted, newest first; one owner or all. */
-  list(tenant: string, owner?: string): Promise<FileRecord[]>;
-  /** Every row of an owner, deleted and pending ones too: for erasure. */
+  list(tenant: string, options: ListOptions): Promise<FileRecord[]>;
+  /** Every row of an owner, tombstones too: for erasure. */
   listByOwner(tenant: string, owner: string): Promise<FileRecord[]>;
   softDelete(tenant: string, id: string, at: Date): Promise<FileRecord | undefined>;
-  /** Removes the row for good. */
-  remove(tenant: string, id: string): Promise<void>;
-  /** Bytes the tenant holds: pending and ready files, soft-deleted ones too until erased. */
+  /** Turns the row into a tombstone: `cancelled`, name erased, deleted. */
+  retire(tenant: string, id: string, at: Date): Promise<void>;
+  /** Removes a tombstone whose upload URLs have all expired by `now`; true if it went. */
+  removeIfExpired(tenant: string, id: string, now: Date): Promise<boolean>;
+  /** Forgets the upload URLs of a ready file once its leftovers are deleted. */
+  clearSigned(tenant: string, id: string): Promise<void>;
+  /**
+   * Bytes the tenant holds or may still receive: every row's size, plus once
+   * more for a ready file whose incoming key a still-valid URL could fill.
+   */
   usedBytes(tenant: string): Promise<number>;
   /** Across tenants, for the sweeper: pending files created before `before`. */
   stalePending(before: Date, limit: number): Promise<FileRecord[]>;
-  /** Across tenants, for the sweeper: files soft-deleted before `before`. */
+  /** Across tenants: ready files soft-deleted before `before`. */
   deletedBefore(before: Date, limit: number): Promise<FileRecord[]>;
+  /** Across tenants: tombstones whose upload URLs have expired by `now`. */
+  tombstonesDue(now: Date, limit: number): Promise<FileRecord[]>;
+  /** Across tenants: ready files with an incoming key and expired upload URLs, whose incoming object may still exist. */
+  leftoversDue(now: Date, limit: number): Promise<FileRecord[]>;
 }
+
+/** Counts a row once, and a ready file twice while its incoming key could still be written. */
+export function chargedBytes(r: Pick<FileRecord, 'size' | 'status' | 'signedUntil' | 'key' | 'uploadKey'>): number {
+  return r.size + (r.status === 'ready' && r.signedUntil !== null && r.uploadKey !== r.key ? r.size : 0);
+}
+
+const newestFirst = (a: FileRecord, b: FileRecord) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+const isBefore = (r: FileRecord, c: ListCursor) => r.createdAt.getTime() < c.createdAt.getTime() || (r.createdAt.getTime() === c.createdAt.getTime() && r.id < c.id);
 
 /** A `FileRepository` in memory: tests, demos and the mock console. */
 export function memoryFileRepository(): FileRepository & { readonly rows: Map<string, FileRecord> } {
@@ -68,42 +117,64 @@ export function memoryFileRepository(): FileRepository & { readonly rows: Map<st
     rows.set(id, next);
     return next;
   };
-  const used = (tenant: string) => [...rows.values()].filter((r) => r.tenant === tenant).reduce((sum, r) => sum + r.size, 0);
-  const newest = (a: FileRecord, b: FileRecord) => b.createdAt.getTime() - a.createdAt.getTime();
+  const used = (tenant: string) => [...rows.values()].filter((r) => r.tenant === tenant).reduce((sum, r) => sum + chargedBytes(r), 0);
+  const all = () => [...rows.values()];
   return {
     rows,
     async insertPending(file, quotaBytes) {
       if (used(file.tenant) + file.size > quotaBytes) return 'quota_exceeded';
-      rows.set(file.id, { ...file, checksum: null, status: 'pending', uploadId: null, readyAt: null, deletedAt: null });
+      rows.set(file.id, { ...file, checksum: null, status: 'pending', uploadId: null, signedUntil: null, readyAt: null, deletedAt: null });
       return 'inserted';
     },
     get: async (tenant, id) => of(tenant, id),
-    findByKey: async (tenant, key) => [...rows.values()].find((r) => r.tenant === tenant && r.key === key),
-    async setUploadId(tenant, id, uploadId) {
+    findByUploadKey: async (tenant, uploadKey) => all().find((r) => r.tenant === tenant && r.uploadKey === uploadKey),
+    async extendSigned(tenant, id, until) {
       const row = of(tenant, id);
-      if (row?.status === 'pending' && row.uploadId === null) update(tenant, id, { uploadId });
+      if (row?.status !== 'pending' || row.deletedAt !== null) return false;
+      if (row.signedUntil === null || row.signedUntil < until) update(tenant, id, { signedUntil: until });
+      return true;
+    },
+    async claimUploadId(tenant, id, uploadId) {
+      const row = of(tenant, id);
+      if (row?.status !== 'pending' || row.deletedAt !== null) return false;
+      if (row.uploadId === null) update(tenant, id, { uploadId });
+      return of(tenant, id)?.uploadId === uploadId;
     },
     async markReady(tenant, id, checksum, at) {
       const row = of(tenant, id);
-      if (row === undefined || row.deletedAt !== null) return undefined;
+      if (row === undefined || row.deletedAt !== null || row.status === 'cancelled') return undefined;
       if (row.status === 'ready') return row;
       return update(tenant, id, { status: 'ready', checksum, readyAt: at });
     },
-    list: async (tenant, owner) =>
-      [...rows.values()].filter((r) => r.tenant === tenant && r.status === 'ready' && r.deletedAt === null && (owner === undefined || r.owner === owner)).sort(newest),
-    listByOwner: async (tenant, owner) => [...rows.values()].filter((r) => r.tenant === tenant && r.owner === owner),
+    list: async (tenant, { owner, after, limit }) =>
+      all()
+        .filter((r) => r.tenant === tenant && r.status === 'ready' && r.deletedAt === null && (owner === undefined || r.owner === owner) && (after === undefined || isBefore(r, after)))
+        .sort(newestFirst)
+        .slice(0, limit),
+    listByOwner: async (tenant, owner) => all().filter((r) => r.tenant === tenant && r.owner === owner),
     async softDelete(tenant, id, at) {
       const row = of(tenant, id);
       if (row === undefined) return undefined;
       return row.deletedAt === null ? update(tenant, id, { deletedAt: at }) : row;
     },
-    async remove(tenant, id) {
-      if (of(tenant, id) !== undefined) rows.delete(id);
+    async retire(tenant, id, at) {
+      const row = of(tenant, id);
+      if (row !== undefined) update(tenant, id, { status: 'cancelled', name: ERASED_NAME, deletedAt: row.deletedAt ?? at });
+    },
+    async removeIfExpired(tenant, id, now) {
+      const row = of(tenant, id);
+      if (row?.status !== 'cancelled' || (row.signedUntil !== null && row.signedUntil >= now)) return false;
+      rows.delete(id);
+      return true;
+    },
+    async clearSigned(tenant, id) {
+      update(tenant, id, { signedUntil: null });
     },
     usedBytes: async (tenant) => used(tenant),
-    stalePending: async (before, limit) =>
-      [...rows.values()].filter((r) => r.status === 'pending' && r.createdAt < before).slice(0, limit),
-    deletedBefore: async (before, limit) =>
-      [...rows.values()].filter((r) => r.deletedAt !== null && r.deletedAt < before).slice(0, limit),
+    stalePending: async (cutoff, limit) => all().filter((r) => r.status === 'pending' && r.createdAt < cutoff).slice(0, limit),
+    deletedBefore: async (cutoff, limit) => all().filter((r) => r.status === 'ready' && r.deletedAt !== null && r.deletedAt < cutoff).slice(0, limit),
+    tombstonesDue: async (now, limit) => all().filter((r) => r.status === 'cancelled' && (r.signedUntil === null || r.signedUntil < now)).slice(0, limit),
+    leftoversDue: async (now, limit) =>
+      all().filter((r) => r.status === 'ready' && r.signedUntil !== null && r.signedUntil < now && r.uploadKey !== r.key).slice(0, limit),
   };
 }

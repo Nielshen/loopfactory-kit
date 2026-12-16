@@ -82,7 +82,8 @@ another sample account, or switch in the account menu.
   storage; the open document carries margin comments and tracked changes,
   each with "Im Chat ↗") and **Architektur** (services compared with main).
 - **Dateien** (module, on `@loopfactory/files`): my files, or for owners
-  and admins all of the organisation, with size, type and age; a drop zone
+  and admins all of the organisation, with size, type and age, a page at a
+  time ("Mehr laden"); a drop zone
   and a picker; uploads with progress, cancel, retry and errors in words;
   download through a short-lived URL; delete after a confirm. Readers see
   and download but upload and delete nothing. The upload engine is Uppy,

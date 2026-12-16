@@ -28,11 +28,20 @@ browser                        app (this package)                    object stor
   │ PUT bytes ─────────────────────────────────────────────────────────────▶│ checks signature
   │ POST /uploads/:id/complete    │                                        │
   │──────────────────────────────▶│ HEAD: size and type as announced? ─────▶│
+  │                               │ copy incoming/<id> → <id>, HEAD the copy│
   │◀────────── {file: ready} ─────│ row: ready, event file.uploaded         │
 ```
 
+A single PUT goes to `incoming/<id>`; `complete` copies it on the store's
+side to the file's final key, which the browser never had a URL for, and
+checks the copy. So reusing a still-valid upload URL cannot change the
+verified bytes.
+
 Above the multipart threshold the browser signs, one at a time, the create,
-each part, the completion and, on cancel, the abort. This is the request
+each part, the completion and, on cancel, the abort. A multipart upload is
+assembled at the final key directly: once complete, its upload id is used up
+and the server signs no new parts for a ready file, so nothing can write
+there again. This is the request
 model of Uppy's `@uppy/aws-s3` 6 (`signRequest`), and the portal template
 uses it headless.
 
@@ -78,16 +87,18 @@ The handler is a plain Fetch API function, `(Request) => Promise<Response>`,
 so it mounts in `Bun.serve`, Hono (`app.all('/api/files/*', (c) => handler(c.req.raw))`),
 Elysia or anything else that speaks the Fetch API.
 
-5. **Clean up on a schedule:** `files.sweep({ retentionSeconds })` erases
-   pending uploads older than the upload window and soft-deleted files older
-   than the retention. Run it until it returns zeros, for example hourly.
+5. **Clean up on a schedule:** `files.sweep({ retentionSeconds })` ends
+   pending uploads older than the upload window, erases files soft-deleted
+   longer than the retention, and deletes the bytes of tombstones and of
+   leftover `incoming/` objects once every upload URL signed for them has
+   expired. Run it until every count is zero, for example hourly.
 
 ### Endpoints
 
 | Method and path | What |
 |---|---|
 | `GET /api/files/limits` | sizes and types accepted, for the browser's own checks |
-| `GET /api/files?owner=` | ready files of one owner, or of the tenant without `owner` |
+| `GET /api/files?owner=&cursor=&limit=` | ready files of one owner, or of the tenant without `owner`; newest first, `{ files, next }`, up to 500 a page |
 | `POST /api/files/uploads` | start an upload: `{ name, size, type, owner? }` |
 | `POST /api/files/uploads/sign` | presign one S3 request of it (Uppy's `signRequest` shape) |
 | `POST /api/files/uploads/:id/complete` | check the object and mark the file ready |
@@ -148,8 +159,8 @@ const sql = {
 | `FILES_MAX_FILE_BYTES` | 5 GiB | the largest file |
 | `FILES_MULTIPART_THRESHOLD_BYTES` | 64 MiB | one PUT up to this size, multipart above (at most 5 GiB) |
 | `FILES_PART_BYTES` | 16 MiB | part size, at least 5 MiB; raised to stay within 10,000 parts |
-| `FILES_ALLOWED_TYPES` | images, PDF, text, CSV, ZIP, Office, MP4, WebM, MP3 | exact types or families such as `image/*` |
-| `FILES_INLINE_TYPES` | images, PDF, plain text | types a download may show in the browser |
+| `FILES_ALLOWED_TYPES` | images, PDF, text, CSV, ZIP, Office, MP4, WebM, MP3 | exact types or families such as `image/*`; a family never admits a scriptable type |
+| `FILES_INLINE_TYPES` | PNG, JPEG, GIF, WebP, AVIF, PDF, plain text | exact types a download may show in the browser; no families, never scriptable types |
 | `FILES_UPLOAD_URL_SECONDS` | 300 | lifetime of one presigned upload request |
 | `FILES_DOWNLOAD_URL_SECONDS` | 60 | lifetime of a download URL |
 | `FILES_UPLOAD_WINDOW_SECONDS` | 86400 | from start to complete; then the upload is refused and swept |
@@ -164,36 +175,54 @@ const sql = {
 - **The tenant comes from the session.** `authenticate` returns the
   principal; the tenant in it scopes every key and every query. A file of
   another tenant is not found, whatever the caller's roles.
-- **Keys are chosen by the server.** `[prefix/]tenants/<tenant>/owners/<owner>/<uuid>`.
+- **Keys are chosen by the server.** `[prefix/]tenants/<tenant>/owners/<owner>/<uuid>`
+  for the file, `.../owners/<owner>/incoming/<uuid>` for a single PUT.
   Tenant and owner are 1 to 128 letters, digits, `_` or `-` (no dots, no
   slashes, so no `..`), the last segment is a random UUID, and the file
-  name never enters the key. The browser can only sign requests for a key
-  the server issued to a pending file of its tenant.
+  name never enters the key. The browser can only sign requests for the
+  upload key the server issued to a pending file of its tenant.
 - **Size and type are signed.** A single PUT is signed with
   `Content-Length` and `Content-Type`; each part with its exact
   `Content-Length`, computed from the announced size; the multipart create
   with `Content-Type`. The store refuses any other length or type. After
   upload, `complete` compares the object (HEAD) with the announcement and
   deletes it on a mismatch, for stores that ignore signed headers.
-- **No overwrites.** A ready file cannot be signed again; a pending file
-  accepts only one multipart upload id.
+- **No overwrites.** `complete` copies a single PUT to a key no URL was
+  ever signed for and checks the copy; a multipart object cannot be written
+  again once complete. A ready file is never signed again, and a pending
+  file accepts exactly one multipart upload id, claimed in one statement so
+  that two racing uploads cannot both get part URLs.
 - **Short lifetimes.** Upload requests 5 minutes, downloads 1 minute, the
   whole upload 24 hours by default.
-- **Quota before any URL.** Pending, ready and soft-deleted files count. The
-  check and the insert are one step under a per-tenant advisory lock, so
-  parallel uploads cannot overshoot it.
-- **Types.** An allowlist; a family such as `image/*` never admits HTML,
-  SVG, XML or scripts, which must be named to be accepted. Downloads are
-  attachments unless asked inline and the type is in the inline list, which
-  never holds scriptable types. The file name reaches `Content-Disposition`
-  encoded (RFC 6266 and 5987), so it cannot inject headers.
-- **CSRF.** Bodies must be `application/json`, which forces a CORS
-  preflight on cross-site requests; DELETE needs one anyway. Do not add
-  permissive CORS to the app's own endpoints.
+- **Quota before any URL, and no bytes outside it.** Pending, ready and
+  soft-deleted files count. Every signed upload URL's expiry is recorded
+  (`signed_until`) before the URL is handed out. Cancelling, a failed
+  verification, erasing and the sweep delete the bytes at once but keep a
+  nameless tombstone that still counts while such a URL is valid (a cancelled
+  upload can be PUT again until its URL expires); the sweep deletes the bytes
+  again and the row once it expired. A ready single-PUT file counts twice
+  until its `incoming/` key can no longer be written. The check and the
+  insert are one step under a per-tenant advisory lock, so parallel uploads
+  cannot overshoot the quota.
+- **Types.** An allowlist; a family such as `image/*` or `application/*`
+  never admits a scriptable type: HTML, every XML type (`+xml` such as SVG,
+  RSS or Atom, `text/xml`, XSL and XSLT, DTDs and parsed entities, which
+  browsers render as XML and run XHTML `<script>` in) and every JavaScript
+  or ECMAScript variant. Those must be named to be accepted. Downloads are
+  attachments unless asked inline and the exact type is in the inline list,
+  which takes no families and never a scriptable type. The file name
+  (lone surrogates replaced) reaches `Content-Disposition` encoded
+  (RFC 6266 and 5987), so it cannot inject headers.
+- **CSRF and bodies.** Bodies must be `application/json`, which forces a
+  CORS preflight on cross-site requests; DELETE needs one anyway. Bodies are
+  capped at 16 KiB while they stream in. Do not add permissive CORS to the
+  app's own endpoints.
 - **Deletion.** `remove` hides a file at once and keeps the bytes until the
-  sweep erases them after the retention. `erase` deletes object and row now.
-  `eraseOwner` (GDPR Art. 17) deletes every row of an owner, every object
-  under the owner's prefix and every open multipart upload there.
+  sweep erases them after the retention. `erase` deletes the bytes now and
+  the row as soon as no upload URL for it is valid (at most the upload URL
+  lifetime). `eraseOwner` (GDPR Art. 17) does that for every file of an
+  owner, then deletes every object under the owner's prefix and every open
+  multipart upload there. Tombstones keep size and owner, never the name.
 - **Rate limits** belong at the gateway in front of the app; the quota caps
   bytes, not requests.
 - **What it does not do yet:** scan content, check that the bytes match the
@@ -239,7 +268,10 @@ own data, and publish from there (for example to NATS JetStream).
   signed headers and bucket CORS.
 - **Abandoned multipart uploads** keep their parts until aborted. The sweep
   aborts the ones it knows; where the store supports lifecycle rules, add
-  `AbortIncompleteMultipartUpload` after a day as a second net.
+  `AbortIncompleteMultipartUpload` after a day as a second net (an
+  unclaimed create, for example from a refused racing upload, leaves an
+  empty one). A lifecycle rule cannot catch orphaned objects by prefix
+  alone; that is what the tombstones and the sweep are for. Run the sweep.
 
 ## Tests
 

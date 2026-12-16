@@ -60,11 +60,14 @@ export function createMockFilesApi(session: Session, now: number = Date.now()): 
   return {
     uploaded,
     limits: async () => MOCK_LIMITS,
-    async list(owner) {
+    async list({ owner, cursor, limit = 100 } = {}) {
       if (owner === undefined ? !admin : owner !== me && !admin) return refuse(403, 'forbidden');
-      return [...files.values()]
+      const all = [...files.values()]
         .filter((f) => f.status === 'ready' && (owner === undefined || f.owner === owner))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
+      const from = cursor === undefined ? 0 : Number(cursor);
+      const page = all.slice(from, from + limit);
+      return { files: page, next: from + limit < all.length ? String(from + limit) : null };
     },
     async start(upload) {
       if (!can(session, 'write')) return refuse(403, 'forbidden');

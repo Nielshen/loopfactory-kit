@@ -177,6 +177,14 @@ export function startFakeS3(options: FakeS3Options = {}): FakeS3 {
       return error(request, 405, 'MethodNotAllowed', 'method not allowed');
     }
 
+    const copySource = request.headers.get('x-amz-copy-source');
+    if (method === 'PUT' && copySource !== null) {
+      const source = decodeURIComponent(copySource).replace(/^\//, '');
+      const from = source.startsWith(`${bucket}/`) ? objects.get(source.slice(bucket.length + 1)) : undefined;
+      if (from === undefined) return error(request, 404, 'NoSuchKey', 'no such source key');
+      objects.set(key, { body: from.body.slice(), type: from.type, etag: from.etag });
+      return xml(request, 200, `<CopyObjectResult><ETag>${xmlEscape(from.etag)}</ETag><LastModified>${new Date(now()).toISOString()}</LastModified></CopyObjectResult>`);
+    }
     if (method === 'PUT') {
       if (q.has('partNumber')) return error(request, 400, 'InvalidArgument', 'a part needs an uploadId');
       if (request.headers.get('content-length') === null) return error(request, 411, 'MissingContentLength', 'content-length is required');

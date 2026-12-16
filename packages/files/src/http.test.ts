@@ -40,10 +40,10 @@ describe('files endpoints', () => {
     expect(presigned.key).toBe(key);
     expect((await send(presigned, 'PUT', bytes(5))).status).toBe(200);
     expect((await api.complete(file.id)).status).toBe('ready');
-    expect((await api.list('alice')).map((f) => f.name)).toEqual(['Angebot.pdf']);
+    expect((await api.list({ owner: 'alice' })).files.map((f) => f.name)).toEqual(['Angebot.pdf']);
     expect((await fetch((await api.download(file.id)).url)).status).toBe(200);
     await api.remove(file.id);
-    expect(await api.list('alice')).toEqual([]);
+    expect(await api.list({ owner: 'alice' })).toEqual({ files: [], next: null });
     await api.erase(file.id);
   });
 
@@ -93,6 +93,15 @@ describe('files endpoints', () => {
       handler(new Request(`http://app.test${path}`, { ...init, headers: { authorization: 'Bearer token-alice', ...(init.headers as Record<string, string>) } }));
     expect((await call('/api/files/uploads', { method: 'POST', body: 'name=x', headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(400);
     expect((await call('/api/files/uploads', { method: 'POST', body: 'x'.repeat(20_000), headers: { 'content-type': 'application/json' } })).status).toBe(400);
+    // Without a Content-Length the cap holds while the body streams in.
+    const stream = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new TextEncoder().encode('x'.repeat(8192)));
+      },
+    });
+    expect((await call('/api/files/uploads', { method: 'POST', body: stream, headers: { 'content-type': 'application/json' } })).status).toBe(400);
+    expect((await call('/api/files?limit=abc')).status).toBe(400);
+    expect((await call('/api/files?owner=alice&cursor=nonsense')).status).toBe(400);
     expect((await call('/api/files/uploads', { method: 'POST', body: '[1]', headers: { 'content-type': 'application/json' } })).status).toBe(400);
     expect((await call('/api/files/nope/nope/nope')).status).toBe(404);
     expect((await call('/elsewhere')).status).toBe(404);

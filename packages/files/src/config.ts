@@ -1,4 +1,4 @@
-import { MIN_PART_BYTES, SCRIPTABLE_TYPE } from './client.ts';
+import { isScriptable, MIN_PART_BYTES } from './client.ts';
 import { checkRoot } from './keys.ts';
 
 const MiB = 1024 * 1024;
@@ -31,7 +31,7 @@ export interface Limits {
   readonly partBytes: number;
   /** Accepted content types: exact (`application/pdf`) or a family (`image/*`). */
   readonly allowedTypes: readonly string[];
-  /** Types a download may show in the browser instead of saving it. Others are always attachments. */
+  /** Exact types a download may show in the browser instead of saving it; no families. Others are always attachments. */
   readonly inlineTypes: readonly string[];
 }
 
@@ -56,8 +56,8 @@ export interface FilesConfig {
 
 /**
  * Types accepted when `FILES_ALLOWED_TYPES` is not set: common documents and
- * media. Never HTML, SVG or scripts, which run in the browser when opened
- * from the store's origin.
+ * media. Never HTML, XML (SVG included) or scripts, which run in the browser
+ * when opened from the store's origin.
  */
 export const DEFAULT_ALLOWED_TYPES: readonly string[] = [
   'image/png',
@@ -100,7 +100,8 @@ export function checkConfig(config: FilesConfig): FilesConfig {
   if (!(limits.multipartThresholdBytes > 0 && limits.multipartThresholdBytes <= 5 * GiB)) throw new Error('files: multipartThresholdBytes must be between 1 byte and 5 GiB');
   if (!(limits.partBytes >= MIN_PART_BYTES)) throw new Error('files: partBytes must be at least 5 MiB');
   if (limits.allowedTypes.length === 0) throw new Error('files: allowedTypes is empty, so nothing could be uploaded');
-  if (limits.inlineTypes.some((t) => SCRIPTABLE_TYPE.test(t.trim().toLowerCase()))) throw new Error('files: HTML, SVG, XML and scripts are never served inline');
+  if (limits.inlineTypes.some((t) => t.includes('*'))) throw new Error('files: inlineTypes takes exact types only, no families');
+  if (limits.inlineTypes.some(isScriptable)) throw new Error('files: HTML, XML (SVG and every +xml type) and scripts are never served inline');
   // AWS caps presigned URLs at 7 days; short is the point.
   if (!(expiries.uploadSeconds >= 1 && expiries.uploadSeconds <= 3600)) throw new Error('files: uploadSeconds must be 1 to 3600');
   if (!(expiries.downloadSeconds >= 1 && expiries.downloadSeconds <= 3600)) throw new Error('files: downloadSeconds must be 1 to 3600');

@@ -34,20 +34,28 @@ export function partLength(size: number, partBytes: number, partNumber: number):
   return Math.min(chunk, size - (partNumber - 1) * chunk);
 }
 
-/** Types a browser runs as a page or script when it opens them. */
-export const SCRIPTABLE_TYPE = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript|application\/ecmascript|text\/ecmascript)$/;
+/**
+ * Whether a browser may run script in `type` when it opens it: HTML, every
+ * XML type (`+xml`, `text/xml`, XSL and XSLT, DTDs and parsed entities, which
+ * browsers render as XML and so run XHTML `<script>` in) and every
+ * JavaScript or ECMAScript variant.
+ */
+export function isScriptable(type: string): boolean {
+  const sub = type.trim().toLowerCase().split('/')[1] ?? '';
+  return /html|script|^xml|^xsl|\+xml$/.test(sub);
+}
 
 /**
  * Whether `type` matches one of `patterns` (`image/png`, `image/*`). Lower
  * case, no parameters; `*` alone is not a pattern, list what you accept. A
  * family never covers a scriptable type: `image/*` does not admit
- * `image/svg+xml`, which must be listed by name.
+ * `image/svg+xml`, `application/*` no `+xml` type; those must be named.
  */
 export function typeAllowed(type: string, patterns: readonly string[]): boolean {
   const t = type.toLowerCase();
   return patterns.some((p) => {
     const pattern = p.trim().toLowerCase();
-    if (pattern.endsWith('/*')) return t.startsWith(pattern.slice(0, -1)) && t.length > pattern.length - 1 && !SCRIPTABLE_TYPE.test(t);
+    if (pattern.endsWith('/*')) return t.startsWith(pattern.slice(0, -1)) && t.length > pattern.length - 1 && !isScriptable(t);
     return pattern === t;
   });
 }
@@ -125,10 +133,25 @@ export interface ErrorBody {
   readonly error: { readonly code: string; readonly message: string };
 }
 
+/** Which files to list: one owner or the tenant, a page at a time, newest first. */
+export interface ListQuery {
+  readonly owner?: string;
+  /** `next` of the page before. */
+  readonly cursor?: string;
+  /** 1 to 500; default 100. */
+  readonly limit?: number;
+}
+
+/** One page of files; `next` is `null` on the last page. */
+export interface FilePage {
+  readonly files: readonly FileView[];
+  readonly next: string | null;
+}
+
 /** The files endpoints as a client sees them; the HTTP client and test doubles implement it. */
 export interface FilesApi {
   limits(): Promise<FilesLimits>;
-  list(owner?: string): Promise<readonly FileView[]>;
+  list(query?: ListQuery): Promise<FilePage>;
   start(upload: StartUpload): Promise<UploadStarted>;
   sign(request: SignRequest): Promise<Presigned>;
   /** After the bytes are in the store: the server checks them and marks the file ready. */
@@ -185,7 +208,14 @@ export function createFilesClient(options: FilesClientOptions = {}): FilesApi {
   const id = (fileId: string) => encodeURIComponent(fileId);
   return {
     limits: () => call('GET', '/limits'),
-    list: async (owner) => (await call<{ files: FileView[] }>('GET', owner === undefined ? '' : `?owner=${encodeURIComponent(owner)}`)).files,
+    list: (query = {}) => {
+      const search = new URLSearchParams();
+      if (query.owner !== undefined) search.set('owner', query.owner);
+      if (query.cursor !== undefined) search.set('cursor', query.cursor);
+      if (query.limit !== undefined) search.set('limit', String(query.limit));
+      const text = search.toString();
+      return call('GET', text === '' ? '' : `?${text}`);
+    },
     start: (upload) => call('POST', '/uploads', upload),
     sign: (request) => call('POST', '/uploads/sign', request),
     complete: async (fileId) => (await call<{ file: FileView }>('POST', `/uploads/${id(fileId)}/complete`)).file,

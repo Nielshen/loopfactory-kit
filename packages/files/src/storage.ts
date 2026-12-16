@@ -1,6 +1,7 @@
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
+  CopyObjectCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
@@ -42,6 +43,8 @@ export interface ObjectStore {
   presign(op: PresignOp, expiresInSeconds: number): Promise<PresignedOp>;
   /** Size, type and ETag of an object, or `undefined` if there is none. */
   head(key: string): Promise<ObjectHead | undefined>;
+  /** Copies an object inside the bucket, on the server side; returns the copy's ETag. Up to 5 GiB (single PUTs are smaller). */
+  copy(from: string, to: string): Promise<string>;
   deleteObject(key: string): Promise<void>;
   abortMultipart(key: string, uploadId: string): Promise<void>;
   /** Deletes every object and aborts every multipart upload under `prefix`; returns how many objects went. */
@@ -119,8 +122,24 @@ export function s3ObjectStore(settings: S3Settings): ObjectStore {
     }
   }
 
+  async function abortMultipart(key: string, uploadId: string): Promise<void> {
+    try {
+      await server.send(new AbortMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId }));
+    } catch (error) {
+      // Already completed or aborted: nothing left to abort.
+      if ((error as Error).name !== 'NoSuchUpload') throw error;
+    }
+  }
+
   return {
     presign,
+    abortMultipart,
+    async copy(from, to) {
+      const result = await server.send(
+        new CopyObjectCommand({ Bucket, Key: to, CopySource: `${Bucket}/${from.split('/').map(encodeURIComponent).join('/')}`, MetadataDirective: 'COPY' }),
+      );
+      return unquote(result.CopyObjectResult?.ETag);
+    },
     async head(key) {
       try {
         const head = await server.send(new HeadObjectCommand({ Bucket, Key: key }));
@@ -133,14 +152,6 @@ export function s3ObjectStore(settings: S3Settings): ObjectStore {
     },
     async deleteObject(key) {
       await server.send(new DeleteObjectCommand({ Bucket, Key: key }));
-    },
-    async abortMultipart(key, uploadId) {
-      try {
-        await server.send(new AbortMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId }));
-      } catch (error) {
-        // Already completed or aborted: nothing left to abort.
-        if ((error as Error).name !== 'NoSuchUpload') throw error;
-      }
     },
     async deletePrefix(prefix) {
       let deleted = 0;
@@ -162,7 +173,7 @@ export function s3ObjectStore(settings: S3Settings): ObjectStore {
           new ListMultipartUploadsCommand({ Bucket, Prefix: prefix, ...(keyMarker === undefined ? {} : { KeyMarker: keyMarker, UploadIdMarker: uploadIdMarker }) }),
         );
         for (const upload of page.Uploads ?? []) {
-          if (upload.Key !== undefined && upload.UploadId !== undefined) await this.abortMultipart(upload.Key, upload.UploadId);
+          if (upload.Key !== undefined && upload.UploadId !== undefined) await abortMultipart(upload.Key, upload.UploadId);
         }
         keyMarker = page.IsTruncated === true ? page.NextKeyMarker : undefined;
         uploadIdMarker = page.NextUploadIdMarker;

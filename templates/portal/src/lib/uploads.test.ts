@@ -168,7 +168,8 @@ describe('uploads through headless Uppy', () => {
     expect(queue.rows()).toEqual([]);
     await new Promise((r) => setTimeout(r, 300));
     const after = await state();
-    expect(after.rows).toEqual([]);
+    // A nameless tombstone may stay until the URLs signed for it expired.
+    expect(after.rows.every((r) => r.status === 'cancelled' && r.name === '(erased)')).toBe(true);
     expect(after.objects).toEqual([]);
     expect(after.multipartUploads).toBe(0);
   });

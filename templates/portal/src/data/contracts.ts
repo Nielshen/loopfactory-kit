@@ -10,7 +10,7 @@
 import type { FilesApi } from '@loopfactory/files/client';
 import type { UploaderFactory } from '@/lib/uploads';
 
-export type { FilesApi, FilesLimits, FileView } from '@loopfactory/files/client';
+export type { FilePage, FilesApi, FilesLimits, FileView } from '@loopfactory/files/client';
 
 export type ActorKind = 'human' | 'agent';
 

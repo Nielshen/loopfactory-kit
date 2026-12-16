@@ -1,10 +1,21 @@
 import { allowed, denyAll, type AccessRequest, type Authorize, type FileAction, type Principal } from './authorize.ts';
-import { partLength, type DownloadLink, type FilesLimits, type FileView, type Presigned, type SignRequest, type StartUpload, type UploadStarted } from './client.ts';
+import {
+  partLength,
+  type DownloadLink,
+  type FilePage,
+  type FilesLimits,
+  type FileView,
+  type ListQuery,
+  type Presigned,
+  type SignRequest,
+  type StartUpload,
+  type UploadStarted,
+} from './client.ts';
 import type { FilesConfig } from './config.ts';
 import { FilesError } from './errors.ts';
-import { isFileId, newFileId, objectKey, ownerPrefix, segment } from './keys.ts';
+import { incomingKey, isFileId, newFileId, objectKey, ownerPrefix, segment } from './keys.ts';
 import { checkUpload, contentDisposition, mayShowInline, usesMultipart } from './limits.ts';
-import type { FileRecord, FileRepository } from './repository.ts';
+import type { FileRecord, FileRepository, ListCursor } from './repository.ts';
 import type { ObjectStore, PresignOp } from './storage.ts';
 
 /**
@@ -38,13 +49,26 @@ export function toView(file: FileRecord): FileView {
     name: file.name,
     size: file.size,
     type: file.type,
-    status: file.status,
+    status: file.status === 'ready' ? 'ready' : 'pending',
     createdAt: file.createdAt.toISOString(),
     readyAt: file.readyAt?.toISOString() ?? null,
   };
 }
 
 const UPLOAD_ID = /^[\x21-\x7e]{1,1024}$/;
+const DEFAULT_PAGE = 100;
+const MAX_PAGE = 500;
+
+function encodeCursor(file: FileRecord): string {
+  return Buffer.from(`${file.createdAt.toISOString()}|${file.id}`).toString('base64url');
+}
+
+function decodeCursor(cursor: string): ListCursor {
+  const [at = '', id = ''] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
+  const createdAt = new Date(at);
+  if (cursor.length > 200 || Number.isNaN(createdAt.getTime()) || !isFileId(id)) throw new FilesError('invalid', 'malformed cursor');
+  return { createdAt, id };
+}
 
 export type FilesService = ReturnType<typeof createFilesService>;
 
@@ -70,12 +94,12 @@ export function createFilesService(options: FilesServiceOptions) {
     }
   }
 
-  /** A file of the principal's tenant, or not found. Another tenant's file is simply not there. */
+  /** A live file of the principal's tenant, or not found. Another tenant's file and tombstones are simply not there. */
   async function fileOf(principal: Principal, fileId: string): Promise<FileRecord> {
     checkPrincipal(principal);
     if (!isFileId(fileId)) throw new FilesError('not_found', 'no such file');
     const file = await repository.get(principal.tenant, fileId);
-    if (file === undefined) throw new FilesError('not_found', 'no such file');
+    if (file === undefined || file.status === 'cancelled') throw new FilesError('not_found', 'no such file');
     return file;
   }
 
@@ -89,41 +113,62 @@ export function createFilesService(options: FilesServiceOptions) {
 
   const windowClosed = (file: FileRecord) => file.createdAt.getTime() + expiries.uploadWindowSeconds * 1000 < now().getTime();
 
-  async function eraseFile(file: FileRecord): Promise<void> {
-    if (file.status === 'pending' && file.uploadId !== null) await store.abortMultipart(file.key, file.uploadId);
-    await store.deleteObject(file.key);
-    await repository.remove(file.tenant, file.id);
-    await emit({ type: 'file.erased', file });
+  /** Deletes what the store may hold for a file: an open multipart upload, the incoming and the final object. */
+  async function deleteBytes(file: FileRecord): Promise<void> {
+    if (file.uploadId !== null && file.status !== 'ready') await store.abortMultipart(file.uploadKey, file.uploadId);
+    await store.deleteObject(file.uploadKey);
+    if (file.key !== file.uploadKey) await store.deleteObject(file.key);
+  }
+
+  /**
+   * Ends a file: first a tombstone (no more URLs can be signed for it), then
+   * its bytes go. The row stays, counting against the quota, while an upload
+   * URL signed for it is still valid; the sweep deletes the bytes again and
+   * the row once it expired.
+   */
+  async function retire(file: FileRecord, erased: boolean): Promise<void> {
+    const at = now();
+    await repository.retire(file.tenant, file.id, at);
+    await deleteBytes(file);
+    await repository.removeIfExpired(file.tenant, file.id, at);
+    if (erased) await emit({ type: 'file.erased', file });
   }
 
   /** Which S3 operation a sign request is, checked against the pending file. */
-  function operation(file: FileRecord, request: SignRequest): PresignOp {
+  async function operation(file: FileRecord, request: SignRequest): Promise<PresignOp> {
     const { method, uploadId, partNumber } = request;
     const multipart = usesMultipart(limits, file.size);
     if (uploadId === undefined) {
       if (partNumber !== undefined) throw new FilesError('invalid', 'a part needs an uploadId');
       if (method === 'PUT') {
         if (multipart) throw new FilesError('conflict', 'this file must go up as a multipart upload');
-        return { kind: 'put', key: file.key, size: file.size, type: file.type };
+        return { kind: 'put', key: file.uploadKey, size: file.size, type: file.type };
       }
       if (method === 'POST') {
         if (!multipart) throw new FilesError('conflict', 'this file must go up in one PUT');
-        return { kind: 'create', key: file.key, type: file.type };
+        if (file.uploadId !== null) throw new FilesError('conflict', 'a multipart upload is already running for this file');
+        return { kind: 'create', key: file.uploadKey, type: file.type };
       }
       throw new FilesError('invalid', `${method} needs an uploadId`);
     }
     if (!multipart) throw new FilesError('conflict', 'this file must go up in one PUT');
     if (!UPLOAD_ID.test(uploadId)) throw new FilesError('invalid', 'malformed uploadId');
-    if (file.uploadId !== null && file.uploadId !== uploadId) throw new FilesError('conflict', 'another multipart upload is already running for this file');
+    // Aborting any upload on this key only ever removes data.
+    if (method === 'DELETE') {
+      if (partNumber !== undefined) throw new FilesError('invalid', 'only a PUT carries a partNumber');
+      return { kind: 'abort', key: file.uploadKey, uploadId };
+    }
+    if (!(await repository.claimUploadId(file.tenant, file.id, uploadId))) {
+      throw new FilesError('conflict', 'another multipart upload is already running for this file');
+    }
     if (method === 'PUT') {
       const size = partNumber === undefined ? undefined : partLength(file.size, limits.partBytes, partNumber);
       if (partNumber === undefined || size === undefined) throw new FilesError('invalid', 'no such part');
-      return { kind: 'part', key: file.key, uploadId, partNumber, size };
+      return { kind: 'part', key: file.uploadKey, uploadId, partNumber, size };
     }
     if (partNumber !== undefined) throw new FilesError('invalid', 'only a PUT carries a partNumber');
-    if (method === 'POST') return { kind: 'complete', key: file.key, uploadId };
-    if (method === 'GET') return { kind: 'list-parts', key: file.key, uploadId };
-    return { kind: 'abort', key: file.key, uploadId };
+    if (method === 'POST') return { kind: 'complete', key: file.uploadKey, uploadId };
+    return { kind: 'list-parts', key: file.uploadKey, uploadId };
   }
 
   return {
@@ -139,7 +184,7 @@ export function createFilesService(options: FilesServiceOptions) {
 
     /**
      * Registers a pending file: checks name, size and type, asks `authorize`,
-     * reserves its bytes against the tenant's quota and chooses its key.
+     * reserves its bytes against the tenant's quota and chooses its keys.
      */
     async start(principal: Principal, input: StartUpload): Promise<UploadStarted> {
       checkPrincipal(principal);
@@ -148,73 +193,93 @@ export function createFilesService(options: FilesServiceOptions) {
       await demand(principal, 'upload', { owner, upload });
       const id = newFileId();
       const key = objectKey(config.keyPrefix, principal.tenant, owner, id);
+      // Multipart objects stay where they were assembled: once complete, no URL can write there again.
+      const uploadKey = usesMultipart(limits, upload.size) ? key : incomingKey(config.keyPrefix, principal.tenant, owner, id);
       const quota = await (options.quotaBytes?.(principal.tenant) ?? config.tenantQuotaBytes);
-      const file = { id, tenant: principal.tenant, owner, key, ...upload, createdAt: now() };
+      const file = { id, tenant: principal.tenant, owner, key, uploadKey, ...upload, createdAt: now() };
       if ((await repository.insertPending(file, quota)) === 'quota_exceeded') {
         throw new FilesError('quota_exceeded', 'the organisation has no room left for this file');
       }
-      return { file: toView({ ...file, checksum: null, status: 'pending', uploadId: null, readyAt: null, deletedAt: null }), key };
+      const view = toView({ ...file, checksum: null, status: 'pending', uploadId: null, signedUntil: null, readyAt: null, deletedAt: null });
+      return { file: view, key: uploadKey };
     },
 
     /**
      * Presigns one S3 request of a pending upload (Uppy's `signRequest`). The
-     * key must be the one `start` chose; size, type and part lengths come from
-     * the stored file, never from the request.
+     * key must be the upload key `start` chose; size, type and part lengths
+     * come from the stored file, never from the request. The URL's expiry is
+     * recorded before it is handed out.
      */
     async sign(principal: Principal, request: SignRequest): Promise<Presigned> {
       checkPrincipal(principal);
       if (typeof request.key !== 'string' || !['PUT', 'POST', 'GET', 'DELETE'].includes(request.method)) throw new FilesError('invalid', 'malformed sign request');
-      const file = await repository.findByKey(principal.tenant, request.key);
-      if (file === undefined || file.deletedAt !== null) throw new FilesError('not_found', 'no such upload');
+      const file = await repository.findByUploadKey(principal.tenant, request.key);
+      if (file === undefined || file.status === 'cancelled' || file.deletedAt !== null) throw new FilesError('not_found', 'no such upload');
       await demand(principal, 'upload', { owner: file.owner, file });
       if (file.status !== 'pending') throw new FilesError('conflict', 'the file is already uploaded');
       if (windowClosed(file)) throw new FilesError('conflict', 'the upload took too long; start again');
-      const op = operation(file, request);
-      if ('uploadId' in op && op.kind !== 'abort') await repository.setUploadId(file.tenant, file.id, op.uploadId);
+      const op = await operation(file, request);
+      const expiresAt = new Date(now().getTime() + expiries.uploadSeconds * 1000);
+      // Recorded first: a file cancelled meanwhile refuses, and a cancel after this sees the URL.
+      if (!(await repository.extendSigned(file.tenant, file.id, expiresAt))) throw new FilesError('not_found', 'no such upload');
       const presigned = await store.presign(op, expiries.uploadSeconds);
-      return { ...presigned, key: file.key, expiresAt: new Date(now().getTime() + expiries.uploadSeconds * 1000).toISOString() };
+      return { ...presigned, key: file.uploadKey, expiresAt: expiresAt.toISOString() };
     },
 
     /**
-     * After the browser finished: compares the stored object with what was
-     * announced (size and type) and marks the file ready. A mismatch deletes
-     * the object and the file.
+     * After the browser finished. A single PUT is copied to the file's final
+     * key, which no URL can write to, and the copy is checked (size and type
+     * as announced), so the verified bytes cannot be swapped by reusing the
+     * upload URL. A mismatch ends the file.
      */
     async complete(principal: Principal, fileId: string): Promise<FileView> {
       const file = await fileOf(principal, fileId);
       if (file.deletedAt !== null) throw new FilesError('not_found', 'no such file');
       await demand(principal, 'upload', { owner: file.owner, file });
       if (file.status === 'ready') return toView(file);
+      // A retry after a copy that went through finds the incoming object gone and checks the copy.
+      if (file.uploadKey !== file.key && (await store.head(file.uploadKey)) !== undefined) {
+        await store.copy(file.uploadKey, file.key);
+        await store.deleteObject(file.uploadKey);
+      }
       const head = await store.head(file.key);
       if (head === undefined) throw new FilesError('conflict', 'nothing uploaded yet');
       const type = head.type.split(';')[0]?.trim().toLowerCase();
       if (head.size !== file.size || type !== file.type) {
-        await store.deleteObject(file.key);
-        await repository.remove(file.tenant, file.id);
+        await retire(file, false);
         throw new FilesError('verification_failed', 'the uploaded object does not match the announced size or type');
       }
       const ready = await repository.markReady(file.tenant, file.id, head.etag, now());
-      if (ready === undefined) throw new FilesError('not_found', 'no such file');
+      if (ready === undefined) {
+        // Cancelled while it was being verified: the bytes go too.
+        await deleteBytes(file);
+        throw new FilesError('not_found', 'no such file');
+      }
       await emit({ type: 'file.uploaded', file: ready });
       return toView(ready);
     },
 
-    /** Drops a pending upload: aborts it in the store and frees its quota. */
+    /** Drops a pending upload: aborts it in the store; its bytes count until its URLs expired. */
     async cancel(principal: Principal, fileId: string): Promise<void> {
       const file = await fileOf(principal, fileId);
       await demand(principal, 'upload', { owner: file.owner, file });
       if (file.status !== 'pending') throw new FilesError('conflict', 'the file is uploaded; delete it instead');
-      if (file.uploadId !== null) await store.abortMultipart(file.key, file.uploadId);
-      await store.deleteObject(file.key);
-      await repository.remove(file.tenant, file.id);
+      await retire(file, false);
     },
 
-    /** Ready files of one owner, or of the whole tenant when `owner` is left out. */
-    async list(principal: Principal, owner?: string): Promise<FileView[]> {
+    /** Ready files of one owner, or of the tenant when `owner` is left out; newest first, a page at a time. */
+    async list(principal: Principal, query: ListQuery = {}): Promise<FilePage> {
       checkPrincipal(principal);
+      const { owner } = query;
       if (owner !== undefined) segment(owner, 'owner');
+      const limit = query.limit ?? DEFAULT_PAGE;
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) throw new FilesError('invalid', `limit must be 1 to ${MAX_PAGE}`);
+      const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
       await demand(principal, 'list', { owner });
-      return (await repository.list(principal.tenant, owner)).map(toView);
+      const rows = await repository.list(principal.tenant, { limit: limit + 1, ...(owner === undefined ? {} : { owner }), ...(after === undefined ? {} : { after }) });
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return { files: page.map(toView), next: rows.length > limit && last !== undefined ? encodeCursor(last) : null };
     },
 
     /** A short-lived download URL. Saved as an attachment unless `inline` is asked and the type is safe to show. */
@@ -227,54 +292,64 @@ export function createFilesService(options: FilesServiceOptions) {
       return { url, expiresAt: new Date(now().getTime() + expiries.downloadSeconds * 1000).toISOString() };
     },
 
-    /** Soft delete: hidden at once, bytes kept until `purgeDeleted` or `erase`. */
+    /** Soft delete: hidden at once, bytes kept until the sweep or `erase`. */
     async remove(principal: Principal, fileId: string): Promise<void> {
       const file = await fileOf(principal, fileId);
-      if (file.deletedAt !== null) return;
       await demand(principal, 'delete', { owner: file.owner, file });
+      if (file.deletedAt !== null) return;
       const deleted = await repository.softDelete(file.tenant, file.id, now());
       if (deleted !== undefined) await emit({ type: 'file.deleted', file: deleted });
     },
 
-    /** Hard delete: the object and the row, now. */
+    /** Hard delete: the bytes now, the row as soon as no upload URL for it is valid. */
     async erase(principal: Principal, fileId: string): Promise<void> {
       const file = await fileOf(principal, fileId);
       await demand(principal, 'erase', { owner: file.owner, file });
-      await eraseFile(file);
+      await retire(file, true);
     },
 
     /**
-     * Erasure of everything an owner stored (GDPR Art. 17): every row, every
+     * Erasure of everything an owner stored (GDPR Art. 17): every file, every
      * object under the owner's prefix, every unfinished multipart upload.
-     * Returns how many files were erased.
+     * Names are erased at once; a tombstone with size and owner stays only
+     * while an upload URL is valid. Returns how many files were erased.
      */
     async eraseOwner(principal: Principal, owner: string): Promise<number> {
       checkPrincipal(principal);
       segment(owner, 'owner');
       await demand(principal, 'erase', { owner });
-      const files = await repository.listByOwner(principal.tenant, owner);
-      for (const file of files) await eraseFile(file);
+      const files = (await repository.listByOwner(principal.tenant, owner)).filter((f) => f.status !== 'cancelled');
+      for (const file of files) await retire(file, true);
       // Strays: objects of uploads whose rows were lost, parts of abandoned uploads.
       await store.deletePrefix(ownerPrefix(config.keyPrefix, principal.tenant, owner));
       return files.length;
     },
 
     /**
-     * For a scheduled job, without a principal: erases pending uploads older
-     * than the upload window and files soft-deleted longer than
-     * `retentionSeconds` ago. Returns what it did; run it until both are 0.
+     * For a scheduled job, without a principal. Ends pending uploads older than
+     * the upload window, erases files soft-deleted longer than
+     * `retentionSeconds` ago, deletes the bytes of tombstones and leftover
+     * incoming objects once their upload URLs expired. Run it until every
+     * count is 0, for example hourly.
      */
-    async sweep({ retentionSeconds, batch = 100 }: { retentionSeconds: number; batch?: number }): Promise<{ stale: number; purged: number }> {
-      const at = now().getTime();
-      const stale = await repository.stalePending(new Date(at - expiries.uploadWindowSeconds * 1000), batch);
-      for (const file of stale) {
-        if (file.uploadId !== null) await store.abortMultipart(file.key, file.uploadId);
-        await store.deleteObject(file.key);
-        await repository.remove(file.tenant, file.id);
+    async sweep({ retentionSeconds, batch = 100 }: { retentionSeconds: number; batch?: number }) {
+      const at = now();
+      const stale = await repository.stalePending(new Date(at.getTime() - expiries.uploadWindowSeconds * 1000), batch);
+      for (const file of stale) await retire(file, false);
+      const purged = await repository.deletedBefore(new Date(at.getTime() - retentionSeconds * 1000), batch);
+      for (const file of purged) await retire(file, true);
+      const tombstones = await repository.tombstonesDue(at, batch);
+      for (const file of tombstones) {
+        // A URL may have written again after the tombstone; it cannot any more.
+        await deleteBytes(file);
+        await repository.removeIfExpired(file.tenant, file.id, at);
       }
-      const purged = await repository.deletedBefore(new Date(at - retentionSeconds * 1000), batch);
-      for (const file of purged) await eraseFile(file);
-      return { stale: stale.length, purged: purged.length };
+      const leftovers = await repository.leftoversDue(at, batch);
+      for (const file of leftovers) {
+        await store.deleteObject(file.uploadKey);
+        await repository.clearSigned(file.tenant, file.id);
+      }
+      return { stale: stale.length, purged: purged.length, tombstones: tombstones.length, leftovers: leftovers.length };
     },
   };
 }

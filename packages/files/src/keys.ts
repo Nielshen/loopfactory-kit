@@ -49,6 +49,17 @@ export function objectKey(root: string, tenant: string, owner: string, fileId: s
   return `${ownerPrefix(root, tenant, owner)}${fileId}`;
 }
 
+/**
+ * Where the browser PUTs a small file: `.../owners/<owner>/incoming/<file id>`.
+ * On complete the server copies it to `objectKey`, a key the browser never
+ * had a URL for, so a presigned PUT that is still valid cannot change the
+ * verified bytes.
+ */
+export function incomingKey(root: string, tenant: string, owner: string, fileId: string): string {
+  if (!isFileId(fileId)) throw new FilesError('invalid', 'file id must be a lower-case UUID');
+  return `${ownerPrefix(root, tenant, owner)}incoming/${fileId}`;
+}
+
 /** A fresh file id. */
 export function newFileId(): string {
   return crypto.randomUUID();
@@ -60,8 +71,10 @@ export function newFileId(): string {
  * never used as a path.
  */
 export function cleanName(name: string): string {
+  // Lone surrogates become U+FFFD, so the name always encodes (Content-Disposition, JSON, Postgres).
+  const wellFormed = name.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
   // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
-  const base = (name.split(/[\\/]/).pop() ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  const base = (wellFormed.split(/[\\/]/).pop() ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
   const cut = Array.from(base).slice(0, 255).join('');
   if (cut === '' || cut === '.' || cut === '..') throw new FilesError('invalid', 'the file needs a name');
   return cut;

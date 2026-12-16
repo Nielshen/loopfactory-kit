@@ -21,9 +21,9 @@ export {
 } from './config.ts';
 export { FilesError, type FilesErrorCode } from './errors.ts';
 export { createFilesHandler, type FilesHandlerOptions } from './http.ts';
-export { cleanName, isFileId, isSegment, newFileId, objectKey, ownerPrefix, tenantPrefix } from './keys.ts';
+export { cleanName, incomingKey, isFileId, isSegment, newFileId, objectKey, ownerPrefix, tenantPrefix } from './keys.ts';
 export { checkUpload, contentDisposition, mayShowInline, usesMultipart, type CheckedUpload } from './limits.ts';
 export { migrate, migrationSql, postgresFileRepository, type SqlClient, type SqlQueryable } from './postgres.ts';
-export { memoryFileRepository, type FileRecord, type FileRepository, type NewFile } from './repository.ts';
+export { chargedBytes, ERASED_NAME, memoryFileRepository, type FileRecord, type FileRepository, type ListCursor, type ListOptions, type NewFile, type RecordStatus } from './repository.ts';
 export { createFilesService, toView, type FilesEvent, type FilesService, type FilesServiceOptions } from './service.ts';
 export { s3ObjectStore, type ObjectHead, type ObjectStore, type PresignedOp, type PresignOp } from './storage.ts';

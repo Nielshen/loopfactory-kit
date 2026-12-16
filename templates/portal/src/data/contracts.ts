@@ -7,6 +7,11 @@
  * `ConsoleSource` below names the API that will fill it.
  */
 
+import type { FilesApi } from '@loopfactory/files/client';
+import type { UploaderFactory } from '@/lib/uploads';
+
+export type { FilesApi, FilesLimits, FileView } from '@loopfactory/files/client';
+
 export type ActorKind = 'human' | 'agent';
 
 /** A person or an agent; both can hold the ball. */
@@ -591,8 +596,19 @@ export interface RepositorySource {
 }
 
 /**
+ * Customer files, from the files endpoints of `@loopfactory/files`: presigned
+ * uploads straight to object storage, metadata in Postgres.
+ */
+export interface FilesSource {
+  /** The endpoints: limits, list, start, sign, complete, download, delete. */
+  readonly files: FilesApi;
+  /** How the bytes travel: `createUppyUploader` (Uppy to the store); the mock simulates it. */
+  readonly uploader: UploaderFactory;
+}
+
+/**
  * Where the console gets its data. Every call is async so a remote source
  * fits. A real source answers only with what the session may see: hiding
  * things in the screens is a convenience, never the access check.
  */
-export type ConsoleSource = IdentitySource & MessagingSource & DeliverySource & InsightSource & RepositorySource;
+export type ConsoleSource = IdentitySource & MessagingSource & DeliverySource & InsightSource & RepositorySource & FilesSource;

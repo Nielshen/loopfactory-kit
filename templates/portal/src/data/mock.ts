@@ -21,6 +21,7 @@ import type {
   ShareRequest,
 } from './contracts';
 import { ballItems, channels, CVE, drafts, messages } from './mock-chat';
+import { createMockFilesApi, mockUploader } from './mock-files';
 import { can } from '@/lib/roles';
 import { clock, people } from './mock-people';
 import { projects, versions } from './mock-projects';
@@ -68,6 +69,8 @@ export interface MockOptions {
   /** Who is signed in; Mara by default. */
   readonly user?: MockUser;
   readonly now?: number;
+  /** How fast the simulated upload moves, per quarter of a file. */
+  readonly uploadStepMs?: number;
 }
 
 /** A Zitadel-like session for a mock account. */
@@ -93,7 +96,7 @@ function directFor(channel: Channel, me: Actor): Channel | undefined {
   return peer === undefined ? undefined : { ...channel, name: peer.name, peer };
 }
 
-export function createMockSource({ user = 'mara', now = Date.now() }: MockOptions = {}): ConsoleSource {
+export function createMockSource({ user = 'mara', now = Date.now(), uploadStepMs }: MockOptions = {}): ConsoleSource {
   const session = mockSession(user, now);
   const me = session.user;
   const full = session.platformAdmin;
@@ -213,7 +216,11 @@ export function createMockSource({ user = 'mara', now = Date.now() }: MockOption
     };
   };
 
+  const filesApi = createMockFilesApi(session, now);
+
   return {
+    files: filesApi,
+    uploader: mockUploader(filesApi, uploadStepMs),
     session: async () => session,
     me: async () => me,
     members: async () => memberList,

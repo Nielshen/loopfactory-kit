@@ -22,8 +22,8 @@ another sample account, or switch in the account menu.
 ## What is built
 
 - **Navigation:** Chat · Projekte plus whatever is switched on in
-  `src/navigation.ts` (the sample switches on "Bestellungen", an extension of
-  the app Shop), "Suchen oder Agent fragen" (⌘K or Ctrl+K, opens the direct
+  `src/navigation.ts` (the sample switches on the module "Dateien" and
+  "Bestellungen", an extension of the app Shop), "Suchen oder Agent fragen" (⌘K or Ctrl+K, opens the direct
   chat with the dev-agent; Escape leaves it), the gear for Verwaltung
   (Kosten, Secrets, Team & Zugriff and the module KI-Modelle) and the account
   menu. There is no Home: the console starts in Chat. A skip link is the
@@ -81,6 +81,15 @@ another sample account, or switch in the account menu.
   repository, for a video with its manifest while the file stays in object
   storage; the open document carries margin comments and tracked changes,
   each with "Im Chat ↗") and **Architektur** (services compared with main).
+- **Dateien** (module, on `@loopfactory/files`): my files, or for owners
+  and admins all of the organisation, with size, type and age; a drop zone
+  and a picker; uploads with progress, cancel, retry and errors in words;
+  download through a short-lived URL; delete after a confirm. Readers see
+  and download but upload and delete nothing. The upload engine is Uppy,
+  headless (`@uppy/core` and `@uppy/aws-s3`, MIT, `src/lib/uploads.ts`):
+  one PUT or S3 multipart straight from the browser to the object store,
+  every request signed by the files endpoints; the page draws everything
+  with the console's own components and tokens.
 - **Verwaltung:** Kosten (month, forecast, budget), Team & Zugriff (who
   has access with role, grant, last activity, elevations and hints about
   unused rights; each role in plain words; inviting and reducing for admins).
@@ -99,8 +108,10 @@ answer changes. `ConsoleSource` is made of parts, each named after the API
 that fills it: `IdentitySource` (Zitadel session and members),
 `MessagingSource` (NATS: Offen, chat, the summary), `DeliverySource` (Flux
 status and Forgejo: projects, environments, versions, notices),
-`InsightSource` (monitoring, security, costs) and `RepositorySource` (docs
-and architecture). `src/data/mock.ts` is a source over fictitious data with
+`InsightSource` (monitoring, security, costs), `RepositorySource` (docs
+and architecture) and `FilesSource` (the files endpoints and how bytes
+travel: `createFilesClient()` and `createUppyUploader` for real, an
+in-memory store and a simulated transfer in the mock). `src/data/mock.ts` is a source over fictitious data with
 three sample accounts; write one on the platform APIs and render
 `<SourceProvider source={…}><Console /></SourceProvider>` in `src/main.tsx`
 instead of `<MockConsole>`.
@@ -112,5 +123,10 @@ instead of `<MockConsole>`.
   put your name and mark in `src/brand.ts`.
 - Switch modules and extensions on or off in `src/navigation.ts`.
 - Add shadcn/ui components with its CLI (`components.json` is set up).
+- For Dateien: mount the files endpoints of `@loopfactory/files` in the
+  portal's backend, set the bucket's CORS for the portal's origin (with
+  `ETag` exposed), and give the source `files: createFilesClient()` and
+  `uploader: createUppyUploader`. `bun test/files-server.ts` starts the
+  endpoints on a fake store to try the page against.
 - Routing is a tiny hash router in `src/router.ts`; swap it for a router
   when the portal grows.

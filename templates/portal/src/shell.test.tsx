@@ -23,11 +23,11 @@ const verwaltung = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('Navigation by role', () => {
-  test('top: Chat · Projekte plus the switched-on extension, the same for every role', async () => {
+  test('top: Chat · Projekte plus the switched-on module and extension, the same for every role', async () => {
     for (const as of ['mara', 'lea'] as const) {
       const view = renderConsole('#/chat', as);
       await screen.findByRole('heading', { name: 'Offen', level: 1 });
-      expect(await topLinks()).toEqual(['Chat', 'Projekte', 'Bestellungen']);
+      expect(await topLinks()).toEqual(['Chat', 'Projekte', 'Dateien', 'Bestellungen']);
       view.unmount();
     }
   }, 15_000);

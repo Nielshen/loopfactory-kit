@@ -83,6 +83,13 @@ export function verifySigV4(
   const secret = secrets[parts.accessKeyId];
   if (secret === undefined) return { ok: false, code: 'InvalidAccessKeyId', message: 'unknown access key' };
   if (!parts.signedHeaders.includes('host')) return { ok: false, code: 'AccessDenied', message: 'host must be signed' };
+  // Like AWS: every x-amz-* header must be signed (x-amz-acl, x-amz-copy-source, x-amz-meta-*, …).
+  for (const [name] of input.headers) {
+    const lower = name.toLowerCase();
+    if (lower.startsWith('x-amz-') && !parts.signedHeaders.includes(lower)) {
+      return { ok: false, code: 'AccessDenied', message: 'There were headers present in the request which were not signed' };
+    }
+  }
   const signedAt = amzTime(parts.amzDate);
   if (Number.isNaN(signedAt)) return { ok: false, code: 'AccessDenied', message: 'bad date' };
   if (parts.expires !== undefined) {

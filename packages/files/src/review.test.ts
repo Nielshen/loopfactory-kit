@@ -4,6 +4,8 @@ import { typeAllowed } from './client.ts';
 import { checkConfig, DEFAULT_LIMITS, filesConfigFromEnv } from './config.ts';
 import { FilesError } from './errors.ts';
 import { cleanName } from './keys.ts';
+import { memoryFileRepository, type FileRepository } from './repository.ts';
+import type { FilesService } from './service.ts';
 import { alice, bob, bytes, MiB, send, setup } from './test-setup.ts';
 
 let stops: (() => Promise<void>)[] = [];
@@ -186,5 +188,115 @@ describe('smaller findings', () => {
     expect(await refused(h.service.list(alice, { owner: 'alice', limit: 0 }))).toBe('invalid');
     expect(await refused(h.service.list(alice, { owner: 'alice', limit: 501 }))).toBe('invalid');
     expect(await refused(h.service.list(alice, { owner: 'alice', cursor: 'bad' }))).toBe('invalid');
+  });
+});
+
+describe('second review', () => {
+  test('two racing completes: one copies and verifies, one event, the final bytes match the checksum', async () => {
+    // The interleaving of the review: A copies v1 and reaches markReady; the still-valid PUT URL
+    // writes v2 to incoming; B reads the file while it is still pending; then A marks it ready.
+    const inner = memoryFileRepository();
+    let service: FilesService | undefined;
+    let presigned: { url: string; headers: Readonly<Record<string, string>> } | undefined;
+    let fileId = '';
+    let gets = 0;
+    let secondGet: () => void = () => {};
+    const bRead = new Promise<void>((resolve) => {
+      secondGet = resolve;
+    });
+    let b: Promise<unknown> | undefined;
+    const repository: FileRepository = {
+      ...inner,
+      get: async (tenant, id) => {
+        const row = await inner.get(tenant, id);
+        if (++gets === 2) secondGet();
+        return row;
+      },
+      markReady: async (...args: Parameters<FileRepository['markReady']>) => {
+        if (b === undefined && presigned !== undefined && service !== undefined) {
+          await send(presigned, 'PUT', bytes(8, 2));
+          b = service.complete(alice, fileId).catch((error: unknown) => error);
+          await bRead;
+        }
+        return inner.markReady(...args);
+      },
+    };
+    const h = harness({ repository });
+    service = h.service;
+    const started = await h.service.start(alice, { name: 'a.pdf', size: 8, type: 'application/pdf' });
+    fileId = started.file.id;
+    presigned = await h.service.sign(alice, { method: 'PUT', key: started.key });
+    await send(presigned, 'PUT', bytes(8, 1));
+
+    await h.service.complete(alice, fileId);
+    await b;
+
+    const finalKey = `files/tenants/acme/owners/alice/${fileId}`;
+    expect([...(h.fake.objects.get(finalKey)?.body ?? [])]).toEqual([...bytes(8, 1)]);
+    expect((await inner.get('acme', fileId))?.checksum).toBe((h.fake.objects.get(finalKey)?.etag ?? '').replace(/"/g, ''));
+    expect(h.events.filter((e) => e.type === 'file.uploaded')).toHaveLength(1);
+  });
+
+  test('a cancel that read the file before a complete finished refuses instead of silently erasing it', async () => {
+    const inner = memoryFileRepository();
+    let service: FilesService | undefined;
+    let fileId = '';
+    const repository: FileRepository = {
+      ...inner,
+      retire: async (...args: Parameters<FileRepository['retire']>) => {
+        // The complete finishes between the cancel's read and its write.
+        if (service !== undefined && (await inner.get('acme', fileId))?.status === 'pending') await service.complete(alice, fileId);
+        return inner.retire(...args);
+      },
+    };
+    const h = harness({ repository });
+    service = h.service;
+    const started = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    fileId = started.file.id;
+    await send(await h.service.sign(alice, { method: 'PUT', key: started.key }), 'PUT', bytes(3));
+    expect(await refused(h.service.cancel(alice, fileId))).toBe('conflict');
+    expect((await inner.get('acme', fileId))?.status).toBe('ready');
+    expect(h.fake.objects.has(`files/tenants/acme/owners/alice/${fileId}`)).toBe(true);
+  });
+
+  test.each([
+    ['multipart/x-mixed-replace', 'multipart/*'],
+    ['multipart/related', 'multipart/*'],
+    ['message/rfc822', 'message/*'],
+  ])('a family never admits %p', (type, family) => {
+    expect(typeAllowed(type, [family])).toBe(false);
+  });
+
+  test('the fake S3 refuses unsigned x-amz-* headers on a presigned request, as AWS does', async () => {
+    const h = harness();
+    const { key } = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    const presigned = await h.service.sign(alice, { method: 'PUT', key });
+    const response = await send(presigned, 'PUT', bytes(3), { 'x-amz-acl': 'public-read' });
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain('not signed');
+    expect((await send(presigned, 'PUT', bytes(3), { 'x-amz-copy-source': 'test-bucket/other' })).status).toBe(403);
+  });
+
+  test('remove on a pending file cancels it, without a file.deleted event', async () => {
+    const h = harness();
+    const { file } = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    await h.service.remove(alice, file.id);
+    expect(h.events).toEqual([]);
+    expect(await h.repository.get('acme', file.id)).toBeUndefined();
+    expect(await h.repository.usedBytes('acme')).toBe(0);
+  });
+
+  test('lists in the order files became ready, so a late upload never hides behind a cursor', async () => {
+    let clock = Date.now();
+    const h = harness({ now: () => new Date(clock) });
+    const early = await h.service.start(alice, { name: 'early.pdf', size: 1, type: 'application/pdf' });
+    clock += 1000;
+    const late = await h.service.start(alice, { name: 'late.pdf', size: 1, type: 'application/pdf' });
+    for (const f of [late, early]) {
+      clock += 1000;
+      await send(await h.service.sign(alice, { method: 'PUT', key: f.key }), 'PUT', bytes(1));
+      await h.service.complete(alice, f.file.id);
+    }
+    expect((await h.service.list(alice, { owner: 'alice' })).files.map((f) => f.name)).toEqual(['early.pdf', 'late.pdf']);
   });
 });

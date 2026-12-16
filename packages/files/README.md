@@ -34,8 +34,10 @@ browser                        app (this package)                    object stor
 
 A single PUT goes to `incoming/<id>`; `complete` copies it on the store's
 side to the file's final key, which the browser never had a URL for, and
-checks the copy. So reusing a still-valid upload URL cannot change the
-verified bytes.
+checks the copy. Only one `complete` at a time may copy and verify (a lease
+taken by compare-and-set in the database); a second one waits for its
+answer, and only the call that makes the file ready emits `file.uploaded`.
+So reusing a still-valid upload URL cannot change the verified bytes.
 
 Above the multipart threshold the browser signs, one at a time, the create,
 each part, the completion and, on cancel, the abort. A multipart upload is
@@ -98,13 +100,13 @@ Elysia or anything else that speaks the Fetch API.
 | Method and path | What |
 |---|---|
 | `GET /api/files/limits` | sizes and types accepted, for the browser's own checks |
-| `GET /api/files?owner=&cursor=&limit=` | ready files of one owner, or of the tenant without `owner`; newest first, `{ files, next }`, up to 500 a page |
+| `GET /api/files?owner=&cursor=&limit=` | ready files of one owner, or of the tenant without `owner`; newest ready first, `{ files, next }`, up to 500 a page. A file that becomes ready later shows on a fresh first page |
 | `POST /api/files/uploads` | start an upload: `{ name, size, type, owner? }` |
 | `POST /api/files/uploads/sign` | presign one S3 request of it (Uppy's `signRequest` shape) |
 | `POST /api/files/uploads/:id/complete` | check the object and mark the file ready |
 | `DELETE /api/files/uploads/:id` | cancel a pending upload |
 | `GET /api/files/:id/download?inline=1` | a short-lived download URL |
-| `DELETE /api/files/:id` | soft delete; `?erase=1` deletes for good |
+| `DELETE /api/files/:id` | soft delete (a pending upload is cancelled instead); `?erase=1` deletes for good |
 | `POST /api/files/erase` | erase everything of `{ owner }` (GDPR) |
 
 Errors answer `{ error: { code, message } }` with 400, 401, 403, 404, 409,
@@ -188,8 +190,10 @@ const sql = {
   upload, `complete` compares the object (HEAD) with the announcement and
   deletes it on a mismatch, for stores that ignore signed headers.
 - **No overwrites.** `complete` copies a single PUT to a key no URL was
-  ever signed for and checks the copy; a multipart object cannot be written
-  again once complete. A ready file is never signed again, and a pending
+  ever signed for and checks the copy; only the holder of the verify lease
+  copies, and only it marks the file ready and emits. A multipart object
+  cannot be written again once complete. A cancel that races a complete
+  changes nothing if the file became ready first. A ready file is never signed again, and a pending
   file accepts exactly one multipart upload id, claimed in one statement so
   that two racing uploads cannot both get part URLs.
 - **Short lifetimes.** Upload requests 5 minutes, downloads 1 minute, the
@@ -199,16 +203,17 @@ const sql = {
   (`signed_until`) before the URL is handed out. Cancelling, a failed
   verification, erasing and the sweep delete the bytes at once but keep a
   nameless tombstone that still counts while such a URL is valid (a cancelled
-  upload can be PUT again until its URL expires); the sweep deletes the bytes
-  again and the row once it expired. A ready single-PUT file counts twice
+  upload can be PUT again until its URL expires); the first sweep after the
+  URL expired deletes the bytes again and the row. A ready single-PUT file counts twice
   until its `incoming/` key can no longer be written. The check and the
   insert are one step under a per-tenant advisory lock, so parallel uploads
   cannot overshoot the quota.
 - **Types.** An allowlist; a family such as `image/*` or `application/*`
   never admits a scriptable type: HTML, every XML type (`+xml` such as SVG,
   RSS or Atom, `text/xml`, XSL and XSLT, DTDs and parsed entities, which
-  browsers render as XML and run XHTML `<script>` in) and every JavaScript
-  or ECMAScript variant. Those must be named to be accepted. Downloads are
+  browsers render as XML and run XHTML `<script>` in), every JavaScript
+  or ECMAScript variant, and every `multipart/*` and `message/*` type, which
+  can carry HTML (MHTML, `x-mixed-replace`). Those must be named to be accepted. Downloads are
   attachments unless asked inline and the exact type is in the inline list,
   which takes no families and never a scriptable type. The file name
   (lone surrogates replaced) reaches `Content-Disposition` encoded
@@ -219,8 +224,8 @@ const sql = {
   app's own endpoints.
 - **Deletion.** `remove` hides a file at once and keeps the bytes until the
   sweep erases them after the retention. `erase` deletes the bytes now and
-  the row as soon as no upload URL for it is valid (at most the upload URL
-  lifetime). `eraseOwner` (GDPR Art. 17) does that for every file of an
+  the row in the first sweep after its upload URLs expired (the URL lifetime
+  plus the sweep interval). `eraseOwner` (GDPR Art. 17) does that for every file of an
   owner, then deletes every object under the owner's prefix and every open
   multipart upload there. Tombstones keep size and owner, never the name.
 - **Rate limits** belong at the gateway in front of the app; the quota caps
@@ -256,6 +261,14 @@ own data, and publish from there (for example to NATS JetStream).
   checksums at all. This package sets `requestChecksumCalculation` and
   `responseChecksumValidation` to `WHEN_REQUIRED`. It also deletes object by
   object instead of `DeleteObjects`, which requires a checksum.
+- **Unsigned `x-amz-*` headers.** Upload URLs sign only `Content-Length`
+  and `Content-Type`. AWS refuses any `x-amz-*` header that is not signed
+  (`x-amz-acl`, `x-amz-copy-source`, `x-amz-meta-*`), and the test double
+  does the same. Not yet checked on Hetzner Object Storage or Garage: before
+  production on a store, try a presigned PUT with an extra `x-amz-acl` or
+  `x-amz-copy-source` header and make sure it is refused. If a store
+  accepted them, a browser could make its upload a server-side copy of
+  another key, which it would need to know (a random UUID).
 - **Path style.** Most non-AWS stores and local test servers want
   `FILES_S3_FORCE_PATH_STYLE=true`, the default when an endpoint is set.
 - **Hetzner Object Storage:** the endpoint of the bucket's location, its

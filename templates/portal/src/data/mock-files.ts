@@ -43,7 +43,7 @@ function sample(now: number): FileView[] {
 }
 
 /** A mock `FilesApi` with its own little store; `uploaded` is what the simulated transfer fills. */
-export function createMockFilesApi(session: Session, now: number = Date.now()): FilesApi & { readonly uploaded: Set<string> } {
+export function createMockFilesApi(session: Session, now: number = Date.now(), pageSize = 100): FilesApi & { readonly uploaded: Set<string> } {
   const files = new Map(sample(now).map((f) => [f.id, f]));
   const keys = new Map<string, string>();
   const uploaded = new Set<string>();
@@ -60,11 +60,12 @@ export function createMockFilesApi(session: Session, now: number = Date.now()): 
   return {
     uploaded,
     limits: async () => MOCK_LIMITS,
-    async list({ owner, cursor, limit = 100 } = {}) {
+    async list({ owner, cursor, limit = pageSize } = {}) {
       if (owner === undefined ? !admin : owner !== me && !admin) return refuse(403, 'forbidden');
       const all = [...files.values()]
         .filter((f) => f.status === 'ready' && (owner === undefined || f.owner === owner))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
+        // Newest ready first, like the server.
+        .sort((a, b) => (b.readyAt ?? b.createdAt).localeCompare(a.readyAt ?? a.createdAt) || (a.id < b.id ? 1 : -1));
       const from = cursor === undefined ? 0 : Number(cursor);
       const page = all.slice(from, from + limit);
       return { files: page, next: from + limit < all.length ? String(from + limit) : null };

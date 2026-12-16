@@ -65,7 +65,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   not_found: 'Die Datei gibt es nicht mehr.',
 };
 
-export type FileTask = 'Hochladen' | 'Herunterladen' | 'Löschen';
+export type FileTask = 'Hochladen' | 'Herunterladen' | 'Löschen' | 'Laden';
 
 /** Words for a failed file task; server codes first, then a general one. */
 export function failure(error: unknown, task: FileTask = 'Hochladen'): string {

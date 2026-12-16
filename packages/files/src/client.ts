@@ -38,11 +38,13 @@ export function partLength(size: number, partBytes: number, partNumber: number):
  * Whether a browser may run script in `type` when it opens it: HTML, every
  * XML type (`+xml`, `text/xml`, XSL and XSLT, DTDs and parsed entities, which
  * browsers render as XML and so run XHTML `<script>` in) and every
- * JavaScript or ECMAScript variant.
+ * JavaScript or ECMAScript variant, and every `multipart/*` and `message/*`
+ * type, which can carry HTML.
  */
 export function isScriptable(type: string): boolean {
-  const sub = type.trim().toLowerCase().split('/')[1] ?? '';
-  return /html|script|^xml|^xsl|\+xml$/.test(sub);
+  const [top = '', sub = ''] = type.trim().toLowerCase().split('/');
+  // multipart/* and message/* wrap other documents (MHTML, x-mixed-replace), HTML included.
+  return top === 'multipart' || top === 'message' || /html|script|^xml|^xsl|\+xml$/.test(sub);
 }
 
 /**

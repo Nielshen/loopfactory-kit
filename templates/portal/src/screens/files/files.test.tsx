@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { render } from '@testing-library/react';
+import { FilesApiError, type FilesApi } from '@loopfactory/files/client';
+import { createMockSource, mockSession } from '@/data/mock';
+import { createMockFilesApi } from '@/data/mock-files';
+import { SourceProvider } from '@/data/source';
 import { browser, safeDownloadUrl } from '@/lib/download';
+import { findEntry } from '@/navigation';
+import { Files } from './files';
 import { a11yViolations, renderConsole } from '../../../test/render';
 
 const spies: { mockRestore(): void }[] = [];
@@ -121,5 +128,58 @@ describe('download URLs', () => {
     for (const bad of ['javascript:alert(1)', 'data:text/html,<b>x</b>', 'http://objects.example.test/x', 'blob:http://localhost/x']) {
       expect(() => safeDownloadUrl(bad)).toThrow();
     }
+  });
+});
+
+describe('Mehr laden', () => {
+  function renderPaged(api: FilesApi) {
+    const source = { ...createMockSource({ user: 'mara' }), files: api };
+    const entry = findEntry('top', 'dateien');
+    if (entry === undefined) throw new Error('no Dateien entry');
+    return render(
+      <SourceProvider source={source}>
+        <Files entry={entry} />
+      </SourceProvider>,
+    );
+  }
+
+  test('loads the next page once, however often it is clicked', async () => {
+    const mock = createMockFilesApi(mockSession('mara'), Date.now(), 1);
+    const cursors: (string | undefined)[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const api: FilesApi = {
+      ...mock,
+      list: async (query) => {
+        cursors.push(query?.cursor);
+        if (query?.cursor !== undefined) await gate;
+        return mock.list(query);
+      },
+    };
+    const user = userEvent.setup();
+    renderPaged(api);
+    expect(await screen.findByRole('rowheader', { name: 'Angebot Nordwerk 2027.pdf' })).toBeTruthy();
+    expect(screen.getByText('1+ Dateien')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Mehr laden' });
+    await user.click(button);
+    await user.click(button);
+    release();
+    expect(await screen.findByRole('rowheader', { name: 'Preisliste Q1.xlsx' })).toBeTruthy();
+    expect(cursors.filter((c) => c !== undefined)).toHaveLength(1);
+    expect(screen.getAllByRole('rowheader')).toHaveLength(2);
+  });
+
+  test('a page that fails to load says so', async () => {
+    const mock = createMockFilesApi(mockSession('mara'), Date.now(), 1);
+    const api: FilesApi = {
+      ...mock,
+      list: (query) => (query?.cursor === undefined ? mock.list(query) : Promise.reject(new FilesApiError(500, 'internal', 'x'))),
+    };
+    const user = userEvent.setup();
+    renderPaged(api);
+    await user.click(await screen.findByRole('button', { name: 'Mehr laden' }));
+    expect(await screen.findByText('Laden fehlgeschlagen.')).toBeTruthy();
   });
 });

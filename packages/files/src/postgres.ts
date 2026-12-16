@@ -115,16 +115,23 @@ export function postgresFileRepository(sql: SqlClient): FileRepository {
       );
       return rows[0]?.upload_id === uploadId;
     },
-    async markReady(tenant, id, checksum, at) {
-      const updated = await one(
-        `UPDATE files SET status = 'ready', checksum = $3, ready_at = $4 WHERE tenant = $1 AND id = $2 AND status = 'pending' AND deleted_at IS NULL RETURNING ${COLUMNS}`,
-        [tenant, id, checksum, at.toISOString()],
+    async claimVerify(tenant, id, token, until, now) {
+      // Compare-and-set under the row lock: of two completes, one holds the right.
+      const { rows } = await sql.query(
+        "UPDATE files SET verify_token = $3, verify_until = $4 WHERE tenant = $1 AND id = $2 AND status = 'pending' AND deleted_at IS NULL AND (verify_until IS NULL OR verify_until < $5) RETURNING id",
+        [tenant, id, token, until.toISOString(), now.toISOString()],
       );
-      if (updated !== undefined) return updated;
-      // Already ready (a repeated complete) or gone.
-      const row = await one(`SELECT ${COLUMNS} FROM files WHERE tenant = $1 AND id = $2 AND deleted_at IS NULL`, [tenant, id]);
-      return row?.status === 'ready' ? row : undefined;
+      return rows.length === 1;
     },
+    async releaseVerify(tenant, id, token) {
+      await sql.query('UPDATE files SET verify_token = NULL, verify_until = NULL WHERE tenant = $1 AND id = $2 AND verify_token = $3', [tenant, id, token]);
+    },
+    markReady: (tenant, id, token, checksum, at) =>
+      // Only the holder of the verify right makes the change, and only it gets the row back.
+      one(
+        `UPDATE files SET status = 'ready', checksum = $4, ready_at = $5, verify_token = NULL, verify_until = NULL WHERE tenant = $1 AND id = $2 AND status = 'pending' AND deleted_at IS NULL AND verify_token = $3 RETURNING ${COLUMNS}`,
+        [tenant, id, token, checksum, at.toISOString()],
+      ),
     list(tenant, { owner, after, limit }) {
       const params: unknown[] = [tenant, limit];
       let where = "tenant = $1 AND status = 'ready' AND deleted_at IS NULL";
@@ -133,23 +140,22 @@ export function postgresFileRepository(sql: SqlClient): FileRepository {
         where += ` AND owner = $${params.length}`;
       }
       if (after !== undefined) {
-        params.push(after.createdAt.toISOString(), after.id);
-        where += ` AND (created_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
+        params.push(after.readyAt.toISOString(), after.id);
+        where += ` AND (ready_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
       }
-      return many(`SELECT ${COLUMNS} FROM files WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT $2`, params);
+      return many(`SELECT ${COLUMNS} FROM files WHERE ${where} ORDER BY ready_at DESC, id DESC LIMIT $2`, params);
     },
     listByOwner: (tenant, owner) => many(`SELECT ${COLUMNS} FROM files WHERE tenant = $1 AND owner = $2`, [tenant, owner]),
     async softDelete(tenant, id, at) {
       await sql.query('UPDATE files SET deleted_at = $3 WHERE tenant = $1 AND id = $2 AND deleted_at IS NULL', [tenant, id, at.toISOString()]);
       return one(`SELECT ${COLUMNS} FROM files WHERE tenant = $1 AND id = $2`, [tenant, id]);
     },
-    async retire(tenant, id, at) {
-      await sql.query("UPDATE files SET status = 'cancelled', name = $3, deleted_at = coalesce(deleted_at, $4) WHERE tenant = $1 AND id = $2", [
-        tenant,
-        id,
-        ERASED_NAME,
-        at.toISOString(),
-      ]);
+    async retire(tenant, id, at, expected) {
+      const { rows } = await sql.query(
+        "UPDATE files SET status = 'cancelled', name = $3, deleted_at = coalesce(deleted_at, $4), verify_token = NULL, verify_until = NULL WHERE tenant = $1 AND id = $2 AND ($5::text IS NULL OR status = $5) RETURNING id",
+        [tenant, id, ERASED_NAME, at.toISOString(), expected ?? null],
+      );
+      return rows.length === 1;
     },
     async removeIfExpired(tenant, id, now) {
       const { rows } = await sql.query(

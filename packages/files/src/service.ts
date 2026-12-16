@@ -59,15 +59,18 @@ const UPLOAD_ID = /^[\x21-\x7e]{1,1024}$/;
 const DEFAULT_PAGE = 100;
 const MAX_PAGE = 500;
 
+/** How long one complete may copy and verify before another may take over. */
+const VERIFY_LEASE_MS = 15 * 60_000;
+
 function encodeCursor(file: FileRecord): string {
-  return Buffer.from(`${file.createdAt.toISOString()}|${file.id}`).toString('base64url');
+  return Buffer.from(`${(file.readyAt ?? file.createdAt).toISOString()}|${file.id}`).toString('base64url');
 }
 
 function decodeCursor(cursor: string): ListCursor {
   const [at = '', id = ''] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
-  const createdAt = new Date(at);
-  if (cursor.length > 200 || Number.isNaN(createdAt.getTime()) || !isFileId(id)) throw new FilesError('invalid', 'malformed cursor');
-  return { createdAt, id };
+  const readyAt = new Date(at);
+  if (cursor.length > 200 || Number.isNaN(readyAt.getTime()) || !isFileId(id)) throw new FilesError('invalid', 'malformed cursor');
+  return { readyAt, id };
 }
 
 export type FilesService = ReturnType<typeof createFilesService>;
@@ -124,14 +127,16 @@ export function createFilesService(options: FilesServiceOptions) {
    * Ends a file: first a tombstone (no more URLs can be signed for it), then
    * its bytes go. The row stays, counting against the quota, while an upload
    * URL signed for it is still valid; the sweep deletes the bytes again and
-   * the row once it expired.
+   * the row once it expired. With `expected`, only if the file still has that
+   * status (a racing complete or cancel wins otherwise); false if it did not.
    */
-  async function retire(file: FileRecord, erased: boolean): Promise<void> {
+  async function retire(file: FileRecord, erased: boolean, expected?: FileRecord['status']): Promise<boolean> {
     const at = now();
-    await repository.retire(file.tenant, file.id, at);
+    if (!(await repository.retire(file.tenant, file.id, at, expected))) return false;
     await deleteBytes(file);
     await repository.removeIfExpired(file.tenant, file.id, at);
     if (erased) await emit({ type: 'file.erased', file });
+    return true;
   }
 
   /** Which S3 operation a sign request is, checked against the pending file. */
@@ -237,21 +242,36 @@ export function createFilesService(options: FilesServiceOptions) {
       if (file.deletedAt !== null) throw new FilesError('not_found', 'no such file');
       await demand(principal, 'upload', { owner: file.owner, file });
       if (file.status === 'ready') return toView(file);
+      // Only one complete copies and verifies; the others wait for its answer.
+      const token = crypto.randomUUID();
+      const at = now();
+      if (!(await repository.claimVerify(file.tenant, file.id, token, new Date(at.getTime() + VERIFY_LEASE_MS), at))) {
+        const current = await repository.get(file.tenant, file.id);
+        if (current?.status === 'ready') return toView(current);
+        if (current === undefined || current.status === 'cancelled') throw new FilesError('not_found', 'no such file');
+        throw new FilesError('conflict', 'the upload is being checked; try again shortly');
+      }
       // A retry after a copy that went through finds the incoming object gone and checks the copy.
       if (file.uploadKey !== file.key && (await store.head(file.uploadKey)) !== undefined) {
         await store.copy(file.uploadKey, file.key);
         await store.deleteObject(file.uploadKey);
       }
       const head = await store.head(file.key);
-      if (head === undefined) throw new FilesError('conflict', 'nothing uploaded yet');
+      if (head === undefined) {
+        await repository.releaseVerify(file.tenant, file.id, token);
+        throw new FilesError('conflict', 'nothing uploaded yet');
+      }
       const type = head.type.split(';')[0]?.trim().toLowerCase();
       if (head.size !== file.size || type !== file.type) {
-        await retire(file, false);
+        await retire(file, false, 'pending');
         throw new FilesError('verification_failed', 'the uploaded object does not match the announced size or type');
       }
-      const ready = await repository.markReady(file.tenant, file.id, head.etag, now());
+      const ready = await repository.markReady(file.tenant, file.id, token, head.etag, now());
       if (ready === undefined) {
-        // Cancelled while it was being verified: the bytes go too.
+        const current = await repository.get(file.tenant, file.id);
+        // Another complete took over after the lease ran out and finished: its answer stands.
+        if (current?.status === 'ready') return toView(current);
+        // Cancelled or erased while it was being checked: the bytes go too.
         await deleteBytes(file);
         throw new FilesError('not_found', 'no such file');
       }
@@ -263,11 +283,14 @@ export function createFilesService(options: FilesServiceOptions) {
     async cancel(principal: Principal, fileId: string): Promise<void> {
       const file = await fileOf(principal, fileId);
       await demand(principal, 'upload', { owner: file.owner, file });
-      if (file.status !== 'pending') throw new FilesError('conflict', 'the file is uploaded; delete it instead');
-      await retire(file, false);
+      if (file.status !== 'pending' || !(await retire(file, false, 'pending'))) throw new FilesError('conflict', 'the file is uploaded; delete it instead');
     },
 
-    /** Ready files of one owner, or of the tenant when `owner` is left out; newest first, a page at a time. */
+    /**
+     * Ready files of one owner, or of the tenant when `owner` is left out, a
+     * page at a time, newest ready first: a file that becomes ready later
+     * appears on top of a fresh first page, never behind a cursor.
+     */
     async list(principal: Principal, query: ListQuery = {}): Promise<FilePage> {
       checkPrincipal(principal);
       const { owner } = query;
@@ -292,11 +315,13 @@ export function createFilesService(options: FilesServiceOptions) {
       return { url, expiresAt: new Date(now().getTime() + expiries.downloadSeconds * 1000).toISOString() };
     },
 
-    /** Soft delete: hidden at once, bytes kept until the sweep or `erase`. */
+    /** Soft delete: hidden at once, bytes kept until the sweep or `erase`. A pending file is cancelled instead, without an event. */
     async remove(principal: Principal, fileId: string): Promise<void> {
       const file = await fileOf(principal, fileId);
       await demand(principal, 'delete', { owner: file.owner, file });
       if (file.deletedAt !== null) return;
+      // Pending: it never was a file for anyone, so it just ends. If it became ready meanwhile, it is soft-deleted below.
+      if (file.status === 'pending' && (await retire(file, false, 'pending'))) return;
       const deleted = await repository.softDelete(file.tenant, file.id, now());
       if (deleted !== undefined) await emit({ type: 'file.deleted', file: deleted });
     },
@@ -311,8 +336,9 @@ export function createFilesService(options: FilesServiceOptions) {
     /**
      * Erasure of everything an owner stored (GDPR Art. 17): every file, every
      * object under the owner's prefix, every unfinished multipart upload.
-     * Names are erased at once; a tombstone with size and owner stays only
-     * while an upload URL is valid. Returns how many files were erased.
+     * Names are erased at once; a tombstone with size and owner stays until
+     * the first sweep after its upload URLs expired. Returns how many files
+     * were erased.
      */
     async eraseOwner(principal: Principal, owner: string): Promise<number> {
       checkPrincipal(principal);
@@ -335,9 +361,9 @@ export function createFilesService(options: FilesServiceOptions) {
     async sweep({ retentionSeconds, batch = 100 }: { retentionSeconds: number; batch?: number }) {
       const at = now();
       const stale = await repository.stalePending(new Date(at.getTime() - expiries.uploadWindowSeconds * 1000), batch);
-      for (const file of stale) await retire(file, false);
+      for (const file of stale) await retire(file, false, 'pending');
       const purged = await repository.deletedBefore(new Date(at.getTime() - retentionSeconds * 1000), batch);
-      for (const file of purged) await retire(file, true);
+      for (const file of purged) await retire(file, true, 'ready');
       const tombstones = await repository.tombstonesDue(at, batch);
       for (const file of tombstones) {
         // A URL may have written again after the tombstone; it cannot any more.

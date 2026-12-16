@@ -19,6 +19,13 @@ async function postgres(): Promise<FileRepository> {
 
 const later = (ms: number) => new Date(Date.now() + ms);
 
+/** Marks a file ready the way complete does: claim the verify right, then mark. */
+async function ready(repo: FileRepository, id: string, checksum = 'e', at = new Date(), tenant = 'acme') {
+  const token = crypto.randomUUID();
+  await repo.claimVerify(tenant, id, token, later(60_000), new Date());
+  return repo.markReady(tenant, id, token, checksum, at);
+}
+
 /** The same contract for both repositories. */
 describe.each([
   ['memory', async () => memoryFileRepository() as FileRepository],
@@ -30,8 +37,10 @@ describe.each([
     expect(await repo.insertPending(file, 1000)).toBe('inserted');
     expect(await repo.get('acme', file.id)).toMatchObject({ status: 'pending', checksum: null, uploadId: null, signedUntil: null, size: 100, type: 'application/pdf', deletedAt: null });
     expect(await repo.findByUploadKey('acme', file.uploadKey)).toMatchObject({ id: file.id, key: file.key });
-    expect(await repo.markReady('acme', file.id, 'etag-1', new Date())).toMatchObject({ status: 'ready', checksum: 'etag-1' });
-    expect((await repo.markReady('acme', file.id, 'etag-2', new Date()))?.checksum).toBe('etag-1');
+    expect(await ready(repo, file.id, 'etag-1')).toMatchObject({ status: 'ready', checksum: 'etag-1' });
+    // A second mark changes nothing and returns nothing: only one call makes the change.
+    expect(await ready(repo, file.id, 'etag-2')).toBeUndefined();
+    expect((await repo.get('acme', file.id))?.checksum).toBe('etag-1');
     expect((await repo.list('acme', { owner: 'alice', limit: 10 })).map((f) => f.id)).toEqual([file.id]);
   });
 
@@ -41,11 +50,12 @@ describe.each([
     await repo.insertPending(file, 1000);
     expect(await repo.get('other', file.id)).toBeUndefined();
     expect(await repo.findByUploadKey('other', file.uploadKey)).toBeUndefined();
-    expect(await repo.markReady('other', file.id, 'x', new Date())).toBeUndefined();
+    expect(await ready(repo, file.id, 'x', new Date(), 'other')).toBeUndefined();
+    expect(await repo.claimVerify('other', file.id, 't', later(1000), new Date())).toBe(false);
     expect(await repo.softDelete('other', file.id, new Date())).toBeUndefined();
     expect(await repo.extendSigned('other', file.id, later(1000))).toBe(false);
     expect(await repo.claimUploadId('other', file.id, 'u')).toBe(false);
-    await repo.retire('other', file.id, new Date());
+    expect(await repo.retire('other', file.id, new Date())).toBe(false);
     expect((await repo.get('acme', file.id))?.status).toBe('pending');
     expect(await repo.usedBytes('other')).toBe(0);
   });
@@ -70,7 +80,7 @@ describe.each([
     const file = newFile({ size: 100 });
     await repo.insertPending(file, 1000);
     await repo.extendSigned('acme', file.id, later(60_000));
-    await repo.markReady('acme', file.id, 'e', new Date());
+    await ready(repo, file.id);
     expect(await repo.usedBytes('acme')).toBe(200);
     expect(await repo.leftoversDue(new Date(), 10)).toEqual([]);
     expect((await repo.leftoversDue(later(120_000), 10)).map((f) => f.id)).toEqual([file.id]);
@@ -96,6 +106,34 @@ describe.each([
     expect((await repo.get('acme', file.id))?.uploadId).toBe(winner);
   });
 
+  test('of two verifiers only one holds the right, until it gives it back or its lease ran out', async () => {
+    const repo = await make();
+    const file = newFile();
+    await repo.insertPending(file, 1000);
+    const claims = await Promise.all(['a', 'b'].map((t) => repo.claimVerify('acme', file.id, t, later(60_000), new Date())));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const [holder, other] = claims[0] ? ['a', 'b'] : ['b', 'a'];
+    expect(await repo.markReady('acme', file.id, other ?? '', 'x', new Date())).toBeUndefined();
+    await repo.releaseVerify('acme', file.id, other ?? '');
+    expect(await repo.claimVerify('acme', file.id, 'c', later(60_000), new Date())).toBe(false);
+    await repo.releaseVerify('acme', file.id, holder ?? '');
+    expect(await repo.claimVerify('acme', file.id, 'c', later(60_000), new Date())).toBe(true);
+    // An expired lease can be taken over.
+    expect(await repo.claimVerify('acme', file.id, 'd', later(60_000), later(120_000))).toBe(true);
+    expect(await repo.markReady('acme', file.id, 'c', 'x', new Date())).toBeUndefined();
+    expect((await repo.markReady('acme', file.id, 'd', 'y', new Date()))?.checksum).toBe('y');
+  });
+
+  test('retire with an expected status changes nothing when the status moved on', async () => {
+    const repo = await make();
+    const file = newFile();
+    await repo.insertPending(file, 1000);
+    await ready(repo, file.id);
+    expect(await repo.retire('acme', file.id, new Date(), 'pending')).toBe(false);
+    expect((await repo.get('acme', file.id))?.status).toBe('ready');
+    expect(await repo.retire('acme', file.id, new Date(), 'ready')).toBe(true);
+  });
+
   test('signing is recorded only for pending files and only ever extends', async () => {
     const repo = await make();
     const file = newFile();
@@ -113,11 +151,11 @@ describe.each([
     const repo = await make();
     const file = newFile({ name: 'Personal file.pdf' });
     await repo.insertPending(file, 1000);
-    await repo.markReady('acme', file.id, 'e', new Date());
+    await ready(repo, file.id);
     await repo.retire('acme', file.id, new Date());
     expect(await repo.get('acme', file.id)).toMatchObject({ status: 'cancelled', name: '(erased)' });
     expect(await repo.list('acme', { limit: 10 })).toEqual([]);
-    expect(await repo.markReady('acme', file.id, 'x', new Date())).toBeUndefined();
+    expect(await ready(repo, file.id, 'x')).toBeUndefined();
   });
 
   test('lists ready, undeleted files newest first, a page at a time', async () => {
@@ -128,16 +166,16 @@ describe.each([
     const bobs = newFile({ owner: 'bob' });
     const pending = newFile();
     for (const f of [...files, ...same, bobs, pending]) await repo.insertPending(f, 100_000);
-    for (const f of [...files, ...same, bobs]) await repo.markReady('acme', f.id, 'e', new Date());
+    for (const f of [...files, ...same, bobs]) await ready(repo, f.id, 'e', f.createdAt);
     const expected = [...[...same].sort((a, b) => (a.id < b.id ? 1 : -1)), ...[...files].reverse()].map((f) => f.id);
     const seen: string[] = [];
-    let after: { createdAt: Date; id: string } | undefined;
+    let after: { readyAt: Date; id: string } | undefined;
     for (;;) {
       const page = await repo.list('acme', { owner: 'alice', limit: 3, ...(after === undefined ? {} : { after }) });
       seen.push(...page.map((f) => f.id));
       const last = page.at(-1);
       if (page.length < 3 || last === undefined) break;
-      after = { createdAt: last.createdAt, id: last.id };
+      after = { readyAt: last.readyAt ?? last.createdAt, id: last.id };
     }
     expect(seen).toEqual(expected);
     expect(await repo.list('acme', { limit: 100 })).toHaveLength(8);
@@ -153,7 +191,7 @@ describe.each([
     const deleted = newFile();
     const tomb = newFile();
     for (const f of [stale, fresh, deleted, tomb]) await repo.insertPending(f, 10_000);
-    await repo.markReady('acme', deleted.id, 'e', new Date());
+    await ready(repo, deleted.id);
     await repo.softDelete('acme', deleted.id, new Date(Date.now() - 7200_000));
     await repo.extendSigned('acme', tomb.id, later(60_000));
     await repo.retire('acme', tomb.id, new Date());

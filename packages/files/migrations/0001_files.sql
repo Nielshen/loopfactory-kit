@@ -17,15 +17,18 @@ CREATE TABLE IF NOT EXISTS files (
   upload_id    text,
   -- The latest expiry of an upload URL signed for upload_key.
   signed_until timestamptz,
+  -- The right to copy and verify a pending file: only one complete at a time.
+  verify_token text,
+  verify_until timestamptz,
   created_at   timestamptz NOT NULL DEFAULT now(),
   ready_at     timestamptz,
   deleted_at   timestamptz,
   CHECK (status <> 'ready' OR (checksum IS NOT NULL AND ready_at IS NOT NULL))
 );
 
--- Listing an owner's or a tenant's files, newest first, a page at a time.
-CREATE INDEX IF NOT EXISTS files_owner_list ON files (tenant, owner, created_at DESC, id DESC) WHERE status = 'ready' AND deleted_at IS NULL;
-CREATE INDEX IF NOT EXISTS files_tenant_list ON files (tenant, created_at DESC, id DESC) WHERE status = 'ready' AND deleted_at IS NULL;
+-- Listing an owner's or a tenant's files, newest ready first, a page at a time.
+CREATE INDEX IF NOT EXISTS files_owner_list ON files (tenant, owner, ready_at DESC, id DESC) WHERE status = 'ready' AND deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS files_tenant_list ON files (tenant, ready_at DESC, id DESC) WHERE status = 'ready' AND deleted_at IS NULL;
 -- The quota: bytes per tenant.
 CREATE INDEX IF NOT EXISTS files_tenant_size ON files (tenant) INCLUDE (size);
 -- The sweeper: stale pending uploads, soft-deleted files, tombstones and leftovers.

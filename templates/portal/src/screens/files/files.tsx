@@ -245,10 +245,21 @@ export function Files({ entry }: { entry: NavEntry }) {
   const list = firstPage === undefined ? undefined : [...firstPage.files, ...(extra?.files ?? [])];
   const next = extra === undefined ? (firstPage?.next ?? null) : extra.next;
   const { files: api } = useFilesSource();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string>();
   const loadMore = async () => {
-    if (next === null) return;
-    const page = await api.list({ ...(owner === undefined ? {} : { owner }), cursor: next });
-    setMore({ files: [...(extra?.files ?? []), ...page.files], next: page.next, key: listKey });
+    // One page at a time: a second click while one loads would add it twice.
+    if (next === null || loadingMore) return;
+    setLoadingMore(true);
+    setMoreError(undefined);
+    try {
+      const page = await api.list({ ...(owner === undefined ? {} : { owner }), cursor: next });
+      setMore({ files: [...(extra?.files ?? []), ...page.files], next: page.next, key: listKey });
+    } catch (e) {
+      setMoreError(failure(e, 'Laden'));
+    } finally {
+      setLoadingMore(false);
+    }
   };
   const uploader = useUploader(canWrite ? limits : undefined, reload);
   const rows = useSyncExternalStore(uploader?.subscribe ?? noSubscription, uploader?.rows ?? (() => NO_ROWS));
@@ -307,10 +318,11 @@ export function Files({ entry }: { entry: NavEntry }) {
           </div>
         )}
         {next !== null && (
-          <Button size="sm" className="self-start" onClick={() => void loadMore()}>
-            Mehr laden
+          <Button size="sm" className="self-start" disabled={loadingMore} aria-busy={loadingMore} onClick={() => void loadMore()}>
+            {loadingMore ? 'Lädt …' : 'Mehr laden'}
           </Button>
         )}
+        {moreError && <p className="m-0 text-sm text-bad">{moreError}</p>}
         {!canWrite && <p className="m-0 pt-1 text-[13px] text-muted-foreground">Hochladen und Löschen können Owner, Admins und Entwickler.</p>}
       </section>
     </Page>

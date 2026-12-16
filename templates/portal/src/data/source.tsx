@@ -59,6 +59,12 @@ export function useCan(): (capability: Capability) => boolean {
   return (capability) => can(session, capability);
 }
 
+/** The files part of the source: its endpoints and its uploader. */
+export function useFilesSource(): Pick<ConsoleSource, 'files' | 'uploader'> {
+  const { source } = useSourceState();
+  return useMemo(() => ({ files: source.files, uploader: source.uploader }), [source]);
+}
+
 /** Every write to the source; each one reloads every view. */
 export function useActions() {
   const { source, bump } = useSourceState();

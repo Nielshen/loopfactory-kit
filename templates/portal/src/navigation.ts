@@ -28,6 +28,15 @@ export interface NavEntry {
 export const NAVIGATION: readonly NavEntry[] = [
   { id: 'chat', label: 'Chat', icon: 'chat', place: 'top', origin: 'core', summary: 'Offen und alle Kanäle' },
   { id: 'projekte', label: 'Projekte', icon: 'apps', place: 'top', origin: 'core', summary: 'Plattform und Apps' },
+  // A standard module: customer files in object storage (`@loopfactory/files`).
+  {
+    id: 'dateien',
+    label: 'Dateien',
+    icon: 'file',
+    place: 'top',
+    origin: 'module',
+    summary: 'Dateien der Organisation: hochladen, herunterladen, löschen. Direkt in den Objektspeicher, mit Kontingent.',
+  },
   // An extension: a customer's app adds its own page to the top navigation.
   {
     id: 'bestellungen',

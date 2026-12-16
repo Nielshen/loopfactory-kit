@@ -11,7 +11,10 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@loopfactory/files": "workspace:*",
     "@loopfactory/tokens": "workspace:*",
+    "@uppy/aws-s3": "6.4.0",
+    "@uppy/core": "6.4.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "radix-ui": "1.8.4",

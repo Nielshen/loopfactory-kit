@@ -1,0 +1,30 @@
+{
+  "name": "@loopfactory/files",
+  "version": "0.0.0",
+  "description": "Customer file storage on any S3-compatible store: presigned uploads and downloads, multipart, tenant-scoped keys, quotas and metadata in Postgres.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/files"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./testing": "./src/testing/index.ts",
+    "./migrations/0001_files.sql": "./migrations/0001_files.sql"
+  },
+  "files": [
+    "src",
+    "migrations",
+    "files.env.example"
+  ],
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1191.0",
+    "@aws-sdk/s3-request-presigner": "3.1191.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

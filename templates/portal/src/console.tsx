@@ -7,6 +7,7 @@ import { findEntry, type NavEntry } from '@/navigation';
 import { navigate, to, useRoute, type Route } from '@/router';
 import { Costs } from '@/screens/admin/costs';
 import { EmptyEntry, NoAccess } from '@/screens/admin/page';
+import { Files } from '@/screens/files/files';
 import { Team } from '@/screens/admin/team';
 import { Chat } from '@/screens/chat/chat';
 import { Projects } from '@/screens/projects/list';
@@ -18,6 +19,7 @@ import type { Session } from '@/data/contracts';
 function entryScreen(entry: NavEntry): ReactNode {
   if (entry.id === 'kosten') return <Costs entry={entry} />;
   if (entry.id === 'team') return <Team entry={entry} />;
+  if (entry.id === 'dateien') return <Files entry={entry} />;
   return <EmptyEntry entry={entry} />;
 }
 

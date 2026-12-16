@@ -82,6 +82,7 @@ export interface FileRepository {
   list(tenant: string, options: ListOptions): Promise<FileRecord[]>;
   /** Every row of an owner, tombstones too: for erasure. */
   listByOwner(tenant: string, owner: string): Promise<FileRecord[]>;
+  /** Soft-deletes a ready file that is not deleted yet; the row only for the call that made the change. */
   softDelete(tenant: string, id: string, at: Date): Promise<FileRecord | undefined>;
   /** Turns the row into a tombstone (`cancelled`, name erased, deleted), only if its status is still `expected` when given; true if it did. */
   retire(tenant: string, id: string, at: Date, expected?: RecordStatus): Promise<boolean>;
@@ -177,19 +178,21 @@ export function memoryFileRepository(): FileRepository & { readonly rows: Map<st
     listByOwner: async (tenant, owner) => all().filter((r) => r.tenant === tenant && r.owner === owner),
     async softDelete(tenant, id, at) {
       const row = of(tenant, id);
-      if (row === undefined) return undefined;
-      return row.deletedAt === null ? update(tenant, id, { deletedAt: at }) : row;
+      if (row?.status !== 'ready' || row.deletedAt !== null) return undefined;
+      return update(tenant, id, { deletedAt: at });
     },
     async retire(tenant, id, at, expected) {
       const row = of(tenant, id);
       if (row === undefined || (expected !== undefined && row.status !== expected)) return false;
       update(tenant, id, { status: 'cancelled', name: ERASED_NAME, deletedAt: row.deletedAt ?? at });
+      leases.delete(id);
       return true;
     },
     async removeIfExpired(tenant, id, now) {
       const row = of(tenant, id);
       if (row?.status !== 'cancelled' || (row.signedUntil !== null && row.signedUntil >= now)) return false;
       rows.delete(id);
+      leases.delete(id);
       return true;
     },
     async clearSigned(tenant, id) {

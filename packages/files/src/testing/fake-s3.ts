@@ -182,6 +182,10 @@ export function startFakeS3(options: FakeS3Options = {}): FakeS3 {
       const source = decodeURIComponent(copySource).replace(/^\//, '');
       const from = source.startsWith(`${bucket}/`) ? objects.get(source.slice(bucket.length + 1)) : undefined;
       if (from === undefined) return error(request, 404, 'NoSuchKey', 'no such source key');
+      const ifMatch = request.headers.get('x-amz-copy-source-if-match');
+      if (ifMatch !== null && ifMatch.replace(/"/g, '') !== from.etag.replace(/"/g, '')) {
+        return error(request, 412, 'PreconditionFailed', 'At least one of the pre-conditions you specified did not hold');
+      }
       objects.set(key, { body: from.body.slice(), type: from.type, etag: from.etag });
       return xml(request, 200, `<CopyObjectResult><ETag>${xmlEscape(from.etag)}</ETag><LastModified>${new Date(now()).toISOString()}</LastModified></CopyObjectResult>`);
     }

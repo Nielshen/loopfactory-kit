@@ -146,10 +146,8 @@ export function postgresFileRepository(sql: SqlClient): FileRepository {
       return many(`SELECT ${COLUMNS} FROM files WHERE ${where} ORDER BY ready_at DESC, id DESC LIMIT $2`, params);
     },
     listByOwner: (tenant, owner) => many(`SELECT ${COLUMNS} FROM files WHERE tenant = $1 AND owner = $2`, [tenant, owner]),
-    async softDelete(tenant, id, at) {
-      await sql.query('UPDATE files SET deleted_at = $3 WHERE tenant = $1 AND id = $2 AND deleted_at IS NULL', [tenant, id, at.toISOString()]);
-      return one(`SELECT ${COLUMNS} FROM files WHERE tenant = $1 AND id = $2`, [tenant, id]);
-    },
+    softDelete: (tenant, id, at) =>
+      one(`UPDATE files SET deleted_at = $3 WHERE tenant = $1 AND id = $2 AND status = 'ready' AND deleted_at IS NULL RETURNING ${COLUMNS}`, [tenant, id, at.toISOString()]),
     async retire(tenant, id, at, expected) {
       const { rows } = await sql.query(
         "UPDATE files SET status = 'cancelled', name = $3, deleted_at = coalesce(deleted_at, $4), verify_token = NULL, verify_until = NULL WHERE tenant = $1 AND id = $2 AND ($5::text IS NULL OR status = $5) RETURNING id",

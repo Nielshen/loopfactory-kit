@@ -124,6 +124,18 @@ describe.each([
     expect((await repo.markReady('acme', file.id, 'd', 'y', new Date()))?.checksum).toBe('y');
   });
 
+  test('soft delete changes only a ready, undeleted file, and only once', async () => {
+    const repo = await make();
+    const file = newFile();
+    await repo.insertPending(file, 1000);
+    expect(await repo.softDelete('acme', file.id, new Date())).toBeUndefined();
+    await ready(repo, file.id);
+    expect((await repo.softDelete('acme', file.id, new Date()))?.deletedAt).toBeInstanceOf(Date);
+    expect(await repo.softDelete('acme', file.id, new Date())).toBeUndefined();
+    await repo.retire('acme', file.id, new Date());
+    expect(await repo.softDelete('acme', file.id, new Date())).toBeUndefined();
+  });
+
   test('retire with an expected status changes nothing when the status moved on', async () => {
     const repo = await make();
     const file = newFile();

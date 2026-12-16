@@ -43,8 +43,13 @@ export interface ObjectStore {
   presign(op: PresignOp, expiresInSeconds: number): Promise<PresignedOp>;
   /** Size, type and ETag of an object, or `undefined` if there is none. */
   head(key: string): Promise<ObjectHead | undefined>;
-  /** Copies an object inside the bucket, on the server side; returns the copy's ETag. Up to 5 GiB (single PUTs are smaller). */
-  copy(from: string, to: string): Promise<string>;
+  /**
+   * Copies an object inside the bucket, on the server side; returns the
+   * copy's ETag. Up to 5 GiB (single PUTs are smaller). With `ifMatch`, only
+   * if the source still has that ETag (`x-amz-copy-source-if-match`); else it
+   * throws, with `$metadata.httpStatusCode` 412.
+   */
+  copy(from: string, to: string, ifMatch?: string): Promise<string>;
   deleteObject(key: string): Promise<void>;
   abortMultipart(key: string, uploadId: string): Promise<void>;
   /** Deletes every object and aborts every multipart upload under `prefix`; returns how many objects went. */
@@ -134,9 +139,15 @@ export function s3ObjectStore(settings: S3Settings): ObjectStore {
   return {
     presign,
     abortMultipart,
-    async copy(from, to) {
+    async copy(from, to, ifMatch) {
       const result = await server.send(
-        new CopyObjectCommand({ Bucket, Key: to, CopySource: `${Bucket}/${from.split('/').map(encodeURIComponent).join('/')}`, MetadataDirective: 'COPY' }),
+        new CopyObjectCommand({
+          Bucket,
+          Key: to,
+          CopySource: `${Bucket}/${from.split('/').map(encodeURIComponent).join('/')}`,
+          MetadataDirective: 'COPY',
+          ...(ifMatch === undefined ? {} : { CopySourceIfMatch: `"${ifMatch}"` }),
+        }),
       );
       return unquote(result.CopyObjectResult?.ETag);
     },

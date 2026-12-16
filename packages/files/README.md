@@ -57,7 +57,9 @@ bun add @loopfactory/files
    app's environment. `filesConfigFromEnv()` reads it and stops at start if
    anything is missing or out of range.
 2. **Database:** run [`migrations/0001_files.sql`](migrations/0001_files.sql)
-   with your migration tool, or call `migrate(sql)` (idempotent).
+   with your migration tool, or call `migrate(sql)` (idempotent). Pre-release,
+   this file still changes in place; from the first release on, every schema
+   change comes as a new `0002_*.sql` with `ALTER TABLE`.
 3. **Bucket:** private, no public ACLs, CORS for the app's origin (below).
 4. **Wire it into the app's server:**
 
@@ -191,7 +193,10 @@ const sql = {
   deletes it on a mismatch, for stores that ignore signed headers.
 - **No overwrites.** `complete` copies a single PUT to a key no URL was
   ever signed for and checks the copy; only the holder of the verify lease
-  copies, and only it marks the file ready and emits. A multipart object
+  copies, and only it marks the file ready and emits. The copy is fenced
+  with `x-amz-copy-source-if-match` on the ETag just read, so a holder that
+  stalled past its lease never copies bytes PUT again since; any error gives
+  the lease back, so a retry can start at once. A multipart object
   cannot be written again once complete. A cancel that races a complete
   changes nothing if the file became ready first. A ready file is never signed again, and a pending
   file accepts exactly one multipart upload id, claimed in one statement so
@@ -269,6 +274,9 @@ own data, and publish from there (for example to NATS JetStream).
   `x-amz-copy-source` header and make sure it is refused. If a store
   accepted them, a browser could make its upload a server-side copy of
   another key, which it would need to know (a random UUID).
+- **Copy preconditions.** `complete` copies with
+  `x-amz-copy-source-if-match`. AWS honours it and the test double does the
+  same; check on other stores that a copy with a wrong ETag answers 412.
 - **Path style.** Most non-AWS stores and local test servers want
   `FILES_S3_FORCE_PATH_STYLE=true`, the default when an endpoint is set.
 - **Hetzner Object Storage:** the endpoint of the bucket's location, its

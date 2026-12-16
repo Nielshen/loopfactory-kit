@@ -63,7 +63,14 @@ const MAX_PAGE = 500;
 const VERIFY_LEASE_MS = 15 * 60_000;
 
 function encodeCursor(file: FileRecord): string {
-  return Buffer.from(`${(file.readyAt ?? file.createdAt).toISOString()}|${file.id}`).toString('base64url');
+  // Only ready files are listed, and every ready file has its ready time.
+  if (file.readyAt === null) throw new Error('files: a listed file has no ready time');
+  return Buffer.from(`${file.readyAt.toISOString()}|${file.id}`).toString('base64url');
+}
+
+/** The store refused a conditional request: the source changed. */
+function preconditionFailed(error: unknown): boolean {
+  return (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 412 || (error as Error).name === 'PreconditionFailed';
 }
 
 function decodeCursor(cursor: string): ListCursor {
@@ -137,6 +144,42 @@ export function createFilesService(options: FilesServiceOptions) {
     await repository.removeIfExpired(file.tenant, file.id, at);
     if (erased) await emit({ type: 'file.erased', file });
     return true;
+  }
+
+  /** The lease holder's part of complete: copy (fenced), check, mark ready, emit. */
+  async function verifyAndMark(file: FileRecord, token: string): Promise<FileView> {
+    // A retry after a copy that went through finds the incoming object gone and checks the copy.
+    if (file.uploadKey !== file.key) {
+      const incoming = await store.head(file.uploadKey);
+      // Fenced on the ETag just seen: an object PUT again since, by a still-valid URL, is never copied.
+      if (incoming !== undefined) {
+        await store.copy(file.uploadKey, file.key, incoming.etag);
+        await store.deleteObject(file.uploadKey);
+      }
+    }
+    const head = await store.head(file.key);
+    if (head === undefined) {
+      const current = await repository.get(file.tenant, file.id);
+      if (current === undefined || current.status === 'cancelled') throw new FilesError('not_found', 'no such file');
+      await repository.releaseVerify(file.tenant, file.id, token);
+      throw new FilesError('conflict', 'nothing uploaded yet');
+    }
+    const type = head.type.split(';')[0]?.trim().toLowerCase();
+    if (head.size !== file.size || type !== file.type) {
+      await retire(file, false, 'pending');
+      throw new FilesError('verification_failed', 'the uploaded object does not match the announced size or type');
+    }
+    const ready = await repository.markReady(file.tenant, file.id, token, head.etag, now());
+    if (ready === undefined) {
+      const current = await repository.get(file.tenant, file.id);
+      // Another complete took over after the lease ran out and finished: its answer stands.
+      if (current?.status === 'ready') return toView(current);
+      // Cancelled or erased while it was being checked: the bytes go too.
+      await deleteBytes(file);
+      throw new FilesError('not_found', 'no such file');
+    }
+    await emit({ type: 'file.uploaded', file: ready });
+    return toView(ready);
   }
 
   /** Which S3 operation a sign request is, checked against the pending file. */
@@ -251,32 +294,18 @@ export function createFilesService(options: FilesServiceOptions) {
         if (current === undefined || current.status === 'cancelled') throw new FilesError('not_found', 'no such file');
         throw new FilesError('conflict', 'the upload is being checked; try again shortly');
       }
-      // A retry after a copy that went through finds the incoming object gone and checks the copy.
-      if (file.uploadKey !== file.key && (await store.head(file.uploadKey)) !== undefined) {
-        await store.copy(file.uploadKey, file.key);
-        await store.deleteObject(file.uploadKey);
+      try {
+        return await verifyAndMark(file, token);
+      } catch (error) {
+        // Whatever failed (the store, the database), the next complete may try at once.
+        await repository.releaseVerify(file.tenant, file.id, token).catch(() => undefined);
+        if (preconditionFailed(error)) {
+          const current = await repository.get(file.tenant, file.id);
+          if (current?.status === 'ready') return toView(current);
+          throw new FilesError('conflict', 'the upload changed while it was checked; try again');
+        }
+        throw error;
       }
-      const head = await store.head(file.key);
-      if (head === undefined) {
-        await repository.releaseVerify(file.tenant, file.id, token);
-        throw new FilesError('conflict', 'nothing uploaded yet');
-      }
-      const type = head.type.split(';')[0]?.trim().toLowerCase();
-      if (head.size !== file.size || type !== file.type) {
-        await retire(file, false, 'pending');
-        throw new FilesError('verification_failed', 'the uploaded object does not match the announced size or type');
-      }
-      const ready = await repository.markReady(file.tenant, file.id, token, head.etag, now());
-      if (ready === undefined) {
-        const current = await repository.get(file.tenant, file.id);
-        // Another complete took over after the lease ran out and finished: its answer stands.
-        if (current?.status === 'ready') return toView(current);
-        // Cancelled or erased while it was being checked: the bytes go too.
-        await deleteBytes(file);
-        throw new FilesError('not_found', 'no such file');
-      }
-      await emit({ type: 'file.uploaded', file: ready });
-      return toView(ready);
     },
 
     /** Drops a pending upload: aborts it in the store; its bytes count until its URLs expired. */
@@ -322,6 +351,7 @@ export function createFilesService(options: FilesServiceOptions) {
       if (file.deletedAt !== null) return;
       // Pending: it never was a file for anyone, so it just ends. If it became ready meanwhile, it is soft-deleted below.
       if (file.status === 'pending' && (await retire(file, false, 'pending'))) return;
+      // Only a ready file becomes deleted, and only the call that did it emits: not after a cancel, not after an erase.
       const deleted = await repository.softDelete(file.tenant, file.id, now());
       if (deleted !== undefined) await emit({ type: 'file.deleted', file: deleted });
     },

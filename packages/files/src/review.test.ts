@@ -6,6 +6,7 @@ import { FilesError } from './errors.ts';
 import { cleanName } from './keys.ts';
 import { memoryFileRepository, type FileRepository } from './repository.ts';
 import type { FilesService } from './service.ts';
+import type { ObjectStore } from './storage.ts';
 import { alice, bob, bytes, MiB, send, setup } from './test-setup.ts';
 
 let stops: (() => Promise<void>)[] = [];
@@ -298,5 +299,129 @@ describe('second review', () => {
       await h.service.complete(alice, f.file.id);
     }
     expect((await h.service.list(alice, { owner: 'alice' })).files.map((f) => f.name)).toEqual(['early.pdf', 'late.pdf']);
+  });
+});
+
+describe('third review', () => {
+  test('a transient store error during complete gives the lease back, so a retry succeeds at once', async () => {
+    let failures = 1;
+    const fake = harness();
+    const store: ObjectStore = {
+      ...fake.store,
+      copy: async (from, to, ifMatch) => {
+        if (failures-- > 0) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+        return fake.store.copy(from, to, ifMatch);
+      },
+    };
+    const h = harness({ store });
+    const { file, key } = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    await send(await h.service.sign(alice, { method: 'PUT', key }), 'PUT', bytes(3));
+    await expect(h.service.complete(alice, file.id)).rejects.toThrow('socket hang up');
+    expect((await h.service.complete(alice, file.id)).status).toBe('ready');
+    expect(h.events.map((e) => e.type)).toEqual(['file.uploaded']);
+  });
+
+  test('a holder that stalled past its lease cannot overwrite the file another complete verified', async () => {
+    let clock = Date.now();
+    let service: FilesService | undefined;
+    let presigned: { url: string; headers: Readonly<Record<string, string>> } | undefined;
+    let fileId = '';
+    let stalled = false;
+    const base = harness();
+    const store: ObjectStore = {
+      ...base.store,
+      copy: async (from, to, ifMatch) => {
+        if (!stalled && service !== undefined && presigned !== undefined) {
+          stalled = true;
+          // A stalls; its lease runs out; B takes over and finishes; the old URL writes v2 to incoming.
+          clock += 16 * 60_000;
+          await service.complete(alice, fileId);
+          await send(presigned, 'PUT', bytes(8, 2));
+        }
+        return base.store.copy(from, to, ifMatch);
+      },
+    };
+    const h = harness({ store, now: () => new Date(clock) });
+    service = h.service;
+    const started = await h.service.start(alice, { name: 'a.pdf', size: 8, type: 'application/pdf' });
+    fileId = started.file.id;
+    presigned = await h.service.sign(alice, { method: 'PUT', key: started.key });
+    await send(presigned, 'PUT', bytes(8, 1));
+    // A answers with the ready file B verified, or a conflict; never by overwriting it.
+    await h.service.complete(alice, fileId).catch(() => undefined);
+    const finalKey = `files/tenants/acme/owners/alice/${fileId}`;
+    expect([...(base.fake.objects.get(finalKey)?.body ?? [])]).toEqual([...bytes(8, 1)]);
+    expect((await h.repository.get('acme', fileId))?.checksum).toBe((base.fake.objects.get(finalKey)?.etag ?? '').replace(/"/g, ''));
+    expect(h.events.filter((e) => e.type === 'file.uploaded')).toHaveLength(1);
+  });
+
+  test('remove that loses to a cancel emits nothing', async () => {
+    const inner = memoryFileRepository();
+    let service: FilesService | undefined;
+    let fileId = '';
+    let raced = false;
+    const repository: FileRepository = {
+      ...inner,
+      retire: async (...args: Parameters<FileRepository['retire']>) => {
+        if (!raced && service !== undefined) {
+          raced = true;
+          await service.cancel(alice, fileId);
+        }
+        return inner.retire(...args);
+      },
+    };
+    const h = harness({ repository });
+    service = h.service;
+    const { file, key } = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    fileId = file.id;
+    await h.service.sign(alice, { method: 'PUT', key });
+    await h.service.remove(alice, file.id).catch(() => undefined);
+    expect(h.events).toEqual([]);
+  });
+
+  test('remove that loses to an erase emits no file.deleted after file.erased', async () => {
+    const inner = memoryFileRepository();
+    let service: FilesService | undefined;
+    let fileId = '';
+    let raced = false;
+    const repository: FileRepository = {
+      ...inner,
+      softDelete: async (...args: Parameters<FileRepository['softDelete']>) => {
+        if (!raced && service !== undefined) {
+          raced = true;
+          await service.erase(alice, fileId);
+        }
+        return inner.softDelete(...args);
+      },
+    };
+    const h = harness({ repository });
+    service = h.service;
+    const { file, key } = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    fileId = file.id;
+    await send(await h.service.sign(alice, { method: 'PUT', key }), 'PUT', bytes(3));
+    await h.service.complete(alice, file.id);
+    await h.service.remove(alice, file.id).catch(() => undefined);
+    expect(h.events.map((e) => e.type)).toEqual(['file.uploaded', 'file.erased']);
+  });
+
+  test('a complete whose file was cancelled meanwhile answers not found, not "nothing uploaded"', async () => {
+    let service: FilesService | undefined;
+    let fileId = '';
+    let heads = 0;
+    const base = harness();
+    const store: ObjectStore = {
+      ...base.store,
+      head: async (key) => {
+        // The cancel lands after the copy, before the copy is checked.
+        if (++heads === 2 && service !== undefined) await service.cancel(alice, fileId);
+        return base.store.head(key);
+      },
+    };
+    const h = harness({ store });
+    service = h.service;
+    const { file, key } = await h.service.start(alice, { name: 'a.pdf', size: 3, type: 'application/pdf' });
+    fileId = file.id;
+    await send(await h.service.sign(alice, { method: 'PUT', key }), 'PUT', bytes(3));
+    expect(await refused(h.service.complete(alice, file.id))).toBe('not_found');
   });
 });

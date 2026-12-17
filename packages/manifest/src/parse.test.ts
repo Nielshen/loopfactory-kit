@@ -7,7 +7,7 @@ const FULL = `
 schema = 1
 
 [network]
-outbound = ["api.paddle.com", "*.example.org", "smtp.example.net:587"]
+outbound = ["api.payments.example", "*.example.org", "smtp.example.net:587"]
 public = ["shop.example.com"]
 
 [capabilities]
@@ -54,7 +54,7 @@ describe("parseAppManifest: valid files", () => {
       manifest: {
         schema: 1,
         network: {
-          outbound: ["api.paddle.com", "*.example.org", "smtp.example.net:587"],
+          outbound: ["api.payments.example", "*.example.org", "smtp.example.net:587"],
           public: ["shop.example.com"],
         },
         capabilities: { postgres: true, blobstore: false, keyvalue: { buckets: ["sessions", "carts"] }, messaging: true },

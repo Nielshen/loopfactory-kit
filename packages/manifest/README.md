@@ -18,7 +18,7 @@ Pre-release and optional, like every package in this kit.
 schema = 1                               # required, first
 
 [network]
-outbound = ["api.paddle.com", "*.example.org", "smtp.example.net:587"]
+outbound = ["api.payments.example", "*.example.org", "smtp.example.net:587"]
 public = ["shop.example.com"]
 
 [capabilities]

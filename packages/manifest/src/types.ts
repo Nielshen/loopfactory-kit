@@ -1,0 +1,113 @@
+/**
+ * Version 1 of an app's `app.toml`: everything the app asks the platform
+ * for. Everything not named here is denied. The platform renders the
+ * grants from it after checking them against the tenant's allowance; the
+ * manifest itself grants nothing.
+ */
+export interface AppManifestV1 {
+  /** The schema version; this package reads 1. */
+  schema: 1;
+  network?: NetworkV1;
+  capabilities?: CapabilitiesV1;
+  /** Calls to other apps of the same tenant, over NATS subjects. */
+  call?: CallV1[];
+  /** Further services of the app, built by the platform's pipeline. */
+  service?: ServiceV1[];
+}
+
+export interface NetworkV1 {
+  /**
+   * Outside hosts the app may reach: `host` (port 443) or `host:port`.
+   * `*.example.com` matches one level below `example.com`; a bare `*`,
+   * deeper wildcards and IP addresses are refused.
+   */
+  outbound?: string[];
+  /** Exact domain names the app answers on, served over TLS. */
+  public?: string[];
+}
+
+export interface CapabilitiesV1 {
+  /** An own database role, reached through the pooler only. */
+  postgres?: boolean;
+  /** An own prefix in the tenant's bucket, through presigned URLs. */
+  blobstore?: boolean;
+  /** Key-value buckets in the tenant's NATS account. */
+  keyvalue?: boolean | KeyValueOptionsV1;
+  /** Streams in the tenant's NATS account. */
+  messaging?: boolean | MessagingOptionsV1;
+}
+
+export interface KeyValueOptionsV1 {
+  /** Bucket names the app owns. */
+  buckets: string[];
+}
+
+export interface MessagingOptionsV1 {
+  /** Stream names the app owns. */
+  streams: string[];
+}
+
+export interface CallV1 {
+  /** The app called, of the same tenant. */
+  app: string;
+  /** The NATS subject the caller publishes to; no wildcards. */
+  subject: string;
+}
+
+/**
+ * `wasm`: a WebAssembly component. `native`: a native binary in a
+ * sandboxed pod. `bun`: a Bun service, only as an exception the platform
+ * owner registers; the check passes with a warning.
+ */
+export type ServiceRuntimeV1 = "wasm" | "native" | "bun";
+
+export interface ServiceV1 {
+  name: string;
+  runtime: ServiceRuntimeV1;
+}
+
+export type ManifestErrorCode =
+  | "toml"
+  | "too-large"
+  | "schema-version"
+  | "required"
+  | "type"
+  | "unknown-field"
+  | "duplicate"
+  | "name"
+  | "host"
+  | "wildcard"
+  | "port"
+  | "domain"
+  | "subject"
+  | "runtime";
+
+export interface ManifestError {
+  code: ManifestErrorCode;
+  /** Field path such as `network.outbound[1]`; empty for the whole file. */
+  path: string;
+  message: string;
+  /** 1-based position, for TOML syntax errors. */
+  line?: number;
+  column?: number;
+}
+
+export type ManifestWarningCode = "bun-exception";
+
+export interface ManifestWarning {
+  code: ManifestWarningCode;
+  path: string;
+  message: string;
+}
+
+export type ParseResult =
+  | { manifest: AppManifestV1; warnings: ManifestWarning[] }
+  | { errors: ManifestError[] };
+
+/** An `outbound` entry split into its parts. */
+export interface OutboundHost {
+  /** The host name, `*.` included for a wildcard. */
+  host: string;
+  port: number;
+  wildcard: boolean;
+}

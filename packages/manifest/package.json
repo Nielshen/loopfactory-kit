@@ -1,0 +1,26 @@
+{
+  "name": "@loopfactory/manifest",
+  "version": "0.0.0",
+  "description": "Schema, parser and check for an app's app.toml: what the app asks the platform for, denied by default.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/manifest"
+  },
+  "type": "module",
+  "bin": {
+    "lf-manifest": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema/app.v1.json": "./schema/app.v1.json"
+  },
+  "files": [
+    "src",
+    "schema"
+  ],
+  "dependencies": {
+    "smol-toml": "1.9.1"
+  }
+}

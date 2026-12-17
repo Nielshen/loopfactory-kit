@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Nielshen/loopfactory-kit/blob/main/packages/manifest/schema/app.v1.json",
+  "title": "app.toml, version 1",
+  "description": "What an app asks the platform for. Everything not named is denied; the platform renders the grants after checking them against the tenant's allowance. The TOML file maps one to one onto this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "The schema version."
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outbound": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Outside hosts the app may reach: host (port 443) or host:port. *.example.com matches one level below example.com; a bare *, deeper wildcards and IP addresses are refused.",
+          "items": {
+            "type": "string",
+            "maxLength": 261,
+            "pattern": "^(?:\\*\\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"
+          }
+        },
+        "public": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Exact domain names the app answers on, served over TLS on 443. No port, no wildcard.",
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "postgres": {
+          "type": "boolean",
+          "description": "An own database role, reached through the pooler only."
+        },
+        "blobstore": {
+          "type": "boolean",
+          "description": "An own prefix in the tenant's bucket, through presigned URLs."
+        },
+        "keyvalue": {
+          "description": "Key-value buckets in the tenant's NATS account: true, or a fixed list of buckets.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "buckets"
+              ],
+              "properties": {
+                "buckets": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "description": "Bucket names the app owns."
+                }
+              }
+            }
+          ]
+        },
+        "messaging": {
+          "description": "Streams in the tenant's NATS account: true, or a fixed list of streams.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streams"
+              ],
+              "properties": {
+                "streams": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "description": "Stream names the app owns."
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "call": {
+      "type": "array",
+      "description": "Calls to other apps of the same tenant over NATS: the caller may publish to the subject, the callee may subscribe.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "app",
+          "subject"
+        ],
+        "properties": {
+          "app": {
+            "$ref": "#/$defs/name"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 255,
+            "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$",
+            "description": "One NATS subject; the wildcards * and > are not allowed."
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "array",
+      "description": "Further services of the app, built by the platform's pipeline. Names are unique.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "runtime"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "runtime": {
+            "enum": [
+              "wasm",
+              "native",
+              "bun"
+            ],
+            "description": "bun only as an exception the platform owner registers; the check passes it with a warning."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$",
+      "description": "Lower-case letters, digits and -, starting with a letter, at most 32 characters."
+    }
+  }
+}

@@ -30,6 +30,7 @@ customer can do.
 | `packages/constructs` | typed capability resources for cdk8s (placeholder) |
 | `packages/tokens` | design tokens (Loop-Teal) as CSS, JSON and TS |
 | `packages/files` | customer files on any S3-compatible store: presigned uploads and downloads, tenant-scoped keys, quotas, metadata in Postgres |
+| `packages/manifest` | schema, parser and `lf-manifest check` for an app's `app.toml`: what it asks the platform for, denied by default |
 | `templates/` | templates and examples to copy |
 | `codemods/` | one codemod per breaking change |
 | `site/` | the landing page: static `index.html`, a favicon and a copy of the tokens' CSS, no build step |

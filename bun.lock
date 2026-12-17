@@ -26,6 +26,16 @@
         "@electric-sql/pglite": "0.6.3",
       },
     },
+    "packages/manifest": {
+      "name": "@loopfactory/manifest",
+      "version": "0.0.0",
+      "bin": {
+        "lf-manifest": "./src/cli.ts",
+      },
+      "dependencies": {
+        "smol-toml": "1.9.1",
+      },
+    },
     "packages/sdk": {
       "name": "@loopfactory/sdk",
       "version": "0.0.0",
@@ -138,6 +148,8 @@
     "@loopfactory/constructs": ["@loopfactory/constructs@workspace:packages/constructs"],
 
     "@loopfactory/files": ["@loopfactory/files@workspace:packages/files"],
+
+    "@loopfactory/manifest": ["@loopfactory/manifest@workspace:packages/manifest"],
 
     "@loopfactory/sdk": ["@loopfactory/sdk@workspace:packages/sdk"],
 
@@ -588,6 +600,8 @@
     "semver": ["semver@7.8.6", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="],
 
     "sisteransi": ["sisteransi@1.0.5", "", {}, "sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg=="],
+
+    "smol-toml": ["smol-toml@1.9.1", "", {}, "sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ=="],
 
     "source-map-js": ["source-map-js@1.3.0", "", {}, "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q=="],
 

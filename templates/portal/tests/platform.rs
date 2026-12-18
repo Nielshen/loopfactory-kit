@@ -1102,8 +1102,13 @@ fn the_platform_module_stays_within_its_layer() {
     ];
     let mut offenders = BTreeMap::new();
     let mut files = 0;
-    for entry in fs::read_dir(&dir).unwrap().flatten() {
-        let text = fs::read_to_string(entry.path()).unwrap();
+    let mut pending = vec![dir.clone()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
         // Comment lines go; a line of code is checked whole, so a `//`
         // in a string (`https://`) hides nothing after it.
         let code: String = text
@@ -1112,10 +1117,11 @@ fn the_platform_module_stays_within_its_layer() {
             .collect::<Vec<_>>()
             .join("\n");
         for word in refused.iter().filter(|w| code.contains(**w)) {
-            offenders.insert(entry.file_name().to_string_lossy().into_owned(), *word);
+            let name = path.strip_prefix(&dir).unwrap().display().to_string();
+            offenders.insert(name, *word);
         }
         files += 1;
     }
-    assert_eq!(files, 5);
+    assert_eq!(files, 6);
     assert_eq!(offenders, BTreeMap::new());
 }

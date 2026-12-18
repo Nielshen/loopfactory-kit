@@ -1,4 +1,6 @@
 /target
+/artifacts
+/node_modules
 /web/dist
 /web/dist-demo
 /web/node_modules

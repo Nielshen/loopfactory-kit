@@ -4,6 +4,7 @@
     "packages/*/src",
     "codemods",
     "scripts",
-    "templates/portal/scripts"
+    "templates/portal/scripts",
+    "templates/portal/test"
   ]
 }

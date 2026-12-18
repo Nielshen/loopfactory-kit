@@ -26,6 +26,7 @@ Pre-release and optional, like every package in this kit.
 | `src/ops.ts` | the op list and `allowed(id, roles)` | everyone |
 | `src/scenarios.ts` | loading the catalogue and answering a call like a fake | tests and the fake capabilities (Bun or Node; not for the browser) |
 | `src/scan.ts` | the scan that keeps real names out of the fixtures | tests |
+| `src/fake/` | the fake capabilities: a NATS responder that answers each session from its scenario, with faults, and a login page in place of Zitadel (see below) | local runs and smoke tests of a console; never a product build |
 
 ```ts
 import { guardReply, localSubject, allowed, HEADERS } from "@loopfactory/console-protocol";
@@ -253,6 +254,41 @@ v1/scenarios/<name>/<cap>/<op>.json      {"fault": "timeout", "delayMs": 0, "exc
   spaces, passes it. A private consumer adds its own deny list through
   `LF_FIXTURE_DENY` (comma-separated); the list itself is never committed
   here.
+
+## The fake capabilities
+
+```ts
+import { startFakeCapabilities } from "@loopfactory/console-protocol/fake";
+const fake = await startFakeCapabilities({ nats: "127.0.0.1:4222", appOrigin: "http://127.0.0.1:8000" });
+```
+
+Or `bun src/fake/responder.ts --nats 127.0.0.1:4222 --app http://127.0.0.1:8000`.
+It subscribes to `lf.cap.<cap>.v1.>` for each capability and accepts the
+local and the export form of a subject. `identity.login.begin` answers an
+authorize URL on its own login page (HTTPS on 127.0.0.1:8001 with a
+self-signed certificate it makes with `openssl`, because the protocol
+allows only `https` there). The page offers each scenario's accounts
+(every sign-in its `login.complete` answers) and takes `?scenario=` and
+`?fault=<capability or op>:<timeout|none|malformed|slow>` (for the
+session's calls; the sign-in ops take none, a scenario such as
+`identity-down` fails them); it redirects to
+the app's `/auth/callback` with a one-time code. `login.complete` answers a
+fresh handle bound to that scenario, account and faults; every later call
+with it is answered from the scenario as the account's fixture session.
+
+As the real kernel would: every request passes `guardRequest` or is
+`invalid`; a session op without a handle it issued, or after the
+session's 12 h or its idle 60 min (only a call with `Lf-User-Initiated: 1`
+extends the idle time), is `unauthenticated`;
+an error carries the call's `Lf-Request-Id`; a read whose `ifRev` is
+current answers `notModified`; the fixture's own faults and delays apply.
+Fixture times move to the present (`clock: "fixture"` keeps them).
+`identity.logout` points at the page's `/logout`. `none` is sent as a
+reply with NATS status `503`, which a client reads as "no responders".
+
+It never ships: a console's build must hold none of it (the portal
+template's `test/no-fake.ts`), and the package's browser entry does not
+reach it. `src/fake/fake.test.ts` runs it against a stub NATS server.
 
 ## Using it from Rust
 

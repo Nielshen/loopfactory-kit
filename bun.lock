@@ -48,6 +48,13 @@
       "name": "@loopfactory/tokens",
       "version": "0.0.0",
     },
+    "templates/portal": {
+      "name": "portal",
+      "devDependencies": {
+        "@loopfactory/console-protocol": "workspace:*",
+        "@loopfactory/manifest": "workspace:*",
+      },
+    },
     "templates/portal/web": {
       "name": "portal-web",
       "version": "0.0.0",
@@ -611,6 +618,8 @@
     "playwright": ["playwright@1.66.0", "", { "dependencies": { "playwright-core": "1.66.0" }, "bin": { "playwright": "cli.js" } }, "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg=="],
 
     "playwright-core": ["playwright-core@1.66.0", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=="],
+
+    "portal": ["portal@workspace:templates/portal"],
 
     "portal-web": ["portal-web@workspace:templates/portal/web"],
 

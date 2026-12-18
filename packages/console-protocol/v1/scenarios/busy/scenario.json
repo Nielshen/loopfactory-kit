@@ -1,0 +1,4 @@
+{
+  "description": "The default owner with 60 apps, 400 open alerts and 100 owner tasks (500 items for Offen), and 250 deploys over five pages: windowing, performance and layout under load.",
+  "base": "default"
+}

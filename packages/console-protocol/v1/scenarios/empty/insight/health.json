@@ -1,0 +1,12 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-empty-health-1",
+        "value": {
+          "items": []
+        }
+      }
+    }
+  ]
+}

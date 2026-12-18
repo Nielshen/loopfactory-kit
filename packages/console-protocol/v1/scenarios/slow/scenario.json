@@ -1,0 +1,5 @@
+{
+  "description": "The default world, every capability answering after 2 s: skeleton timing and timeouts.",
+  "base": "default",
+  "delayMs": 2000
+}

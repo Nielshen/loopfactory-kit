@@ -1,0 +1,58 @@
+{
+  "exchanges": [
+    {
+      "request": {
+        "loginId": "fx-login-demo",
+        "code": "fx-code-mara",
+        "state": "fx-state"
+      },
+      "reply": {
+        "value": {
+          "handle": "fx-demo-mara-000001",
+          "returnTo": "/chat/offen",
+          "expiresAt": "2026-03-02T21:00:00Z",
+          "idleExpiresAt": "2026-03-02T10:00:00Z"
+        }
+      }
+    },
+    {
+      "request": {
+        "loginId": "fx-login-demo",
+        "code": "fx-code-jonas",
+        "state": "fx-state"
+      },
+      "reply": {
+        "value": {
+          "handle": "fx-demo-jonas-00001",
+          "returnTo": "/chat/offen",
+          "expiresAt": "2026-03-02T21:00:00Z",
+          "idleExpiresAt": "2026-03-02T10:00:00Z"
+        }
+      }
+    },
+    {
+      "request": {
+        "loginId": "fx-login-demo",
+        "code": "fx-code-lea",
+        "state": "fx-state"
+      },
+      "reply": {
+        "value": {
+          "handle": "fx-demo-lea-0000001",
+          "returnTo": "/chat/offen",
+          "expiresAt": "2026-03-02T21:00:00Z",
+          "idleExpiresAt": "2026-03-02T10:00:00Z"
+        }
+      }
+    },
+    {
+      "note": "Any other code.",
+      "reply": {
+        "error": {
+          "code": "unauthenticated",
+          "message": "unknown code"
+        }
+      }
+    }
+  ]
+}

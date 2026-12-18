@@ -1,0 +1,113 @@
+{
+  "exchanges": [
+    {
+      "session": "fx-demo-mara-000001",
+      "reply": {
+        "rev": "fx-demo-health-full-1",
+        "value": {
+          "items": [
+            {
+              "project": "plattform",
+              "env": "prod",
+              "health": "ok"
+            },
+            {
+              "project": "plattform",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "prod",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "pr-141",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "lk-teil",
+              "health": "warn"
+            },
+            {
+              "project": "shop",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "shop",
+              "env": "prod",
+              "health": "bad"
+            },
+            {
+              "project": "lager",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "lager",
+              "env": "prod",
+              "health": "ok"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reply": {
+        "rev": "fx-demo-health-1",
+        "value": {
+          "items": [
+            {
+              "project": "mara-b2b",
+              "env": "prod",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "pr-141",
+              "health": "ok"
+            },
+            {
+              "project": "mara-b2b",
+              "env": "lk-teil",
+              "health": "warn"
+            },
+            {
+              "project": "shop",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "shop",
+              "env": "prod",
+              "health": "bad"
+            },
+            {
+              "project": "lager",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "lager",
+              "env": "prod",
+              "health": "ok"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

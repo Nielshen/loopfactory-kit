@@ -1,0 +1,14 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "An error code outside the closed list.",
+      "reply": {
+        "error": {
+          "code": "teapot",
+          "message": "no"
+        }
+      }
+    }
+  ]
+}

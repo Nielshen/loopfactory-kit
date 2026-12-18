@@ -1,0 +1,25 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-default-notices-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-n-1",
+              "tone": "info",
+              "title": "Wartung der Plattform",
+              "detail": "Kurze Unterbrechung der Deploys möglich; laufende Apps sind nicht betroffen.",
+              "startsAt": "2026-03-05T22:00:00Z",
+              "endsAt": "2026-03-05T23:00:00Z",
+              "link": {
+                "label": "Status",
+                "url": "https://status.nordwerk.test"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

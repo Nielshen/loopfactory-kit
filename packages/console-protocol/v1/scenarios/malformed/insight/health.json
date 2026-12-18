@@ -1,0 +1,12 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "notModified that is not true.",
+      "reply": {
+        "rev": "fx-malformed-health-1",
+        "notModified": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "A new tenant: the owner of default signed in, but no apps, no deploys, no alerts and no tasks yet.",
+  "base": "default"
+}

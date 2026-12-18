@@ -1,0 +1,21 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "A read reply without rev, and an unknown health.",
+      "reply": {
+        "value": {
+          "items": [
+            {
+              "id": "shop",
+              "kind": "app",
+              "name": "Shop",
+              "health": "green",
+              "environments": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

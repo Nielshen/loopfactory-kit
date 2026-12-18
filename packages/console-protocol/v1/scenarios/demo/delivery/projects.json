@@ -1,0 +1,431 @@
+{
+  "exchanges": [
+    {
+      "session": "fx-demo-mara-000001",
+      "reply": {
+        "rev": "fx-demo-projects-full-1",
+        "value": {
+          "items": [
+            {
+              "id": "plattform",
+              "kind": "platform",
+              "name": "Loopfactory-Plattform",
+              "health": "ok",
+              "environments": [
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:83b8c5b57ff2104737746b8eb59702054b9898832a7b179cfd68f98d744a247a",
+                    "commit": "251bc5e32357b749afb46fbdcb3847ffb6868da8",
+                    "title": "Cluster prod",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T02:40:00Z",
+                  "behindDev": 2,
+                  "url": "https://flux.loop.test/prod"
+                },
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:931661c1a4833a53dd484cc06738544a838135a572971a4b33acb5fda4342ccd",
+                    "commit": "b466fcd3d763781d177b65788620e4cb711523d4",
+                    "title": "Cluster dev",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T04:00:00Z",
+                  "behindDev": 0,
+                  "url": "https://flux.loop.test/dev"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Status",
+                  "url": "https://status.loop.test"
+                }
+              ]
+            },
+            {
+              "id": "mara-b2b",
+              "kind": "app",
+              "name": "Mara B2B",
+              "health": "ok",
+              "environments": [
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:d94b27727495885e7bce3bc9f0320f14c305ffee39108b73d7a643b094666a87",
+                    "commit": "85b0f53fb13804d2778f3f8c09cbb7e88374fafa",
+                    "title": "v1.8 · Freigabe-Mail",
+                    "ref": "v1.8"
+                  },
+                  "deployedAt": "2026-03-02T02:40:00Z",
+                  "behindDev": 3,
+                  "url": "https://b2b.nordwerk.test"
+                },
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:2dfb3c71c012472cf119cfb98b4d9714e1836b2f828c2ae450fc1428893103fe",
+                    "commit": "abe8b2c068aeeb78f2d81ff659126c94b40788f7",
+                    "title": "Versandlabel als PDF",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T05:10:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.mara-b2b.loop.test"
+                },
+                {
+                  "name": "pr-141",
+                  "kind": "sandbox",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:39b53c8fa48b7817e0f869c541bc7a35ee4b4afe68159e8833e5a3c815d91bf0",
+                    "commit": "e4a5a603cd4c308474856d78cd5f81f2e988d1ad",
+                    "title": "Sammelrechnung monatlich",
+                    "ref": "feat/sammelrechnung"
+                  },
+                  "deployedAt": "2026-03-02T08:48:00Z",
+                  "behindDev": 1,
+                  "url": "https://pr-141.mara-b2b.loop.test",
+                  "expiresAt": "2026-03-02T14:00:00Z"
+                },
+                {
+                  "name": "lk-teil",
+                  "kind": "sandbox",
+                  "health": "warn",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:6672c17c5370f0ad8bb460fe12a6c66415f8212aa4796ac4147a0544dd87fb9d",
+                    "commit": "9306da13c61bba02f7792197e53a8858e91b4499",
+                    "title": "Teillieferungen",
+                    "ref": "fix/teillieferung"
+                  },
+                  "deployedAt": "2026-03-02T08:57:00Z",
+                  "behindDev": 0,
+                  "url": "https://lk-teil.mara-b2b.loop.test",
+                  "expiresAt": "2026-03-02T09:45:00Z"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Portal",
+                  "url": "https://b2b.nordwerk.test"
+                }
+              ]
+            },
+            {
+              "id": "shop",
+              "kind": "app",
+              "name": "Shop",
+              "health": "bad",
+              "environments": [
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:51ba99ae5ba9486450671027db64d2abb9eef8b3e3c9c3c3afbbaab65b4d8acc",
+                    "commit": "7d20b5b16b752e96d9364a42296eadaf84a21590",
+                    "title": "Letzter Stand von main",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T07:30:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.shop.loop.test"
+                },
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "bad",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:05c32c46352190dbc318cb35dc95d4b1eb4aa830d9b9647b31b70efa40f6b9a7",
+                    "commit": "5ec6f6914a3ad2d143cf21509367e9d41bd421be",
+                    "title": "v2.15 · Stand der letzten Freigabe",
+                    "ref": "v2.15"
+                  },
+                  "deployedAt": "2026-02-27T09:00:00Z",
+                  "behindDev": 0,
+                  "url": "https://shop.nordwerk.test"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Website",
+                  "url": "https://shop.nordwerk.test"
+                }
+              ]
+            },
+            {
+              "id": "lager",
+              "kind": "app",
+              "name": "Lager",
+              "health": "ok",
+              "environments": [
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:cb0c69002d5c4bcccfa91baf20830ebbc7d6f757ae29e68001d11974cab98765",
+                    "commit": "dafcf37eb03a40d4d6f234f8a9aef3f3eb9d0cb9",
+                    "title": "Letzter Stand von main",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T07:30:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.lager.loop.test"
+                },
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:b186ecf45d84578122aa536d4fd8f1d691619078197311859b970232908d22ac",
+                    "commit": "0bc597d3cbbc3db055ab0d6499454e61be84083c",
+                    "title": "v0.9 · Stand der letzten Freigabe",
+                    "ref": "v0.9"
+                  },
+                  "deployedAt": "2026-02-27T09:00:00Z",
+                  "behindDev": 1,
+                  "url": "https://lager.nordwerk.test"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Portal",
+                  "url": "https://lieferanten.nordwerk.test"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reply": {
+        "rev": "fx-demo-projects-1",
+        "value": {
+          "items": [
+            {
+              "id": "mara-b2b",
+              "kind": "app",
+              "name": "Mara B2B",
+              "health": "ok",
+              "environments": [
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:d94b27727495885e7bce3bc9f0320f14c305ffee39108b73d7a643b094666a87",
+                    "commit": "85b0f53fb13804d2778f3f8c09cbb7e88374fafa",
+                    "title": "v1.8 · Freigabe-Mail",
+                    "ref": "v1.8"
+                  },
+                  "deployedAt": "2026-03-02T02:40:00Z",
+                  "behindDev": 3,
+                  "url": "https://b2b.nordwerk.test"
+                },
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:2dfb3c71c012472cf119cfb98b4d9714e1836b2f828c2ae450fc1428893103fe",
+                    "commit": "abe8b2c068aeeb78f2d81ff659126c94b40788f7",
+                    "title": "Versandlabel als PDF",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T05:10:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.mara-b2b.loop.test"
+                },
+                {
+                  "name": "pr-141",
+                  "kind": "sandbox",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:39b53c8fa48b7817e0f869c541bc7a35ee4b4afe68159e8833e5a3c815d91bf0",
+                    "commit": "e4a5a603cd4c308474856d78cd5f81f2e988d1ad",
+                    "title": "Sammelrechnung monatlich",
+                    "ref": "feat/sammelrechnung"
+                  },
+                  "deployedAt": "2026-03-02T08:48:00Z",
+                  "behindDev": 1,
+                  "url": "https://pr-141.mara-b2b.loop.test",
+                  "expiresAt": "2026-03-02T14:00:00Z"
+                },
+                {
+                  "name": "lk-teil",
+                  "kind": "sandbox",
+                  "health": "warn",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:6672c17c5370f0ad8bb460fe12a6c66415f8212aa4796ac4147a0544dd87fb9d",
+                    "commit": "9306da13c61bba02f7792197e53a8858e91b4499",
+                    "title": "Teillieferungen",
+                    "ref": "fix/teillieferung"
+                  },
+                  "deployedAt": "2026-03-02T08:57:00Z",
+                  "behindDev": 0,
+                  "url": "https://lk-teil.mara-b2b.loop.test",
+                  "expiresAt": "2026-03-02T09:45:00Z"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Portal",
+                  "url": "https://b2b.nordwerk.test"
+                }
+              ]
+            },
+            {
+              "id": "shop",
+              "kind": "app",
+              "name": "Shop",
+              "health": "bad",
+              "environments": [
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:51ba99ae5ba9486450671027db64d2abb9eef8b3e3c9c3c3afbbaab65b4d8acc",
+                    "commit": "7d20b5b16b752e96d9364a42296eadaf84a21590",
+                    "title": "Letzter Stand von main",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T07:30:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.shop.loop.test"
+                },
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "bad",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:05c32c46352190dbc318cb35dc95d4b1eb4aa830d9b9647b31b70efa40f6b9a7",
+                    "commit": "5ec6f6914a3ad2d143cf21509367e9d41bd421be",
+                    "title": "v2.15 · Stand der letzten Freigabe",
+                    "ref": "v2.15"
+                  },
+                  "deployedAt": "2026-02-27T09:00:00Z",
+                  "behindDev": 0,
+                  "url": "https://shop.nordwerk.test"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Website",
+                  "url": "https://shop.nordwerk.test"
+                }
+              ]
+            },
+            {
+              "id": "lager",
+              "kind": "app",
+              "name": "Lager",
+              "health": "ok",
+              "environments": [
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:cb0c69002d5c4bcccfa91baf20830ebbc7d6f757ae29e68001d11974cab98765",
+                    "commit": "dafcf37eb03a40d4d6f234f8a9aef3f3eb9d0cb9",
+                    "title": "Letzter Stand von main",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T07:30:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.lager.loop.test"
+                },
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:b186ecf45d84578122aa536d4fd8f1d691619078197311859b970232908d22ac",
+                    "commit": "0bc597d3cbbc3db055ab0d6499454e61be84083c",
+                    "title": "v0.9 · Stand der letzten Freigabe",
+                    "ref": "v0.9"
+                  },
+                  "deployedAt": "2026-02-27T09:00:00Z",
+                  "behindDev": 1,
+                  "url": "https://lager.nordwerk.test"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Portal",
+                  "url": "https://lieferanten.nordwerk.test"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

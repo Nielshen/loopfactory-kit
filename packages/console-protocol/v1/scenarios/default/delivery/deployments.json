@@ -1,0 +1,331 @@
+{
+  "exchanges": [
+    {
+      "request": {
+        "after": "fx-deploys-2"
+      },
+      "reply": {
+        "rev": "fx-default-deploys-p2-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-d-03",
+              "project": "lager",
+              "env": "dev",
+              "at": "2026-03-02T04:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:a7d3f696bb8e622bdf28d1fd7b315297692e6733643fd92c2c24e52033acdc64",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-02",
+              "project": "shop",
+              "env": "prod",
+              "at": "2026-03-01T07:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:7df023da6f57e2710d1d1e7bb4657282300b17e53e81934a8e5f76e2db3cb486",
+                "commit": "b7a940b92bb398cf3be20baea9acec2479e7fe73",
+                "title": "Gutscheine im Checkout",
+                "ref": "v2.15"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            },
+            {
+              "id": "fx-d-01",
+              "project": "lager",
+              "env": "prod",
+              "at": "2026-02-27T09:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:7e875a70efc7d6a19b3504e92b15cf3f86f9881f757d020bb96ad081b8df5ff0",
+                "commit": "a1df2f4ae31b2f6d0568ddb3f7b0ec23466f2364",
+                "title": "Inventur-Export",
+                "ref": "v0.9"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "shop"
+      },
+      "reply": {
+        "rev": "fx-default-deploys-shop-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-d-06",
+              "project": "shop",
+              "env": "dev",
+              "at": "2026-03-02T07:25:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:c53043531e79f40dbbcafb6b31a7a49c195b9503e647a40f443047ea6bbc8a9e",
+                "commit": "2154923c8473a1b183f91cbb600e799205b408bb",
+                "title": "Versandkosten nach Gewicht",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-05",
+              "project": "shop",
+              "env": "dev",
+              "at": "2026-03-02T06:40:00Z",
+              "outcome": "failed",
+              "version": {
+                "digest": "sha256:dbcf3ff5ea8f541b6a2cf9b0cc948bc8127351991a5026bcbc3415c793f2688c",
+                "commit": "be61e7c3b8a9b9e36d976465cbb92263d779603f",
+                "title": "Versandkosten nach Gewicht (1)",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-02",
+              "project": "shop",
+              "env": "prod",
+              "at": "2026-03-01T07:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:7df023da6f57e2710d1d1e7bb4657282300b17e53e81934a8e5f76e2db3cb486",
+                "commit": "b7a940b92bb398cf3be20baea9acec2479e7fe73",
+                "title": "Gutscheine im Checkout",
+                "ref": "v2.15"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "lager"
+      },
+      "reply": {
+        "rev": "fx-default-deploys-lager-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-d-03",
+              "project": "lager",
+              "env": "dev",
+              "at": "2026-03-02T04:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:a7d3f696bb8e622bdf28d1fd7b315297692e6733643fd92c2c24e52033acdc64",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-01",
+              "project": "lager",
+              "env": "prod",
+              "at": "2026-02-27T09:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:7e875a70efc7d6a19b3504e92b15cf3f86f9881f757d020bb96ad081b8df5ff0",
+                "commit": "a1df2f4ae31b2f6d0568ddb3f7b0ec23466f2364",
+                "title": "Inventur-Export",
+                "ref": "v0.9"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "b2b"
+      },
+      "reply": {
+        "rev": "fx-default-deploys-b2b-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-d-08",
+              "project": "b2b",
+              "env": "pr-141",
+              "at": "2026-03-02T08:56:00Z",
+              "outcome": "progressing",
+              "version": {
+                "digest": "sha256:1ff914199b0828c6f55adf20dddcfc187d6cd4d5edae8b4ec38cff825a94d346",
+                "commit": "221b23c254dcb1a06e7c88eb13156c1a7d5d7645",
+                "title": "Sammelrechnung monatlich",
+                "ref": "feat/sammelrechnung"
+              },
+              "by": {
+                "id": "a-dev",
+                "name": "dev-agent"
+              }
+            },
+            {
+              "id": "fx-d-07",
+              "project": "b2b",
+              "env": "prod",
+              "at": "2026-03-02T08:10:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:55ec27e0f05e38c4a1760708d996066fc8ce6ec139bf940883215feaac46aef1",
+                "commit": "2b486825afe283d2a5d7ae099fa2b152e74e5f7e",
+                "title": "Freigabe-Mail",
+                "ref": "v1.8"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-04",
+              "project": "b2b",
+              "env": "dev",
+              "at": "2026-03-02T05:10:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:f73f184824f3b10414d1ba63e41b5113404c898e9928e4e7f7818ff67265d4d4",
+                "commit": "07081e855494630ed725241b3bfe260922775133",
+                "title": "Versandlabel als PDF",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "All projects, first page.",
+      "reply": {
+        "rev": "fx-default-deploys-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-d-08",
+              "project": "b2b",
+              "env": "pr-141",
+              "at": "2026-03-02T08:56:00Z",
+              "outcome": "progressing",
+              "version": {
+                "digest": "sha256:1ff914199b0828c6f55adf20dddcfc187d6cd4d5edae8b4ec38cff825a94d346",
+                "commit": "221b23c254dcb1a06e7c88eb13156c1a7d5d7645",
+                "title": "Sammelrechnung monatlich",
+                "ref": "feat/sammelrechnung"
+              },
+              "by": {
+                "id": "a-dev",
+                "name": "dev-agent"
+              }
+            },
+            {
+              "id": "fx-d-07",
+              "project": "b2b",
+              "env": "prod",
+              "at": "2026-03-02T08:10:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:55ec27e0f05e38c4a1760708d996066fc8ce6ec139bf940883215feaac46aef1",
+                "commit": "2b486825afe283d2a5d7ae099fa2b152e74e5f7e",
+                "title": "Freigabe-Mail",
+                "ref": "v1.8"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-06",
+              "project": "shop",
+              "env": "dev",
+              "at": "2026-03-02T07:25:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:c53043531e79f40dbbcafb6b31a7a49c195b9503e647a40f443047ea6bbc8a9e",
+                "commit": "2154923c8473a1b183f91cbb600e799205b408bb",
+                "title": "Versandkosten nach Gewicht",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-05",
+              "project": "shop",
+              "env": "dev",
+              "at": "2026-03-02T06:40:00Z",
+              "outcome": "failed",
+              "version": {
+                "digest": "sha256:dbcf3ff5ea8f541b6a2cf9b0cc948bc8127351991a5026bcbc3415c793f2688c",
+                "commit": "be61e7c3b8a9b9e36d976465cbb92263d779603f",
+                "title": "Versandkosten nach Gewicht (1)",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-d-04",
+              "project": "b2b",
+              "env": "dev",
+              "at": "2026-03-02T05:10:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:f73f184824f3b10414d1ba63e41b5113404c898e9928e4e7f7818ff67265d4d4",
+                "commit": "07081e855494630ed725241b3bfe260922775133",
+                "title": "Versandlabel als PDF",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ],
+          "nextCursor": "fx-deploys-2"
+        }
+      }
+    }
+  ]
+}

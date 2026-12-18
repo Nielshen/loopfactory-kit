@@ -1,0 +1,18 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "rev is a number; environments is not an array.",
+      "reply": {
+        "rev": 7,
+        "value": {
+          "id": "shop",
+          "kind": "app",
+          "name": "Shop",
+          "health": "ok",
+          "environments": "none"
+        }
+      }
+    }
+  ]
+}

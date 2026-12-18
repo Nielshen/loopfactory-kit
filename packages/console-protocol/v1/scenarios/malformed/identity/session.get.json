@@ -1,0 +1,104 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "An unknown role, and pollMs as a string.",
+      "session": "fx-malformed-broken-01",
+      "reply": {
+        "value": {
+          "user": {
+            "id": "u-mara",
+            "name": "Mara Lindqvist",
+            "loginName": "mara@nordwerk.test"
+          },
+          "organisation": {
+            "id": "nordwerk",
+            "name": "Nordwerk"
+          },
+          "roles": [
+            "superuser"
+          ],
+          "features": [
+            "chat",
+            "offen",
+            "projects",
+            "monitoring"
+          ],
+          "permissions": [
+            "identity.session.get",
+            "identity.logout",
+            "delivery.projects",
+            "delivery.project",
+            "delivery.deployments",
+            "delivery.notices",
+            "insight.monitoring",
+            "insight.alerts",
+            "insight.tasks",
+            "insight.health",
+            "console.chat.read",
+            "console.chat.send",
+            "console.chat.export",
+            "console.offen.act"
+          ],
+          "authenticatedAt": "2026-03-02T08:30:00Z",
+          "expiresAt": "2026-03-02T20:30:00Z",
+          "idleExpiresAt": "2026-03-02T10:00:00Z",
+          "pollMs": "4000"
+        }
+      }
+    },
+    {
+      "session": "fx-default-owner-0001",
+      "reply": {
+        "value": {
+          "user": {
+            "id": "u-mara",
+            "name": "Mara Lindqvist",
+            "loginName": "mara@nordwerk.test"
+          },
+          "organisation": {
+            "id": "nordwerk",
+            "name": "Nordwerk"
+          },
+          "roles": [
+            "owner"
+          ],
+          "features": [
+            "chat",
+            "offen",
+            "projects",
+            "monitoring"
+          ],
+          "permissions": [
+            "identity.session.get",
+            "identity.logout",
+            "delivery.projects",
+            "delivery.project",
+            "delivery.deployments",
+            "delivery.notices",
+            "insight.monitoring",
+            "insight.alerts",
+            "insight.tasks",
+            "insight.health",
+            "console.chat.read",
+            "console.chat.send",
+            "console.chat.export",
+            "console.offen.act"
+          ],
+          "authenticatedAt": "2026-03-02T08:30:00Z",
+          "expiresAt": "2026-03-02T20:30:00Z",
+          "idleExpiresAt": "2026-03-02T10:00:00Z",
+          "pollMs": 4000
+        }
+      }
+    },
+    {
+      "reply": {
+        "error": {
+          "code": "unauthenticated",
+          "message": "no valid session"
+        }
+      }
+    }
+  ]
+}

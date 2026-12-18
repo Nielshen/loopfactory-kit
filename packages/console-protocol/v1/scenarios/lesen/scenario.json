@@ -1,0 +1,4 @@
+{
+  "description": "The default world, signed in as a reader (Lesen): owner tasks are forbidden, everything else reads as in default.",
+  "base": "default"
+}

@@ -1,0 +1,12 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-empty-deploys-1",
+        "value": {
+          "items": []
+        }
+      }
+    }
+  ]
+}

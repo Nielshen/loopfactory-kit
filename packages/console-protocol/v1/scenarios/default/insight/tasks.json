@@ -1,0 +1,29 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-default-tasks-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-t-1",
+              "kind": "secret-rotation-due",
+              "title": "API-Schlüssel des Zahlungsanbieters erneuern",
+              "steps": [
+                "Beim Zahlungsanbieter einen neuen Schlüssel anlegen.",
+                "Den neuen Wert auf der Bestätigungsseite der Plattform eingeben.",
+                "Den alten Schlüssel beim Anbieter löschen, sobald die Prüfung grün ist."
+              ],
+              "due": "2026-03-07T09:00:00Z",
+              "project": "shop",
+              "link": {
+                "label": "Zahlungsanbieter",
+                "url": "https://dashboard.payments.example/keys"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

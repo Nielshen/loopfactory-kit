@@ -1,0 +1,21 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "endSessionUrl is a script URL.",
+      "session": "fx-malformed-broken-01",
+      "reply": {
+        "value": {
+          "endSessionUrl": "javascript:alert(1)"
+        }
+      }
+    },
+    {
+      "reply": {
+        "value": {
+          "endSessionUrl": "https://login.nordwerk.test/oidc/v1/end_session"
+        }
+      }
+    }
+  ]
+}

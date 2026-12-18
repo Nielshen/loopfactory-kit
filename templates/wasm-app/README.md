@@ -3,7 +3,7 @@
 A Rust component (`wasm32-wasip2`, WASI P3 where wasmCloud 2.14 has it)
 that serves its embedded React frontend and a small JSON API over
 `wasi:http`. It reads config through `wasi:config`, and does one NATS
-request/reply and one key-value get/put through `wasmcloud:nats`.
+request/reply and key-value get, put and create through `wasmcloud:nats`.
 
 The app code never imports vendor WIT. It is written against small
 traits in `src/kit/`; `src/host.rs` implements them on wasmCloud and is
@@ -29,6 +29,7 @@ the only module that sees the bindings. Another host needs only another
 |---|---|
 | `GET /api/hello` | config key `greeting` |
 | `GET`, `PUT /api/notes/{id}` | the key-value bucket `notes` |
+| `POST /api/notes/{id}` | the same bucket, with `create`: `201` for a new note, `409` if it exists |
 | `POST /api/greet` | a request to the app `greeter` on `greeter.greet`, 2 s timeout |
 | anything else | the frontend; `index.html` for a path without a file extension |
 
@@ -75,7 +76,7 @@ receiving end of a `futures::channel::oneshot`, which is `Send`; the
 traits stay as they are.
 
 `templates/portal/src/kit/` holds a copy of `mod.rs` and `fake.rs`;
-change both together.
+change both together (`scripts/templates.test.ts` fails if they differ).
 
 ## Build and test
 

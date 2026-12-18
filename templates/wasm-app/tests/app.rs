@@ -82,6 +82,22 @@ fn a_note_round_trips_through_the_bucket() {
 }
 
 #[test]
+fn post_creates_a_note_only_once() {
+    let host = host();
+    let post = |text: &str| {
+        Request::new(Method::Post, "/api/notes/once").with_body(json!({ "text": text }).to_string())
+    };
+    let first = call(&host, post("first"));
+    assert_eq!(first.status, 201);
+    assert_eq!(json_body(&first), json!({ "id": "once", "text": "first" }));
+    let second = call(&host, post("second"));
+    assert_eq!(second.status, 409);
+    assert_eq!(json_body(&second)["error"]["code"], "exists");
+    let res = call(&host, Request::new(Method::Get, "/api/notes/once"));
+    assert_eq!(json_body(&res)["text"], "first");
+}
+
+#[test]
 fn a_missing_note_is_404() {
     let res = call(&host(), Request::new(Method::Get, "/api/notes/nope"));
     assert_eq!(res.status, 404);

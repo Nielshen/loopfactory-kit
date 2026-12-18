@@ -239,12 +239,18 @@ impl Kv for NatsKv {
         Ok(())
     }
 
+    /// wasmCloud reports a key that exists as a `jetstream` error, not as
+    /// `revision-mismatch`; a re-read tells the two apart.
     async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
         let bucket = self.open().await?;
-        bucket
-            .create(key.to_string(), value)
-            .await
-            .map_err(kit_error)
+        match bucket.create(key.to_string(), value).await {
+            Ok(revision) => Ok(revision),
+            Err(NatsError::Jetstream(why)) => match bucket.get(key.to_string()).await {
+                Ok(entry) => Err(KitError::RevisionMismatch(entry.revision)),
+                Err(_) => Err(kit_error(NatsError::Jetstream(why))),
+            },
+            Err(e) => Err(kit_error(e)),
+        }
     }
 
     async fn update(

@@ -1,9 +1,12 @@
 //! Thin adapters between the app and its host.
 //!
 //! The app is written against these traits and plain types, never against
-//! a vendor's WIT. `crate::host` implements the ones its world imports on
-//! wasmCloud (`wasi:config`, `wasmcloud:nats`); `kit::fake` implements them
-//! in memory for tests. Another host needs only another implementation.
+//! a vendor's WIT. `crate::host` implements a trait once the component's
+//! world imports what it needs: in `templates/wasm-app` all of them, on
+//! `wasi:config` and `wasmcloud:nats`; in `templates/portal` none yet.
+//! `kit::fake` implements them in memory for tests. Another host needs only
+//! another implementation. This file and `fake.rs` are the same in both
+//! templates; a test in the kit compares them.
 //!
 //! **The `Send` shape.** Every trait is `Send + Sync + 'static`, and every
 //! async method is written `fn …(&self, …) -> impl Future<Output = …> + Send`.
@@ -34,7 +37,8 @@ pub enum KitError {
     /// Nobody listens on the subject.
     NoResponders,
     /// A conditional write lost: the key is at another revision now, the
-    /// one carried here (0: the key does not exist). Re-read and retry.
+    /// one carried here. That is 0 if the key was never written, and the
+    /// delete's revision after a delete. Re-read and retry.
     RevisionMismatch(u64),
     /// The connection is down or the host failed.
     Unavailable(String),
@@ -102,16 +106,18 @@ pub trait Kv: Send + Sync + 'static {
     /// Writes `value`, whatever the key holds. Last write wins.
     fn put(&self, key: &str, value: Vec<u8>) -> impl Future<Output = Result<(), KitError>> + Send;
 
-    /// Writes `value` only if `key` does not exist; returns the new
-    /// revision. `RevisionMismatch` if it does.
+    /// Writes `value` only if `key` does not exist or was deleted; returns
+    /// the new revision. `RevisionMismatch` with the current one if it
+    /// exists.
     fn create(
         &self,
         key: &str,
         value: Vec<u8>,
     ) -> impl Future<Output = Result<u64, KitError>> + Send;
 
-    /// Writes `value` only if `key` is still at `expected_revision`; returns
-    /// the new revision. `RevisionMismatch` with the current one if not.
+    /// Writes `value` only if `key` is still at `expected_revision` (0: never
+    /// written); returns the new revision. `RevisionMismatch` with the
+    /// current one if not.
     fn update(
         &self,
         key: &str,

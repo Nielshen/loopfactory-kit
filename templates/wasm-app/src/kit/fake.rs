@@ -118,16 +118,35 @@ pub struct KvCall {
 /// The buckets of one [`FakeHost`], shared by every handle it gives out.
 #[derive(Debug, Default)]
 struct KvState {
-    entries: BTreeMap<(String, String), Entry>,
+    slots: BTreeMap<(String, String), Slot>,
     /// The last revision of each bucket: like NATS, one counter per bucket.
     revisions: BTreeMap<String, u64>,
     failures: VecDeque<KitError>,
     calls: Vec<KvCall>,
 }
 
+/// The last write to a key. A delete leaves a tombstone, as in NATS: the
+/// key reads as absent, but its revision is the delete's.
+#[derive(Debug)]
+struct Slot {
+    value: Option<Vec<u8>>,
+    revision: u64,
+}
+
 impl KvState {
+    /// The key's revision: 0 if it was never written, the delete's after
+    /// a delete.
     fn revision(&self, at: &(String, String)) -> u64 {
-        self.entries.get(at).map_or(0, |entry| entry.revision)
+        self.slots.get(at).map_or(0, |slot| slot.revision)
+    }
+
+    /// The key's value and revision, `None` if absent or deleted.
+    fn live(&self, at: &(String, String)) -> Option<Entry> {
+        let slot = self.slots.get(at)?;
+        Some(Entry {
+            value: slot.value.clone()?,
+            revision: slot.revision,
+        })
     }
 
     fn next_revision(&mut self, bucket: &str) -> u64 {
@@ -136,9 +155,10 @@ impl KvState {
         *last
     }
 
-    fn write(&mut self, at: (String, String), value: Vec<u8>) -> u64 {
+    /// Writes a value, or with `None` a tombstone; returns its revision.
+    fn write(&mut self, at: (String, String), value: Option<Vec<u8>>) -> u64 {
         let revision = self.next_revision(&at.0);
-        self.entries.insert(at, Entry { value, revision });
+        self.slots.insert(at, Slot { value, revision });
         revision
     }
 }
@@ -182,27 +202,26 @@ impl FakeKv {
 impl Kv for FakeKv {
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KitError> {
         self.call(KvOp::Get, key, |state, at| {
-            Ok(state.entries.get(&at).map(|entry| entry.value.clone()))
+            Ok(state.live(&at).map(|entry| entry.value))
         })
     }
 
     async fn get_revision(&self, key: &str) -> Result<Option<Entry>, KitError> {
-        self.call(KvOp::GetRevision, key, |state, at| {
-            Ok(state.entries.get(&at).cloned())
-        })
+        self.call(KvOp::GetRevision, key, |state, at| Ok(state.live(&at)))
     }
 
     async fn put(&self, key: &str, value: Vec<u8>) -> Result<(), KitError> {
         self.call(KvOp::Put, key, |state, at| {
-            state.write(at, value);
+            state.write(at, Some(value));
             Ok(())
         })
     }
 
     async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
-        self.call(KvOp::Create, key, |state, at| match state.revision(&at) {
-            0 => Ok(state.write(at, value)),
-            current => Err(KitError::RevisionMismatch(current)),
+        // As NATS does: a deleted key can be created again.
+        self.call(KvOp::Create, key, |state, at| match state.live(&at) {
+            None => Ok(state.write(at, Some(value))),
+            Some(entry) => Err(KitError::RevisionMismatch(entry.revision)),
         })
     }
 
@@ -214,16 +233,14 @@ impl Kv for FakeKv {
     ) -> Result<u64, KitError> {
         let op = KvOp::Update { expected_revision };
         self.call(op, key, |state, at| match state.revision(&at) {
-            current if current == expected_revision => Ok(state.write(at, value)),
+            current if current == expected_revision => Ok(state.write(at, Some(value))),
             current => Err(KitError::RevisionMismatch(current)),
         })
     }
 
     async fn delete(&self, key: &str) -> Result<(), KitError> {
         self.call(KvOp::Delete, key, |state, at| {
-            // A delete is a write in NATS too: it moves the bucket on.
-            state.next_revision(&at.0);
-            state.entries.remove(&at);
+            state.write(at, None);
             Ok(())
         })
     }
@@ -264,10 +281,7 @@ impl FakeHost {
 
     /// What the app stored under `key` in `bucket`, with its revision.
     pub fn kv_entry(&self, bucket: &str, key: &str) -> Option<Entry> {
-        lock(&self.kv)
-            .entries
-            .get(&(bucket.to_string(), key.to_string()))
-            .cloned()
+        lock(&self.kv).live(&(bucket.to_string(), key.to_string()))
     }
 
     /// The key-value calls so far, of every bucket, oldest first.
@@ -406,7 +420,10 @@ mod tests {
                 .collect();
             writers
                 .into_iter()
-                .map(|w| w.join().unwrap_or(Err(KitError::Timeout)))
+                .map(|w| {
+                    w.join()
+                        .unwrap_or_else(|_| Err(KitError::Unavailable("writer panicked".into())))
+                })
                 .collect()
         });
         assert!(lost.iter().all(Result::is_ok), "{lost:?}");
@@ -437,6 +454,24 @@ mod tests {
         assert_eq!(block_on(kv.get_revision("k")), Ok(None));
         assert_eq!(block_on(kv.create("k", b"again".to_vec())), Ok(5));
         assert_eq!(block_on(kv.delete("never-written")), Ok(()));
+    }
+
+    #[test]
+    fn a_delete_leaves_a_tombstone_at_its_revision() {
+        let host = FakeHost::new().bucket(BUCKET);
+        let kv = host.kv(BUCKET);
+        assert_eq!(block_on(kv.create("k", b"x".to_vec())), Ok(1));
+        assert_eq!(block_on(kv.delete("k")), Ok(()));
+        assert_eq!(block_on(kv.get_revision("k")), Ok(None));
+        assert_eq!(host.kv_entry(BUCKET, "k"), None);
+        // As on NATS: expecting "never written" is a mismatch carrying the
+        // delete's revision, and the delete's revision is a match.
+        assert_eq!(
+            block_on(kv.update("k", b"y".to_vec(), 0)),
+            Err(KitError::RevisionMismatch(2))
+        );
+        assert_eq!(block_on(kv.update("k", b"y".to_vec(), 2)), Ok(3));
+        assert_eq!(host.kv_value(BUCKET, "k"), Some(b"y".to_vec()));
     }
 
     #[test]
@@ -509,11 +544,7 @@ mod tests {
             scope
                 .spawn(|| {
                     let _held = lock(&host.kv);
-                    let poison = true;
-                    #[expect(clippy::panic, reason = "poisons the lock on purpose")]
-                    if poison {
-                        panic!("poison the lock")
-                    }
+                    std::panic::resume_unwind(Box::new("poison the lock"))
                 })
                 .join()
                 .is_err()

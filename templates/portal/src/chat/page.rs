@@ -4,7 +4,7 @@
 //! The record is the domain's [`Window`] of [`Entry`]s, in JSON:
 //!
 //! ```json
-//! { "v": 1, "last": 812, "droppedThrough": 612, "droppedStreamSeq": 4410,
+//! { "v": 1, "last": 812, "droppedThrough": 612, "droppedKeys": ["01J…", …],
 //!   "items": [ { "seq": 613, "streamSeq": 4411, "replies": 0, "message": { … } } ] }
 //! ```
 //!
@@ -59,10 +59,6 @@ impl Keyed for Entry {
     fn key(&self) -> &str {
         self.message.id.as_str()
     }
-
-    fn stream_seq(&self) -> u64 {
-        self.stream_seq
-    }
 }
 
 /// One item of the stored record.
@@ -85,7 +81,7 @@ struct Record<M> {
     #[serde(default)]
     dropped_through: u64,
     #[serde(default)]
-    dropped_stream_seq: u64,
+    dropped_keys: Vec<String>,
     items: Vec<Item<M>>,
 }
 
@@ -112,7 +108,7 @@ pub fn decode(bytes: &[u8]) -> Result<Window<Entry>, ChatError> {
         items,
         last: record.last,
         dropped_through: record.dropped_through,
-        dropped_stream_seq: record.dropped_stream_seq,
+        dropped_keys: record.dropped_keys,
     }))
 }
 
@@ -122,7 +118,7 @@ pub fn encode(window: &Window<Entry>) -> Result<Vec<u8>, ChatError> {
         v: FORMAT,
         last: window.last(),
         dropped_through: window.dropped_through(),
-        dropped_stream_seq: window.dropped_stream_seq(),
+        dropped_keys: window.dropped_keys().map(str::to_owned).collect(),
         items: window
             .items()
             .iter()
@@ -229,7 +225,7 @@ mod tests {
         let bytes = encode(&window).unwrap();
         assert_eq!(decode(&bytes).unwrap(), window);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.starts_with(r#"{"v":1,"last":2,"droppedThrough":1,"droppedStreamSeq":4,"items":[{"seq":2,"streamSeq":9,"replies":0,"message":{"id":"m2""#), "{text}");
+        assert!(text.starts_with(r#"{"v":1,"last":2,"droppedThrough":1,"droppedKeys":["m1"],"items":[{"seq":2,"streamSeq":9,"replies":0,"message":{"id":"m2""#), "{text}");
     }
 
     #[test]

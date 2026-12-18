@@ -14,7 +14,7 @@ build:
 # nothing answers on the capability subjects: a call fails as `no
 # responders` until the fake capabilities run. The chat needs the stream
 # and the bucket made once (the `nats` CLI):
-#   nats stream add chat --subjects 'chat.*.msg' --storage file --defaults --allow-direct --dupe-window 2m
+#   nats stream add chat --subjects 'chat.*.*.msg' --storage file --defaults --allow-direct --dupe-window 2m
 #   nats kv add chat-state
 dev:
   plugins:

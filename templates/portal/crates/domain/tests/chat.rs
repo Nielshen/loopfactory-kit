@@ -6,16 +6,12 @@ use proptest::prelude::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct M {
     key: String,
-    stream_seq: u64,
     size: usize,
 }
 
 impl Keyed for M {
     fn key(&self) -> &str {
         &self.key
-    }
-    fn stream_seq(&self) -> u64 {
-        self.stream_seq
     }
 }
 
@@ -25,18 +21,14 @@ fn step() -> impl Strategy<Value = (u8, usize, usize, usize)> {
     (0u8..40, 1usize..50, 1usize..30, 10usize..400)
 }
 
-/// The window after `steps`, as the store builds it: a key it holds is
-/// not added again.
+/// The window after `steps`, as the store builds it: a key it holds, or
+/// let go of, is not added again.
 fn replay(steps: &[(u8, usize, usize, usize)]) -> Window<M> {
     let mut window = Window::default();
-    for (stream_seq, &(key, size, max_items, max_bytes)) in (1u64..).zip(steps) {
+    for &(key, size, max_items, max_bytes) in steps {
         let key = format!("k{key}");
-        if window.admit(&key, stream_seq, false) == Admission::Join {
-            window.push(M {
-                key,
-                stream_seq,
-                size,
-            });
+        if window.admit(&key) == Admission::Join {
+            window.push(M { key, size });
             window.trim(max_items, max_bytes, |m| m.size);
         }
     }
@@ -82,6 +74,9 @@ proptest! {
         let all = keys.len();
         keys.dedup();
         prop_assert_eq!(keys.len(), all);
+        for dropped in window.dropped_keys() {
+            prop_assert!(window.find(dropped).is_none(), "{dropped} is both kept and dropped");
+        }
     }
 
     /// Read forward from any cursor, page by page, a reader gets every

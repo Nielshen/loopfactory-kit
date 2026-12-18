@@ -11,6 +11,8 @@
 //! never jumps over a message that joins later, and "how many after my
 //! cursor" is a subtraction.
 
+use std::collections::{HashSet, VecDeque};
+
 /// The most messages a channel's window keeps.
 pub const WINDOW_MESSAGES: usize = 200;
 
@@ -24,6 +26,10 @@ pub const MESSAGE_MAX_BYTES: usize = 64 * 1024;
 /// least the newest one.
 pub const WINDOW_MAX_BYTES: usize = 512 * 1024;
 
+/// How many message ids of messages it let go of a window remembers, so
+/// that a retry of one of them does not post it again.
+pub const DROPPED_KEYS: usize = 200;
+
 /// Messages one user may send per [`SEND_WINDOW_MS`].
 pub const SENDS_PER_WINDOW: usize = 30;
 
@@ -34,8 +40,6 @@ pub const SEND_WINDOW_MS: u64 = 60_000;
 pub trait Keyed {
     /// The client's message id: one send, however often retried.
     fn key(&self) -> &str;
-    /// The stream sequence it was published at.
-    fn stream_seq(&self) -> u64;
 }
 
 /// A message at its position in its channel.
@@ -55,9 +59,8 @@ pub enum Admission {
     Present(u64),
     /// It joins at the next position.
     Join,
-    /// The stream knew it already, the window does not, and the window let
-    /// go of newer messages: it was in the window once and aged out. It
-    /// must not come back.
+    /// It was in the window once and the window let it go: it must not
+    /// come back.
     AgedOut,
 }
 
@@ -70,7 +73,7 @@ pub struct Window<T> {
     items: Vec<Placed<T>>,
     last: u64,
     dropped_through: u64,
-    dropped_stream_seq: u64,
+    dropped_keys: VecDeque<String>,
 }
 
 impl<T> Default for Window<T> {
@@ -79,7 +82,7 @@ impl<T> Default for Window<T> {
             items: Vec::new(),
             last: 0,
             dropped_through: 0,
-            dropped_stream_seq: 0,
+            dropped_keys: VecDeque::new(),
         }
     }
 }
@@ -93,8 +96,9 @@ pub struct WindowParts<T> {
     pub last: u64,
     /// The newest position the window let go of; 0 for none.
     pub dropped_through: u64,
-    /// The newest stream sequence the window let go of; 0 for none.
-    pub dropped_stream_seq: u64,
+    /// The ids of the newest messages the window let go of, oldest
+    /// first, at most [`DROPPED_KEYS`].
+    pub dropped_keys: Vec<String>,
 }
 
 /// A part of a window, as a page of the API.
@@ -122,24 +126,24 @@ impl<T: Keyed> Window<T> {
             mut items,
             last,
             dropped_through,
-            dropped_stream_seq,
+            dropped_keys,
         } = parts;
         items.sort_by_key(|placed| placed.seq);
+        let mut seqs = HashSet::with_capacity(items.len());
+        let mut keys: HashSet<String> = HashSet::with_capacity(items.len());
         let mut kept: Vec<Placed<T>> = Vec::with_capacity(items.len());
         for placed in items {
-            let taken = kept
-                .iter()
-                .any(|k| k.seq == placed.seq || k.item.key() == placed.item.key());
-            if !taken {
+            if seqs.insert(placed.seq) && keys.insert(placed.item.key().to_string()) {
                 kept.push(placed);
             }
         }
         let newest = kept.last().map_or(0, |placed| placed.seq);
+        let skip = dropped_keys.len().saturating_sub(DROPPED_KEYS);
         Self {
             items: kept,
             last: last.max(newest).max(dropped_through),
             dropped_through,
-            dropped_stream_seq,
+            dropped_keys: dropped_keys.into_iter().skip(skip).collect(),
         }
     }
 
@@ -149,7 +153,7 @@ impl<T: Keyed> Window<T> {
             items: self.items,
             last: self.last,
             dropped_through: self.dropped_through,
-            dropped_stream_seq: self.dropped_stream_seq,
+            dropped_keys: self.dropped_keys.into(),
         }
     }
 
@@ -169,9 +173,9 @@ impl<T: Keyed> Window<T> {
         self.dropped_through
     }
 
-    /// The newest stream sequence the window let go of; 0 for none.
-    pub fn dropped_stream_seq(&self) -> u64 {
-        self.dropped_stream_seq
+    /// The ids of the newest messages the window let go of, oldest first.
+    pub fn dropped_keys(&self) -> impl Iterator<Item = &str> {
+        self.dropped_keys.iter().map(String::as_str)
     }
 
     /// The message with the client's id `key`.
@@ -186,13 +190,15 @@ impl<T: Keyed> Window<T> {
             .find(|placed| placed.item.key() == key)
     }
 
-    /// Whether a message the stream acknowledged joins the window.
-    /// `duplicate` is the stream's word that it had the message already.
-    pub fn admit(&self, key: &str, stream_seq: u64, duplicate: bool) -> Admission {
+    /// Whether a message with the client's id `key` joins the window. A
+    /// message the window let go of stays out while the window remembers
+    /// its id (the last [`DROPPED_KEYS`]); one that never joined, joins,
+    /// however long ago it was published.
+    pub fn admit(&self, key: &str) -> Admission {
         if let Some(placed) = self.find(key) {
             return Admission::Present(placed.seq);
         }
-        if duplicate && stream_seq <= self.dropped_stream_seq {
+        if self.dropped_keys.iter().any(|dropped| dropped == key) {
             return Admission::AgedOut;
         }
         Admission::Join
@@ -226,7 +232,10 @@ impl<T: Keyed> Window<T> {
         }
         for placed in self.items.drain(..drop) {
             self.dropped_through = self.dropped_through.max(placed.seq);
-            self.dropped_stream_seq = self.dropped_stream_seq.max(placed.item.stream_seq());
+            self.dropped_keys.push_back(placed.item.key().to_string());
+            if self.dropped_keys.len() > DROPPED_KEYS {
+                self.dropped_keys.pop_front();
+            }
         }
     }
 
@@ -355,7 +364,6 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct M {
         key: String,
-        stream_seq: u64,
         size: usize,
     }
 
@@ -363,15 +371,11 @@ mod tests {
         fn key(&self) -> &str {
             &self.key
         }
-        fn stream_seq(&self) -> u64 {
-            self.stream_seq
-        }
     }
 
-    fn m(key: &str, stream_seq: u64) -> M {
+    fn m(key: &str) -> M {
         M {
             key: key.to_string(),
-            stream_seq,
             size: 10,
         }
     }
@@ -379,7 +383,7 @@ mod tests {
     fn window(n: u64) -> Window<M> {
         let mut w = Window::default();
         for i in 1..=n {
-            w.push(m(&format!("k{i}"), i));
+            w.push(m(&format!("k{i}")));
         }
         w
     }
@@ -394,10 +398,10 @@ mod tests {
         assert_eq!(w.last(), 3);
         w.trim(1, usize::MAX, |m| m.size);
         assert_eq!(w.items().len(), 1);
-        assert_eq!(w.push(m("k4", 9)), 4);
+        assert_eq!(w.push(m("k4")), 4);
         let parts = w.clone().into_parts();
         assert_eq!(parts.dropped_through, 2);
-        assert_eq!(parts.dropped_stream_seq, 2);
+        assert_eq!(parts.dropped_keys, ["k1", "k2"]);
         assert_eq!(Window::from_parts(parts), w);
     }
 
@@ -467,19 +471,33 @@ mod tests {
     }
 
     #[test]
-    fn a_key_in_the_window_is_present_and_an_aged_out_duplicate_stays_out() {
+    fn a_key_in_the_window_is_present_and_a_dropped_one_stays_out() {
         let mut w = window(3);
-        assert_eq!(w.admit("k2", 2, true), Admission::Present(2));
-        assert_eq!(w.admit("k2", 2, false), Admission::Present(2));
-        assert_eq!(w.admit("new", 7, false), Admission::Join);
+        assert_eq!(w.admit("k2"), Admission::Present(2));
+        assert_eq!(w.admit("new"), Admission::Join);
         w.trim(1, usize::MAX, |m| m.size);
-        assert_eq!(w.admit("k1", 1, true), Admission::AgedOut);
+        assert_eq!(w.admit("k1"), Admission::AgedOut);
+        assert_eq!(w.admit("k2"), Admission::AgedOut);
         assert_eq!(
-            w.admit("lost", 1, false),
+            w.admit("never-joined"),
             Admission::Join,
-            "a first publish always joins, however old its stream sequence"
+            "a message that never joined joins, however old"
         );
-        assert_eq!(w.admit("late", 5, true), Admission::Join);
+    }
+
+    #[test]
+    fn the_window_remembers_the_last_dropped_keys_only() {
+        let mut w = window(1);
+        for i in 2..=u64::try_from(DROPPED_KEYS).unwrap_or(0) + 3 {
+            w.push(m(&format!("k{i}")));
+            w.trim(1, usize::MAX, |m| m.size);
+        }
+        assert_eq!(w.dropped_keys().count(), DROPPED_KEYS);
+        assert_eq!(w.admit("k1"), Admission::Join, "forgotten");
+        assert_eq!(w.admit("k2"), Admission::Join, "forgotten");
+        assert_eq!(w.admit("k3"), Admission::AgedOut);
+        let parts = w.clone().into_parts();
+        assert_eq!(Window::from_parts(parts), w);
     }
 
     #[test]
@@ -488,24 +506,24 @@ mod tests {
             items: vec![
                 Placed {
                     seq: 3,
-                    item: m("c", 3),
+                    item: m("c"),
                 },
                 Placed {
                     seq: 1,
-                    item: m("a", 1),
+                    item: m("a"),
                 },
                 Placed {
                     seq: 1,
-                    item: m("dup-seq", 9),
+                    item: m("dup-seq"),
                 },
                 Placed {
                     seq: 2,
-                    item: m("a", 2),
+                    item: m("a"),
                 },
             ],
             last: 0,
             dropped_through: 0,
-            dropped_stream_seq: 0,
+            dropped_keys: Vec::new(),
         };
         let w = Window::from_parts(parts);
         let keys: Vec<&str> = w.items().iter().map(|p| p.item.key()).collect();

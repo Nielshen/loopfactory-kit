@@ -183,7 +183,7 @@ fn a_writer_that_loses_the_compare_and_set_rereads_and_loses_nothing() {
             ChatStore::new(&host).send(draft("m-a", "u-a", "von A"), NOW),
         ));
 
-        let page = block_on(ChatStore::new(&*kit).page(&shop(), None, 50)).unwrap();
+        let page = block_on(ChatStore::new(&*kit).page(ORG, &shop(), None, 50)).unwrap();
         let texts: Vec<&str> = page.page.items.iter().map(text).collect();
         let base = usize::from(existing);
         assert_eq!(texts[base..], ["von B", "von A"], "existing: {existing}");
@@ -194,7 +194,7 @@ fn a_writer_that_loses_the_compare_and_set_rereads_and_loses_nothing() {
         let page_writes = kit
             .kv_calls()
             .into_iter()
-            .filter(|c| c.key == page_key(SHOP).unwrap())
+            .filter(|c| c.key == page_key(ORG, SHOP).unwrap())
             .filter(|c| matches!(c.op, KvOp::Create | KvOp::Update { .. }))
             .count();
         assert_eq!(
@@ -230,7 +230,7 @@ fn writers_on_threads_lose_nothing() {
         }
     });
     let store = ChatStore::new(&host);
-    let read = block_on(store.page(&shop(), None, 100)).unwrap();
+    let read = block_on(store.page(ORG, &shop(), None, 100)).unwrap();
     let expected: Vec<String> = (1..=writers * each).map(|n| n.to_string()).collect();
     assert_eq!(seqs(&read.page), expected);
     let mut ids: Vec<&str> = read.page.items.iter().map(|m| m.id.as_str()).collect();
@@ -255,7 +255,7 @@ fn a_replayed_key_posts_once_and_keeps_the_first_text() {
     assert_eq!(again, Ok(Sent::Replayed(first.clone())));
     assert_eq!(host.stream_calls().len(), calls, "the window answered it");
     assert_eq!(host.stream_messages(STREAM).len(), 1);
-    let read = block_on(store.page(&shop(), None, 50)).unwrap();
+    let read = block_on(store.page(ORG, &shop(), None, 50)).unwrap();
     assert_eq!(read.page.items, [first]);
 }
 
@@ -274,7 +274,7 @@ fn a_message_id_of_another_sender_or_channel_is_taken() {
         block_on(store.send(elsewhere, NOW)),
         Err(ChatError::IdTaken)
     );
-    let other = block_on(store.page(&ChannelId::from("c-other"), None, 50)).unwrap();
+    let other = block_on(store.page(ORG, &ChannelId::from("c-other"), None, 50)).unwrap();
     assert_eq!(other.page.items, []);
     assert_eq!(host.stream_messages(STREAM).len(), 1);
 }
@@ -310,7 +310,7 @@ fn a_send_that_died_after_its_publish_joins_once_on_its_retry() {
     };
     let bytes = serde_json::to_vec(&stored).unwrap();
     let stream = host.stream(STREAM);
-    block_on(stream.publish(&subject(SHOP).unwrap(), "m1", bytes)).unwrap();
+    block_on(stream.publish(&subject(ORG, SHOP).unwrap(), "m1", bytes)).unwrap();
 
     let retried = posted(block_on(
         store.send(draft("m1", "u-a", "zweiter Versuch"), NOW),
@@ -322,7 +322,7 @@ fn a_send_that_died_after_its_publish_joins_once_on_its_retry() {
 
     let once_more = block_on(store.send(draft("m1", "u-a", "dritter"), NOW));
     assert_eq!(once_more, Ok(Sent::Replayed(retried)));
-    let read = block_on(store.page(&shop(), None, 50)).unwrap();
+    let read = block_on(store.page(ORG, &shop(), None, 50)).unwrap();
     assert_eq!(seqs(&read.page), ["1"]);
 }
 
@@ -338,14 +338,71 @@ fn a_key_retried_after_the_window_let_it_go_does_not_come_back() {
             store.send(draft(&format!("m{i}"), &user, "neu"), NOW),
         ));
     }
-    let read = block_on(store.page(&shop(), None, 100)).unwrap();
+    let read = block_on(store.page(ORG, &shop(), None, 100)).unwrap();
     assert!(read.page.items.iter().all(|m| m.id != first.id));
 
     let retried = block_on(store.send(draft("old", "u-0", "alt"), NOW));
     assert_eq!(retried, Ok(Sent::AgedOut));
     assert_eq!(host.stream_messages(STREAM).len(), WINDOW_MESSAGES + 1);
-    let read = block_on(store.page(&shop(), None, 1)).unwrap();
+    let read = block_on(store.page(ORG, &shop(), None, 1)).unwrap();
     assert_eq!(read.last, u64::try_from(WINDOW_MESSAGES).unwrap() + 1);
+}
+
+#[test]
+fn a_send_whose_join_failed_joins_on_its_retry_after_the_window_moved_on() {
+    let host = host();
+    let store = ChatStore::new(&host);
+    // The first attempt published, then its join failed; meanwhile long
+    // messages pushed older ones out of the window.
+    let lost = draft("lost", "u-a", "verloren");
+    let stored = StoredMessage {
+        id: lost.id.clone(),
+        channel: shop(),
+        author: lost.author.clone(),
+        at: Timestamp::from("2026-12-18T09:29:59.000Z"),
+        reply_to: None,
+        body: lost.body.clone(),
+    };
+    let stream = host.stream(STREAM);
+    block_on(stream.publish(
+        &subject(ORG, SHOP).unwrap(),
+        "lost",
+        serde_json::to_vec(&stored).unwrap(),
+    ))
+    .unwrap();
+    let long = "x".repeat(60 * 1024);
+    for i in 0..12 {
+        posted(block_on(
+            store.send(draft(&format!("l{i}"), "u-b", &long), NOW),
+        ));
+    }
+    let read = block_on(store.page(ORG, &shop(), None, 100)).unwrap();
+    assert!(read.page.items.len() < 12, "the window let some go");
+
+    let retried = posted(block_on(store.send(lost, NOW)));
+    assert_eq!(text(&retried), "verloren");
+    assert_eq!(retried.seq, Seq::from("13"));
+}
+
+#[test]
+fn two_organisations_with_one_channel_id_share_nothing() {
+    let host = host();
+    let store = ChatStore::new(&host);
+    posted(block_on(store.send(draft("m1", "u-a", "bei A"), NOW)));
+    let mut other = draft("m2", "u-a", "bei B");
+    other.org = "o-other".into();
+    let in_b = posted(block_on(store.send(other, NOW)));
+    assert_eq!(in_b.seq, Seq::from("1"));
+
+    let a = block_on(store.page(ORG, &shop(), None, 50)).unwrap();
+    let b = block_on(store.page("o-other", &shop(), None, 50)).unwrap();
+    assert_eq!(a.page.items.iter().map(text).collect::<Vec<_>>(), ["bei A"]);
+    assert_eq!(b.page.items.iter().map(text).collect::<Vec<_>>(), ["bei B"]);
+    assert_eq!(
+        block_on(store.mark_read("o-other", "u-a", &shop(), 1)),
+        Ok(1)
+    );
+    assert_eq!(block_on(store.cursors(ORG, "u-a")).unwrap().get(SHOP), None);
 }
 
 #[test]
@@ -355,7 +412,7 @@ fn a_failed_publish_leaves_nothing_and_its_retry_posts() {
     host.fail_next_stream(KitError::Timeout);
     let failed = block_on(store.send(draft("m1", "u-a", "Hallo"), NOW));
     assert_eq!(failed, Err(ChatError::Host(KitError::Timeout)));
-    assert_eq!(host.kv_value(BUCKET, &page_key(SHOP).unwrap()), None);
+    assert_eq!(host.kv_value(BUCKET, &page_key(ORG, SHOP).unwrap()), None);
 
     let message = posted(block_on(store.send(draft("m1", "u-a", "Hallo"), NOW)));
     assert_eq!(message.seq, Seq::from("1"));
@@ -370,7 +427,7 @@ fn a_reply_counts_in_its_thread() {
     reply.reply_to = Some(parent.id.clone());
     let reply = posted(block_on(store.send(reply, NOW)));
     assert_eq!(reply.reply_to, Some(parent.id));
-    let read = block_on(store.page(&shop(), None, 50)).unwrap();
+    let read = block_on(store.page(ORG, &shop(), None, 50)).unwrap();
     let replies: Vec<u32> = read.page.items.iter().map(|m| m.replies).collect();
     assert_eq!(replies, [1, 0]);
 }
@@ -392,33 +449,38 @@ fn positions_and_read_cursors_only_move_forward() {
         last = seq;
     }
 
-    let after = block_on(store.page(&shop(), Some(2), 2)).unwrap();
+    let after = block_on(store.page(ORG, &shop(), Some(2), 2)).unwrap();
     assert_eq!(seqs(&after.page), ["3", "4"]);
     assert_eq!(after.page.next_cursor, Some(Seq::from("4")));
-    let rest = block_on(store.page(&shop(), Some(4), 50)).unwrap();
+    let rest = block_on(store.page(ORG, &shop(), Some(4), 50)).unwrap();
     assert_eq!(seqs(&rest.page), ["5"]);
     assert_eq!(rest.page.next_cursor, Some(Seq::from("5")));
-    let nothing = block_on(store.page(&shop(), Some(5), 50)).unwrap();
+    let nothing = block_on(store.page(ORG, &shop(), Some(5), 50)).unwrap();
     assert_eq!(seqs(&nothing.page), Vec::<&str>::new());
     assert_eq!(
         nothing.page.next_cursor,
         Some(Seq::from("5")),
         "the cursor given"
     );
-    let empty = block_on(store.page(&ChannelId::from("c-leer"), None, 50)).unwrap();
+    let empty = block_on(store.page(ORG, &ChannelId::from("c-leer"), None, 50)).unwrap();
     assert_eq!(empty.page.next_cursor, Some(Seq::from("0")));
 
-    let history = block_on(store.history(&shop(), 3, 1)).unwrap();
+    let history = block_on(store.history(ORG, &shop(), 3, 1)).unwrap();
     assert_eq!(seqs(&history.page), ["2"]);
     assert_eq!(history.page.next_cursor, Some(Seq::from("2")));
-    let start = block_on(store.history(&shop(), 2, 50)).unwrap();
+    let start = block_on(store.history(ORG, &shop(), 2, 50)).unwrap();
     assert_eq!(start.page.next_cursor, None, "the start of the channel");
 
-    assert_eq!(block_on(store.mark_read("u-a", &shop(), 3)), Ok(3));
-    assert_eq!(block_on(store.mark_read("u-a", &shop(), 2)), Ok(3));
-    assert_eq!(block_on(store.mark_read("u-a", &shop(), 4)), Ok(4));
-    let cursors = block_on(store.cursors("u-a")).unwrap();
-    assert_eq!(cursors.get(SHOP), Some(&4));
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 3)), Ok(3));
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 2)), Ok(3));
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 4)), Ok(4));
+    assert_eq!(
+        block_on(store.mark_read(ORG, "u-a", &shop(), u64::MAX)),
+        Ok(5),
+        "never past the channel's last position"
+    );
+    let cursors = block_on(store.cursors(ORG, "u-a")).unwrap();
+    assert_eq!(cursors.get(SHOP), Some(&5));
     assert_eq!(block_on(store.pulse(ORG)).unwrap().channels[SHOP], 5);
 }
 
@@ -426,20 +488,21 @@ fn positions_and_read_cursors_only_move_forward() {
 fn a_read_cursor_keeps_the_send_count_and_unknown_fields() {
     let host = host();
     let store = ChatStore::new(&host);
-    let key = cursor_key("u-a").unwrap();
+    let key = cursor_key(ORG, "u-a").unwrap();
     let kv = host.kv(BUCKET);
     block_on(kv.create(
         &key,
         br#"{"reads":{},"sent":[{"at":1,"id":"m0"}],"later":{"x":1}}"#.to_vec(),
     ))
     .unwrap();
-    assert_eq!(block_on(store.mark_read("u-a", &shop(), 7)), Ok(7));
+    posted(block_on(store.send(draft("m1", "u-b", "x"), NOW)));
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 1)), Ok(1));
     let stored: serde_json::Value =
         serde_json::from_slice(&host.kv_value(BUCKET, &key).unwrap()).unwrap();
     assert_eq!(
         stored,
         serde_json::json!({
-            "reads": { SHOP: 7 },
+            "reads": { SHOP: 1 },
             "sent": [{ "at": 1, "id": "m0" }],
             "later": { "x": 1 }
         })
@@ -461,30 +524,26 @@ fn the_polled_paths_make_no_stream_call_and_one_key_value_read() {
             store.send(draft(&format!("m{i}"), "u-a", "x"), NOW),
         ));
     }
-    assert_eq!(block_on(store.mark_read("u-a", &shop(), 2)), Ok(2));
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 2)), Ok(2));
     let stream_calls = host.stream_calls().len();
 
-    let reads: [(&str, Read<'_>); 6] = [
+    let reads: [(&str, Read<'_>); 5] = [
         (
             "newest page",
-            Box::new(|| block_on(store.page(&shop(), None, 50)).is_ok()),
+            Box::new(|| block_on(store.page(ORG, &shop(), None, 50)).is_ok()),
         ),
         (
             "page after",
-            Box::new(|| block_on(store.page(&shop(), Some(1), 50)).is_ok()),
+            Box::new(|| block_on(store.page(ORG, &shop(), Some(1), 50)).is_ok()),
         ),
         (
             "history",
-            Box::new(|| block_on(store.history(&shop(), 3, 50)).is_ok()),
+            Box::new(|| block_on(store.history(ORG, &shop(), 3, 50)).is_ok()),
         ),
         ("pulse", Box::new(|| block_on(store.pulse(ORG)).is_ok())),
         (
             "cursors",
-            Box::new(|| block_on(store.cursors("u-a")).is_ok()),
-        ),
-        (
-            "an unchanged read mark",
-            Box::new(|| block_on(store.mark_read("u-a", &shop(), 1)) == Ok(2)),
+            Box::new(|| block_on(store.cursors(ORG, "u-a")).is_ok()),
         ),
     ];
     for (name, read) in reads {
@@ -493,6 +552,16 @@ fn the_polled_paths_make_no_stream_call_and_one_key_value_read() {
         let ops: Vec<KvOp> = host.kv_calls()[before..].iter().map(|c| c.op).collect();
         assert_eq!(ops, [KvOp::GetRevision], "{name}");
     }
+    // A read mark is no poll, but it reads the page to bound the cursor,
+    // and leaves the stream alone too.
+    let before = host.kv_calls().len();
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 1)), Ok(2));
+    let ops: Vec<KvOp> = host.kv_calls()[before..].iter().map(|c| c.op).collect();
+    assert_eq!(
+        ops,
+        [KvOp::GetRevision, KvOp::GetRevision],
+        "unchanged: no write"
+    );
     assert_eq!(
         host.stream_calls().len(),
         stream_calls,
@@ -599,5 +668,5 @@ fn the_dev_grant_covers_the_bucket_the_stream_and_its_subjects() {
         "{wash}"
     );
     assert!(wash.contains(",chat.>\n"), "{wash}");
-    assert!(subject(SHOP).unwrap().starts_with("chat."));
+    assert!(subject(ORG, SHOP).unwrap().starts_with("chat."));
 }

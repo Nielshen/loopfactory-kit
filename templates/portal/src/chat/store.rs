@@ -127,9 +127,9 @@ impl<H: Host> ChatStore<H> {
     /// Sends `draft` at `now_ms` (Unix milliseconds). See the
     /// [module](super) for the steps.
     pub async fn send(&self, draft: Draft, now_ms: u64) -> Result<Sent, ChatError> {
-        let subject = subject(draft.channel.as_str())?;
-        let page_key = page_key(draft.channel.as_str())?;
-        let cursor_key = cursor_key(draft.author.id.as_str())?;
+        let subject = subject(&draft.org, draft.channel.as_str())?;
+        let page_key = page_key(&draft.org, draft.channel.as_str())?;
+        let cursor_key = cursor_key(&draft.org, draft.author.id.as_str())?;
         let pulse_key = pulse_key(&draft.org)?;
         let draft_id = draft.id.clone();
         let stored = StoredMessage {
@@ -155,6 +155,9 @@ impl<H: Host> ChatStore<H> {
                 .await?;
             return Ok(Sent::Replayed(replayed));
         }
+        if current.value.admit(draft_id.as_str()) == Admission::AgedOut {
+            return Ok(Sent::AgedOut);
+        }
         self.count_send(&cursor_key, draft_id.as_str(), now_ms)
             .await?;
 
@@ -179,36 +182,42 @@ impl<H: Host> ChatStore<H> {
             replies: 0,
             message,
         };
-        let (sent, seq) = self
-            .join(&page_key, current, entry, published.duplicate)
-            .await?;
+        let (sent, seq) = self.join(&page_key, current, entry).await?;
         if let Some(seq) = seq {
             self.raise_pulse(&pulse_key, channel.as_str(), seq).await?;
         }
         Ok(sent)
     }
 
-    /// The newest `limit` messages of `channel`, or with `after` the first
-    /// `limit` after it. One key-value read.
+    /// The newest `limit` messages of the organisation's `channel`, or with
+    /// `after` the first `limit` after it. One key-value read.
     pub async fn page(
         &self,
+        org: &str,
         channel: &ChannelId,
         after: Option<u64>,
         limit: usize,
     ) -> Result<PageRead, ChatError> {
-        let window = self.read_page(&page_key(channel.as_str())?).await?.value;
+        let window = self
+            .read_page(&page_key(org, channel.as_str())?)
+            .await?
+            .value;
         Ok(PageRead::of(&window, &window.forward(after, limit)))
     }
 
-    /// The `limit` messages of `channel` before `before`. One key-value
-    /// read.
+    /// The `limit` messages of the organisation's `channel` before
+    /// `before`. One key-value read.
     pub async fn history(
         &self,
+        org: &str,
         channel: &ChannelId,
         before: u64,
         limit: usize,
     ) -> Result<PageRead, ChatError> {
-        let window = self.read_page(&page_key(channel.as_str())?).await?.value;
+        let window = self
+            .read_page(&page_key(org, channel.as_str())?)
+            .await?
+            .value;
         Ok(PageRead::of(&window, &window.backward(before, limit)))
     }
 
@@ -218,27 +227,35 @@ impl<H: Host> ChatStore<H> {
         Ok(self.read(&pulse_key(org)?).await?.value)
     }
 
-    /// The user's read cursor per channel id. One key-value read.
-    pub async fn cursors(&self, user: &str) -> Result<BTreeMap<String, u64>, ChatError> {
-        let record: UserRecord = self.read(&cursor_key(user)?).await?.value;
+    /// The user's read cursor per channel id of the organisation. One
+    /// key-value read.
+    pub async fn cursors(&self, org: &str, user: &str) -> Result<BTreeMap<String, u64>, ChatError> {
+        let record: UserRecord = self.read(&cursor_key(org, user)?).await?.value;
         Ok(record.reads)
     }
 
-    /// Moves the user's read cursor of `channel` to `seq`, never back;
-    /// returns the cursor as it stands. Without a change, nothing is
-    /// written.
+    /// Moves the user's read cursor of the organisation's `channel` to
+    /// `seq`, never back and never past the channel's last position;
+    /// returns the cursor as it stands. Two key-value reads; without a
+    /// change, nothing is written.
     pub async fn mark_read(
         &self,
+        org: &str,
         user: &str,
         channel: &ChannelId,
         seq: u64,
     ) -> Result<u64, ChatError> {
-        let key = cursor_key(user)?;
+        let key = cursor_key(org, user)?;
+        let last = self
+            .read_page(&page_key(org, channel.as_str())?)
+            .await?
+            .value
+            .last();
         let channel = channel.as_str();
         let mut cursor = 0;
         self.change(&key, |record: &mut UserRecord| {
             let current = record.reads.get(channel).copied();
-            cursor = later(current, seq);
+            cursor = later(current, seq.min(last));
             if current == Some(cursor) {
                 return Ok(false);
             }
@@ -298,12 +315,11 @@ impl<H: Host> ChatStore<H> {
         key: &str,
         mut current: Read<Window<Entry>>,
         entry: Entry,
-        duplicate: bool,
     ) -> Result<(Sent, Option<u64>), ChatError> {
         let id = entry.message.id.clone();
         for _ in 0..CAS_ATTEMPTS {
             let window = &mut current.value;
-            match window.admit(id.as_str(), entry.stream_seq, duplicate) {
+            match window.admit(id.as_str()) {
                 Admission::Present(seq) => {
                     let Some(placed) = window.find(id.as_str()) else {
                         return Ok((Sent::AgedOut, None));

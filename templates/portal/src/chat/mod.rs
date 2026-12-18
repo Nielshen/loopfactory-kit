@@ -3,38 +3,47 @@
 //!
 //! | Where | Key or subject | What |
 //! |---|---|---|
-//! | stream `chat` | `chat.<channel>.msg` | every message, published with the client's message id, so the stream drops a retry |
-//! | bucket `chat-state` | `page.<channel>` | the channel's newest 200 messages (at most 512 KiB), written with compare-and-set |
-//! | | `cursor.<user>` | the user's read cursor per channel, and their sends of the last minute |
+//! | stream `chat` | `chat.<org>.<channel>.msg` | every message, published with the client's message id, so the stream drops a retry |
+//! | bucket `chat-state` | `page.<org>.<channel>` | the channel's newest 200 messages (at most 512 KiB), the last position, and the ids of the last 200 it let go of; written with compare-and-set |
+//! | | `cursor.<org>.<user>` | the user's read cursor per channel, and their sends of the last minute |
 //! | | `pulse.<org>` | the organisation's last position per channel, which the pulse reads |
 //!
-//! `<channel>`, `<user>` and `<org>` are ids made safe for a subject and a
-//! key by [`portal_domain::chat::token`].
+//! `<org>`, `<channel>` and `<user>` are ids made safe for a subject and a
+//! key by [`portal_domain::chat::token`]. Every key and subject names the
+//! organisation, so two organisations with a channel of the same id never
+//! share it.
 //!
 //! **No scan on a polled path.** A page of messages is one read of
-//! `page.<channel>`, the pulse one read of `pulse.<org>`, the read cursors
-//! one read of `cursor.<user>`. Only a send touches the stream: one
-//! publish, and one get when the stream says the message id is a
-//! duplicate. `tests/chat_store.rs` counts it.
+//! `page.<org>.<channel>`, the pulse one read of `pulse.<org>`, the read
+//! cursors one read of `cursor.<org>.<user>`: one key-value get each, after
+//! the host opens the bucket. Only a send touches the stream: one publish,
+//! and one get when the stream says the message id is a duplicate.
+//! `tests/chat_store.rs` counts it.
 //!
 //! **Positions.** A message's `seq` is its position in its channel, given
 //! under the page's compare-and-set (`portal_domain::chat`), not the
 //! stream's sequence, so a cursor never passes a message that joins later.
+//! A read cursor never moves back, nor past the channel's last position.
 //!
-//! **A send** ([`ChatStore::send`]): the window answers a retry it holds
-//! at once (a message id of another sender or channel is
-//! [`ChatError::IdTaken`]); otherwise the user's send count goes up (30 a minute, by
-//! compare-and-set on `cursor.<user>`), the message is published, joins the
-//! window by compare-and-set, and the pulse record takes its position. A
-//! send that fails after the publish is safe to retry with the same id:
-//! the stream answers the first sequence and the window takes the message
-//! then.
+//! **A send** ([`ChatStore::send`]): the window answers a retry it holds at
+//! once (a message id of another sender or channel is
+//! [`ChatError::IdTaken`]), and refuses one it let go of
+//! ([`Sent::AgedOut`]). Otherwise the user's send count goes up (30 a
+//! minute, a retried id counted once, by compare-and-set on
+//! `cursor.<org>.<user>`), the message is published, joins the window by
+//! compare-and-set, and the pulse record takes its position. A send that
+//! fails after the publish is safe to retry with the same id: the stream
+//! answers the first sequence and the window takes the message then. A
+//! send refused as `IdTaken` after its publish has used one of the 30.
 //!
 //! **Interim.** The engine runs in tenant code and moves behind the
 //! platform's `messaging` capability before the first outside tenant; its
-//! history is declared discardable. A message id is a duplicate within the
-//! stream's duplicate window and while the window holds the message; the
-//! platform sets that window when it creates the stream.
+//! history is declared discardable. A message id posts once while the
+//! window holds it or remembers it, or within the stream's duplicate
+//! window. The platform sets that window when it creates the stream; it
+//! must be at least a minute
+//! ([`SEND_WINDOW_MS`](portal_domain::chat::SEND_WINDOW_MS)), or a key the send count
+//! lets through as a retry could post again.
 //!
 //! **Layering.** This module uses `crate::kit`, the API's chat types,
 //! `portal_domain`, `serde` and `serde_json`, never `axum` or the host.
@@ -120,19 +129,31 @@ fn checked(what: &'static str, name: &str) -> Result<String, ChatError> {
     Ok(token(name))
 }
 
-/// The subject a channel's messages are published on.
-pub fn subject(channel: &str) -> Result<String, ChatError> {
-    Ok(format!("chat.{}.msg", checked("channel", channel)?))
+/// The subject an organisation's channel's messages are published on.
+pub fn subject(org: &str, channel: &str) -> Result<String, ChatError> {
+    Ok(format!(
+        "chat.{}.{}.msg",
+        checked("organisation", org)?,
+        checked("channel", channel)?
+    ))
 }
 
-/// The key of a channel's page.
-pub fn page_key(channel: &str) -> Result<String, ChatError> {
-    Ok(format!("page.{}", checked("channel", channel)?))
+/// The key of an organisation's channel's page.
+pub fn page_key(org: &str, channel: &str) -> Result<String, ChatError> {
+    Ok(format!(
+        "page.{}.{}",
+        checked("organisation", org)?,
+        checked("channel", channel)?
+    ))
 }
 
-/// The key of a user's read cursors and send count.
-pub fn cursor_key(user: &str) -> Result<String, ChatError> {
-    Ok(format!("cursor.{}", checked("user", user)?))
+/// The key of a user's read cursors and send count in an organisation.
+pub fn cursor_key(org: &str, user: &str) -> Result<String, ChatError> {
+    Ok(format!(
+        "cursor.{}.{}",
+        checked("organisation", org)?,
+        checked("user", user)?
+    ))
 }
 
 /// The key of an organisation's pulse record.
@@ -146,12 +167,13 @@ mod tests {
 
     #[test]
     fn names_become_one_safe_token() {
-        assert_eq!(subject("c-shop").unwrap(), "chat.c-shop.msg");
-        assert_eq!(subject("a.b").unwrap(), "chat.a=2Eb.msg");
-        assert_eq!(page_key("c-shop").unwrap(), "page.c-shop");
-        assert_eq!(cursor_key("user:1").unwrap(), "cursor.user=3A1");
+        assert_eq!(subject("o-1", "c-shop").unwrap(), "chat.o-1.c-shop.msg");
+        assert_eq!(subject("o-1", "a.b").unwrap(), "chat.o-1.a=2Eb.msg");
+        assert_eq!(page_key("o-1", "c-shop").unwrap(), "page.o-1.c-shop");
+        assert_eq!(cursor_key("o-1", "user:1").unwrap(), "cursor.o-1.user=3A1");
         assert_eq!(pulse_key("o-1").unwrap(), "pulse.o-1");
-        assert_eq!(page_key(""), Err(ChatError::Invalid("channel")));
-        assert_eq!(cursor_key(""), Err(ChatError::Invalid("user")));
+        assert_eq!(page_key("o-1", ""), Err(ChatError::Invalid("channel")));
+        assert_eq!(page_key("", "c"), Err(ChatError::Invalid("organisation")));
+        assert_eq!(cursor_key("o-1", ""), Err(ChatError::Invalid("user")));
     }
 }

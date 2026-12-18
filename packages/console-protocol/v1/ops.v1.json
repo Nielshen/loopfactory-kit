@@ -1,0 +1,302 @@
+{
+  "protocol": "v1",
+  "revision": 1,
+  "subjects": {
+    "local": "lf.cap.<cap>.v1.<op>",
+    "export": "lf.cap.<cap>.v1.<ns>.<app>.<op>",
+    "import": "lf.cap.<cap>.v1.<ns>.<app>.>"
+  },
+  "headers": {
+    "session": "Lf-Session",
+    "requestId": "Lf-Request-Id",
+    "userInitiated": "Lf-User-Initiated"
+  },
+  "replyWithinMs": 2500,
+  "page": {
+    "defaultLimit": 50,
+    "maxLimit": 100
+  },
+  "capabilities": [
+    "identity",
+    "delivery",
+    "insight"
+  ],
+  "errors": [
+    {
+      "code": "unauthenticated",
+      "httpStatus": 401
+    },
+    {
+      "code": "forbidden",
+      "httpStatus": 403
+    },
+    {
+      "code": "not-found",
+      "httpStatus": 404
+    },
+    {
+      "code": "invalid",
+      "httpStatus": 400
+    },
+    {
+      "code": "conflict",
+      "httpStatus": 409
+    },
+    {
+      "code": "rate-limited",
+      "httpStatus": 429
+    },
+    {
+      "code": "timeout",
+      "httpStatus": 504
+    },
+    {
+      "code": "unavailable",
+      "httpStatus": 503
+    },
+    {
+      "code": "internal",
+      "httpStatus": 500
+    },
+    {
+      "code": "gone",
+      "httpStatus": 410
+    }
+  ],
+  "ops": [
+    {
+      "id": "identity.login.begin",
+      "cap": "identity",
+      "op": "login.begin",
+      "kind": "login",
+      "status": "stable",
+      "session": false,
+      "ifRev": false,
+      "paged": false,
+      "request": "LoginBeginRequest",
+      "value": "LoginBegin",
+      "summary": "Starts a sign-in: stores state, nonce and the PKCE verifier, answers Zitadel's authorize URL."
+    },
+    {
+      "id": "identity.login.complete",
+      "cap": "identity",
+      "op": "login.complete",
+      "kind": "login",
+      "status": "stable",
+      "session": false,
+      "ifRev": false,
+      "paged": false,
+      "request": "LoginCompleteRequest",
+      "value": "LoginComplete",
+      "summary": "Completes a sign-in from the callback: checks state, PKCE and nonce, creates the session, answers its handle."
+    },
+    {
+      "id": "identity.session.get",
+      "cap": "identity",
+      "op": "session.get",
+      "kind": "session",
+      "status": "stable",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "SessionGetRequest",
+      "value": "Session",
+      "summary": "The caller's session: user, organisation, roles, features, permissions and lifetimes. Extends the idle time only with Lf-User-Initiated."
+    },
+    {
+      "id": "identity.logout",
+      "cap": "identity",
+      "op": "logout",
+      "kind": "session",
+      "status": "stable",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "LogoutRequest",
+      "value": "Logout",
+      "summary": "Ends the session and the Zitadel session."
+    },
+    {
+      "id": "delivery.projects",
+      "cap": "delivery",
+      "op": "projects",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "ProjectsRequest",
+      "value": "Projects",
+      "summary": "The organisation's projects with their environments."
+    },
+    {
+      "id": "delivery.project",
+      "cap": "delivery",
+      "op": "project",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "ProjectRequest",
+      "value": "Project",
+      "summary": "One project with its environments and links; not-found for a project the caller cannot see."
+    },
+    {
+      "id": "delivery.deployments",
+      "cap": "delivery",
+      "op": "deployments",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": true,
+      "request": "DeploymentsRequest",
+      "value": "Deployments",
+      "summary": "Deploy history, newest first, by cursor."
+    },
+    {
+      "id": "delivery.notices",
+      "cap": "delivery",
+      "op": "notices",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "NoticesRequest",
+      "value": "Notices",
+      "summary": "The platform's status and maintenance notices."
+    },
+    {
+      "id": "insight.monitoring",
+      "cap": "insight",
+      "op": "monitoring",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "MonitoringRequest",
+      "value": "Monitoring",
+      "summary": "The named panels of one environment over a range, with its open alerts."
+    },
+    {
+      "id": "insight.alerts",
+      "cap": "insight",
+      "op": "alerts",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "AlertsRequest",
+      "value": "Alerts",
+      "summary": "Alerts that are pending or firing, and those resolved in the last 24 hours."
+    },
+    {
+      "id": "insight.tasks",
+      "cap": "insight",
+      "op": "tasks",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "TasksRequest",
+      "value": "Tasks",
+      "summary": "Owner tasks that are due, such as secrets to rotate by hand; never a secret value."
+    },
+    {
+      "id": "insight.health",
+      "cap": "insight",
+      "op": "health",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "HealthRequest",
+      "value": "HealthReport",
+      "summary": "Health per project and environment."
+    },
+    {
+      "id": "identity.intent.create",
+      "cap": "identity",
+      "op": "intent.create",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentCreateRequest",
+      "value": "IntentCreate",
+      "summary": "Reserved: records a write for the platform's confirm page."
+    },
+    {
+      "id": "identity.intent.status",
+      "cap": "identity",
+      "op": "intent.status",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentStatusRequest",
+      "value": "IntentStatus",
+      "summary": "Reserved: the state of an intent."
+    },
+    {
+      "id": "delivery.intent.create",
+      "cap": "delivery",
+      "op": "intent.create",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentCreateRequest",
+      "value": "IntentCreate",
+      "summary": "Reserved: records a write for the platform's confirm page."
+    },
+    {
+      "id": "delivery.intent.status",
+      "cap": "delivery",
+      "op": "intent.status",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentStatusRequest",
+      "value": "IntentStatus",
+      "summary": "Reserved: the state of an intent."
+    },
+    {
+      "id": "insight.intent.create",
+      "cap": "insight",
+      "op": "intent.create",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentCreateRequest",
+      "value": "IntentCreate",
+      "summary": "Reserved: records a write for the platform's confirm page."
+    },
+    {
+      "id": "insight.intent.status",
+      "cap": "insight",
+      "op": "intent.status",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentStatusRequest",
+      "value": "IntentStatus",
+      "summary": "Reserved: the state of an intent."
+    }
+  ]
+}

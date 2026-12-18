@@ -1,0 +1,127 @@
+{
+  "exchanges": [
+    {
+      "request": {
+        "project": "shop"
+      },
+      "reply": {
+        "rev": "fx-default-alerts-shop-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-a-1",
+              "rule": "HttpLatencyHigh",
+              "severity": "warn",
+              "state": "firing",
+              "title": "Checkout langsam",
+              "summary": "p95 über 800 ms seit 20 Minuten.",
+              "project": "shop",
+              "env": "prod",
+              "since": "2026-03-02T08:40:00Z",
+              "silenced": false,
+              "panel": "http_p95"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "lager"
+      },
+      "reply": {
+        "rev": "fx-default-alerts-lager-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-a-3",
+              "rule": "HostMemoryHigh",
+              "severity": "warn",
+              "state": "resolved",
+              "title": "Speicher knapp",
+              "project": "lager",
+              "env": "prod",
+              "since": "2026-03-02T01:00:00Z",
+              "resolvedAt": "2026-03-02T03:00:00Z",
+              "silenced": false,
+              "panel": "host_memory"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "b2b"
+      },
+      "reply": {
+        "rev": "fx-default-alerts-b2b-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-a-2",
+              "rule": "HttpErrorRateHigh",
+              "severity": "bad",
+              "state": "firing",
+              "title": "Fehlerquote erhöht",
+              "summary": "5 % der Anfragen enden mit 5xx seit dem letzten Deploy.",
+              "project": "b2b",
+              "env": "prod",
+              "since": "2026-03-02T08:15:00Z",
+              "silenced": false,
+              "panel": "http_5xx_rate"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reply": {
+        "rev": "fx-default-alerts-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-a-2",
+              "rule": "HttpErrorRateHigh",
+              "severity": "bad",
+              "state": "firing",
+              "title": "Fehlerquote erhöht",
+              "summary": "5 % der Anfragen enden mit 5xx seit dem letzten Deploy.",
+              "project": "b2b",
+              "env": "prod",
+              "since": "2026-03-02T08:15:00Z",
+              "silenced": false,
+              "panel": "http_5xx_rate"
+            },
+            {
+              "id": "fx-a-1",
+              "rule": "HttpLatencyHigh",
+              "severity": "warn",
+              "state": "firing",
+              "title": "Checkout langsam",
+              "summary": "p95 über 800 ms seit 20 Minuten.",
+              "project": "shop",
+              "env": "prod",
+              "since": "2026-03-02T08:40:00Z",
+              "silenced": false,
+              "panel": "http_p95"
+            },
+            {
+              "id": "fx-a-3",
+              "rule": "HostMemoryHigh",
+              "severity": "warn",
+              "state": "resolved",
+              "title": "Speicher knapp",
+              "project": "lager",
+              "env": "prod",
+              "since": "2026-03-02T01:00:00Z",
+              "resolvedAt": "2026-03-02T03:00:00Z",
+              "silenced": false,
+              "panel": "host_memory"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

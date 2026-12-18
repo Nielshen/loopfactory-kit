@@ -1,0 +1,249 @@
+{
+  "protocol": "v1",
+  "roles": {
+    "owner": "Owns the organisation.",
+    "admin": "Administers the organisation's apps and access.",
+    "entwickler": "Builds and ships the organisation's apps.",
+    "lesen": "Reads along; changes nothing but their own view.",
+    "platform-admin": "Runs the platform. identity issues it only to sessions of the platform's own organisation; allowed() cannot check that."
+  },
+  "scopes": [
+    "org"
+  ],
+  "rows": [
+    {
+      "id": "identity.login.begin",
+      "kind": "op",
+      "access": "public",
+      "scope": "org",
+      "summary": "Anyone reaching the app may start a sign-in."
+    },
+    {
+      "id": "identity.login.complete",
+      "kind": "op",
+      "access": "public",
+      "scope": "org",
+      "summary": "Anyone holding a login id may complete its sign-in."
+    },
+    {
+      "id": "identity.session.get",
+      "kind": "op",
+      "access": "session",
+      "scope": "org",
+      "summary": "Every session may read itself, also one without a role."
+    },
+    {
+      "id": "identity.logout",
+      "kind": "op",
+      "access": "session",
+      "scope": "org",
+      "summary": "Every session may end itself."
+    },
+    {
+      "id": "delivery.projects",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Every role reads the projects."
+    },
+    {
+      "id": "delivery.project",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Every role reads a project."
+    },
+    {
+      "id": "delivery.deployments",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Every role reads the deploy history."
+    },
+    {
+      "id": "delivery.notices",
+      "kind": "op",
+      "access": "session",
+      "scope": "org",
+      "summary": "The platform's notices are for every session."
+    },
+    {
+      "id": "insight.monitoring",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Every role reads the panels."
+    },
+    {
+      "id": "insight.alerts",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Every role reads the alerts."
+    },
+    {
+      "id": "insight.tasks",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Owner tasks go to those who can act on them."
+    },
+    {
+      "id": "insight.health",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Every role reads health."
+    },
+    {
+      "id": "identity.intent.create",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "identity.intent.status",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "delivery.intent.create",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "delivery.intent.status",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "insight.intent.create",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "insight.intent.status",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "console.platform.view",
+      "kind": "action",
+      "access": "roles",
+      "roles": [
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "See the platform's own project, its environments and alerts; delivery and insight leave them out for every other role."
+    },
+    {
+      "id": "console.chat.read",
+      "kind": "action",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Read channels and threads."
+    },
+    {
+      "id": "console.chat.send",
+      "kind": "action",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Send messages and thread replies."
+    },
+    {
+      "id": "console.chat.export",
+      "kind": "action",
+      "access": "roles",
+      "roles": [
+        "owner"
+      ],
+      "scope": "org",
+      "summary": "Export the interim chat history."
+    },
+    {
+      "id": "console.offen.act",
+      "kind": "action",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler",
+        "lesen",
+        "platform-admin"
+      ],
+      "scope": "org",
+      "summary": "Done, Ignorieren and Rückgängig on one's own items; changes only one's own view."
+    }
+  ]
+}

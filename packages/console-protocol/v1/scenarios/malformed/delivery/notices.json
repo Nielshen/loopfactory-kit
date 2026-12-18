@@ -1,0 +1,9 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "note": "Not JSON.",
+      "raw": "{\"rev\": \"fx-malformed-notices-1\", \"value\": {\"items\": ["
+    }
+  ]
+}

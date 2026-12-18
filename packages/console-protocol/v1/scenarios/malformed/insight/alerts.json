@@ -1,0 +1,21 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "expectProblems": [
+        ""
+      ],
+      "note": "Both an error and a value.",
+      "reply": {
+        "rev": "fx-malformed-alerts-1",
+        "value": {
+          "items": []
+        },
+        "error": {
+          "code": "internal",
+          "message": "both"
+        }
+      }
+    }
+  ]
+}

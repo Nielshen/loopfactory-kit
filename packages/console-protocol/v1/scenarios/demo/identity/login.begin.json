@@ -1,0 +1,13 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "value": {
+          "loginId": "fx-login-demo",
+          "authorizeUrl": "https://login.nordwerk.test/oauth/v2/authorize?client_id=console&response_type=code&scope=openid&state=fx-state&code_challenge=fx-challenge&code_challenge_method=S256",
+          "expiresAt": "2026-03-02T09:10:00Z"
+        }
+      }
+    }
+  ]
+}

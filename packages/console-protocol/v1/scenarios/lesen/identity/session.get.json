@@ -1,0 +1,55 @@
+{
+  "exchanges": [
+    {
+      "session": "fx-lesen-reader-0001",
+      "reply": {
+        "value": {
+          "user": {
+            "id": "u-lea",
+            "name": "Lea Kranz",
+            "loginName": "lea@nordwerk.test"
+          },
+          "organisation": {
+            "id": "nordwerk",
+            "name": "Nordwerk"
+          },
+          "roles": [
+            "lesen"
+          ],
+          "features": [
+            "chat",
+            "offen",
+            "projects",
+            "monitoring"
+          ],
+          "permissions": [
+            "identity.session.get",
+            "identity.logout",
+            "delivery.projects",
+            "delivery.project",
+            "delivery.deployments",
+            "delivery.notices",
+            "insight.monitoring",
+            "insight.alerts",
+            "insight.health",
+            "console.chat.read",
+            "console.offen.act"
+          ],
+          "authenticatedAt": "2026-03-02T08:30:00Z",
+          "expiresAt": "2026-03-02T20:30:00Z",
+          "idleExpiresAt": "2026-03-02T10:00:00Z",
+          "pollMs": 4000
+        }
+      }
+    },
+    {
+      "note": "Any other handle.",
+      "reply": {
+        "error": {
+          "code": "unauthenticated",
+          "message": "no valid session"
+        }
+      }
+    }
+  ]
+}

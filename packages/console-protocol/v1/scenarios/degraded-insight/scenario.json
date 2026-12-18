@@ -1,0 +1,4 @@
+{
+  "description": "The default world with insight timing out on every op: panels, alerts and tasks keep their last data as stale; nothing is created or closed from missing data.",
+  "base": "default"
+}

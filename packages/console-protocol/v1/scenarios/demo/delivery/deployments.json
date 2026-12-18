@@ -1,0 +1,184 @@
+{
+  "exchanges": [
+    {
+      "request": {
+        "project": "mara-b2b"
+      },
+      "reply": {
+        "rev": "fx-demo-deploys-mara-b2b-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-dd-4",
+              "project": "mara-b2b",
+              "env": "lk-teil",
+              "at": "2026-03-02T08:57:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:6672c17c5370f0ad8bb460fe12a6c66415f8212aa4796ac4147a0544dd87fb9d",
+                "commit": "9306da13c61bba02f7792197e53a8858e91b4499",
+                "title": "Teillieferungen",
+                "ref": "fix/teillieferung"
+              },
+              "by": {
+                "id": "u-lea",
+                "name": "Lea Kranz"
+              }
+            },
+            {
+              "id": "fx-dd-3",
+              "project": "mara-b2b",
+              "env": "pr-141",
+              "at": "2026-03-02T08:48:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:39b53c8fa48b7817e0f869c541bc7a35ee4b4afe68159e8833e5a3c815d91bf0",
+                "commit": "e4a5a603cd4c308474856d78cd5f81f2e988d1ad",
+                "title": "Sammelrechnung monatlich",
+                "ref": "feat/sammelrechnung"
+              },
+              "by": {
+                "id": "a-dev",
+                "name": "dev-agent"
+              }
+            },
+            {
+              "id": "fx-dd-1",
+              "project": "mara-b2b",
+              "env": "dev",
+              "at": "2026-03-02T05:10:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:2dfb3c71c012472cf119cfb98b4d9714e1836b2f828c2ae450fc1428893103fe",
+                "commit": "abe8b2c068aeeb78f2d81ff659126c94b40788f7",
+                "title": "Versandlabel als PDF",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "shop"
+      },
+      "reply": {
+        "rev": "fx-demo-deploys-shop-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-dd-2",
+              "project": "shop",
+              "env": "dev",
+              "at": "2026-03-02T07:30:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:51ba99ae5ba9486450671027db64d2abb9eef8b3e3c9c3c3afbbaab65b4d8acc",
+                "commit": "7d20b5b16b752e96d9364a42296eadaf84a21590",
+                "title": "Letzter Stand von main",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "lager"
+      },
+      "reply": {
+        "rev": "fx-demo-deploys-lager-1",
+        "value": {
+          "items": []
+        }
+      }
+    },
+    {
+      "reply": {
+        "rev": "fx-demo-deploys-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-dd-4",
+              "project": "mara-b2b",
+              "env": "lk-teil",
+              "at": "2026-03-02T08:57:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:6672c17c5370f0ad8bb460fe12a6c66415f8212aa4796ac4147a0544dd87fb9d",
+                "commit": "9306da13c61bba02f7792197e53a8858e91b4499",
+                "title": "Teillieferungen",
+                "ref": "fix/teillieferung"
+              },
+              "by": {
+                "id": "u-lea",
+                "name": "Lea Kranz"
+              }
+            },
+            {
+              "id": "fx-dd-3",
+              "project": "mara-b2b",
+              "env": "pr-141",
+              "at": "2026-03-02T08:48:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:39b53c8fa48b7817e0f869c541bc7a35ee4b4afe68159e8833e5a3c815d91bf0",
+                "commit": "e4a5a603cd4c308474856d78cd5f81f2e988d1ad",
+                "title": "Sammelrechnung monatlich",
+                "ref": "feat/sammelrechnung"
+              },
+              "by": {
+                "id": "a-dev",
+                "name": "dev-agent"
+              }
+            },
+            {
+              "id": "fx-dd-2",
+              "project": "shop",
+              "env": "dev",
+              "at": "2026-03-02T07:30:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:51ba99ae5ba9486450671027db64d2abb9eef8b3e3c9c3c3afbbaab65b4d8acc",
+                "commit": "7d20b5b16b752e96d9364a42296eadaf84a21590",
+                "title": "Letzter Stand von main",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            },
+            {
+              "id": "fx-dd-1",
+              "project": "mara-b2b",
+              "env": "dev",
+              "at": "2026-03-02T05:10:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:2dfb3c71c012472cf119cfb98b4d9714e1836b2f828c2ae450fc1428893103fe",
+                "commit": "abe8b2c068aeeb78f2d81ff659126c94b40788f7",
+                "title": "Versandlabel als PDF",
+                "ref": "main"
+              },
+              "by": {
+                "id": "a-ops",
+                "name": "ops-agent"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

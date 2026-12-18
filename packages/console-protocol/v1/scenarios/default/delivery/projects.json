@@ -1,0 +1,168 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-default-projects-1",
+        "value": {
+          "items": [
+            {
+              "id": "shop",
+              "kind": "app",
+              "name": "Shop",
+              "health": "warn",
+              "environments": [
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "warn",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:7df023da6f57e2710d1d1e7bb4657282300b17e53e81934a8e5f76e2db3cb486",
+                    "commit": "b7a940b92bb398cf3be20baea9acec2479e7fe73",
+                    "title": "Gutscheine im Checkout",
+                    "ref": "v2.15"
+                  },
+                  "deployedAt": "2026-03-01T07:00:00Z",
+                  "behindDev": 2,
+                  "url": "https://shop.nordwerk.test"
+                },
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:c53043531e79f40dbbcafb6b31a7a49c195b9503e647a40f443047ea6bbc8a9e",
+                    "commit": "2154923c8473a1b183f91cbb600e799205b408bb",
+                    "title": "Versandkosten nach Gewicht",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T07:25:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.shop.nordwerk.test"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Website",
+                  "url": "https://shop.nordwerk.test"
+                }
+              ]
+            },
+            {
+              "id": "lager",
+              "kind": "app",
+              "name": "Lager",
+              "health": "ok",
+              "environments": [
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:a7d3f696bb8e622bdf28d1fd7b315297692e6733643fd92c2c24e52033acdc64",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T04:00:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.lager.nordwerk.test"
+                },
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:7e875a70efc7d6a19b3504e92b15cf3f86f9881f757d020bb96ad081b8df5ff0",
+                    "commit": "a1df2f4ae31b2f6d0568ddb3f7b0ec23466f2364",
+                    "title": "Inventur-Export",
+                    "ref": "v0.9"
+                  },
+                  "deployedAt": "2026-02-27T09:00:00Z",
+                  "behindDev": 0,
+                  "url": "https://lager.nordwerk.test"
+                }
+              ]
+            },
+            {
+              "id": "b2b",
+              "kind": "app",
+              "name": "B2B-Portal",
+              "health": "bad",
+              "environments": [
+                {
+                  "name": "pr-141",
+                  "kind": "sandbox",
+                  "health": "unknown",
+                  "status": {
+                    "ready": false,
+                    "reason": "progressing"
+                  },
+                  "version": {
+                    "digest": "sha256:1ff914199b0828c6f55adf20dddcfc187d6cd4d5edae8b4ec38cff825a94d346",
+                    "commit": "221b23c254dcb1a06e7c88eb13156c1a7d5d7645",
+                    "title": "Sammelrechnung monatlich",
+                    "ref": "feat/sammelrechnung"
+                  },
+                  "deployedAt": "2026-03-02T08:56:00Z",
+                  "behindDev": 1,
+                  "url": "https://pr-141.b2b.nordwerk.test",
+                  "expiresAt": "2026-03-02T14:00:00Z"
+                },
+                {
+                  "name": "dev",
+                  "kind": "dev",
+                  "health": "ok",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:f73f184824f3b10414d1ba63e41b5113404c898e9928e4e7f7818ff67265d4d4",
+                    "commit": "07081e855494630ed725241b3bfe260922775133",
+                    "title": "Versandlabel als PDF",
+                    "ref": "main"
+                  },
+                  "deployedAt": "2026-03-02T05:10:00Z",
+                  "behindDev": 0,
+                  "url": "https://dev.b2b.nordwerk.test"
+                },
+                {
+                  "name": "prod",
+                  "kind": "prod",
+                  "health": "bad",
+                  "status": {
+                    "ready": true
+                  },
+                  "version": {
+                    "digest": "sha256:55ec27e0f05e38c4a1760708d996066fc8ce6ec139bf940883215feaac46aef1",
+                    "commit": "2b486825afe283d2a5d7ae099fa2b152e74e5f7e",
+                    "title": "Freigabe-Mail",
+                    "ref": "v1.8"
+                  },
+                  "deployedAt": "2026-03-02T08:10:00Z",
+                  "behindDev": 3,
+                  "url": "https://b2b.nordwerk.test"
+                }
+              ],
+              "links": [
+                {
+                  "label": "Portal",
+                  "url": "https://b2b.nordwerk.test"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

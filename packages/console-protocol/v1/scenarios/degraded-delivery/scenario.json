@@ -1,0 +1,4 @@
+{
+  "description": "The default world with no responder for delivery: Projekte keeps its last data as stale; chat and Offen work.",
+  "base": "default"
+}

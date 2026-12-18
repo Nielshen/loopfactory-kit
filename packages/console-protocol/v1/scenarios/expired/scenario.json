@@ -1,0 +1,4 @@
+{
+  "description": "The default world after the session ended: every op that needs a session answers unauthenticated; signing in again works.",
+  "base": "default"
+}

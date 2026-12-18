@@ -1,0 +1,49 @@
+{
+  "exchanges": [
+    {
+      "session": "fx-demo-mara-000001",
+      "reply": {
+        "rev": "fx-demo-tasks-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-dt-1",
+              "kind": "secret-rotation-overdue",
+              "title": "Zugang des Mail-Versands erneuern",
+              "steps": [
+                "Beim Mail-Anbieter einen neuen Zugang anlegen.",
+                "Den Wert auf der Bestätigungsseite eingeben."
+              ],
+              "due": "2026-03-01T09:00:00Z",
+              "project": "mara-b2b",
+              "link": {
+                "label": "Mail-Anbieter",
+                "url": "https://mail.example/settings/keys"
+              }
+            },
+            {
+              "id": "fx-dt-2",
+              "kind": "secret-exception-recheck",
+              "title": "Ausnahme für den Lieferanten-Zugang prüfen",
+              "steps": [
+                "Prüfen, ob der Lieferant inzwischen OIDC anbietet.",
+                "Die Ausnahme verlängern oder schließen."
+              ],
+              "due": "2026-03-09T09:00:00Z",
+              "project": "lager"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "Jonas and Lea may not read owner tasks.",
+      "reply": {
+        "error": {
+          "code": "forbidden",
+          "message": "role may not read owner tasks"
+        }
+      }
+    }
+  ]
+}

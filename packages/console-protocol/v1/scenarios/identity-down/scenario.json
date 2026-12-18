@@ -1,0 +1,4 @@
+{
+  "description": "The default world with no responder for identity: the component fails closed and serves no data.",
+  "base": "default"
+}

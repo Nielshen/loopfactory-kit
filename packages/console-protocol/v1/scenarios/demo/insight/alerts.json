@@ -1,0 +1,84 @@
+{
+  "exchanges": [
+    {
+      "session": "fx-demo-mara-000001",
+      "reply": {
+        "rev": "fx-demo-alerts-full-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-da-1",
+              "rule": "HttpLatencyHigh",
+              "severity": "bad",
+              "state": "firing",
+              "title": "Checkout langsam",
+              "summary": "p95 bei 900 ms.",
+              "project": "shop",
+              "env": "prod",
+              "since": "2026-03-02T08:35:00Z",
+              "silenced": false,
+              "panel": "http_p95"
+            },
+            {
+              "id": "fx-da-2",
+              "rule": "JobDurationHigh",
+              "severity": "warn",
+              "state": "firing",
+              "title": "Freigabe-Mails verzögert",
+              "summary": "Die Freigabe-Mails brauchen 4 Minuten.",
+              "project": "mara-b2b",
+              "env": "prod",
+              "since": "2026-03-02T08:20:00Z",
+              "silenced": false
+            },
+            {
+              "id": "fx-da-3",
+              "rule": "NodeDiskPressure",
+              "severity": "warn",
+              "state": "firing",
+              "title": "Plattenplatz knapp auf einem Knoten",
+              "project": "plattform",
+              "env": "prod",
+              "since": "2026-03-02T07:50:00Z",
+              "silenced": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reply": {
+        "rev": "fx-demo-alerts-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-da-1",
+              "rule": "HttpLatencyHigh",
+              "severity": "bad",
+              "state": "firing",
+              "title": "Checkout langsam",
+              "summary": "p95 bei 900 ms.",
+              "project": "shop",
+              "env": "prod",
+              "since": "2026-03-02T08:35:00Z",
+              "silenced": false,
+              "panel": "http_p95"
+            },
+            {
+              "id": "fx-da-2",
+              "rule": "JobDurationHigh",
+              "severity": "warn",
+              "state": "firing",
+              "title": "Freigabe-Mails verzögert",
+              "summary": "Die Freigabe-Mails brauchen 4 Minuten.",
+              "project": "mara-b2b",
+              "env": "prod",
+              "since": "2026-03-02T08:20:00Z",
+              "silenced": false
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "expectProblems": [
+        "value.items[0].id",
+        "value.nextCursor"
+      ],
+      "note": "A 64-bit integer id, and nextCursor null.",
+      "reply": {
+        "rev": "fx-malformed-deploys-1",
+        "value": {
+          "items": [
+            {
+              "id": 9007199254740992,
+              "project": "shop",
+              "env": "prod",
+              "at": "2026-03-02T08:50:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+              }
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    }
+  ]
+}

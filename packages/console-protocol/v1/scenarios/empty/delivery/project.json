@@ -1,0 +1,12 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "error": {
+          "code": "not-found",
+          "message": "no such project"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-demo-notices-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-dn-1",
+              "tone": "info",
+              "title": "Wartung Do 22:00–23:00",
+              "detail": "Deploys pausieren; laufende Apps sind nicht betroffen.",
+              "startsAt": "2026-03-05T22:00:00Z",
+              "endsAt": "2026-03-05T23:00:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "value": {
+          "endSessionUrl": "https://login.nordwerk.test/oidc/v1/end_session"
+        }
+      }
+    }
+  ]
+}

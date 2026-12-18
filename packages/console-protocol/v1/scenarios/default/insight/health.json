@@ -1,0 +1,55 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-default-health-1",
+        "value": {
+          "items": [
+            {
+              "project": "shop",
+              "env": "prod",
+              "health": "warn",
+              "since": "2026-03-02T08:15:00Z"
+            },
+            {
+              "project": "shop",
+              "env": "dev",
+              "health": "ok",
+              "since": "2026-03-01T09:00:00Z"
+            },
+            {
+              "project": "lager",
+              "env": "dev",
+              "health": "ok",
+              "since": "2026-03-01T09:00:00Z"
+            },
+            {
+              "project": "lager",
+              "env": "prod",
+              "health": "ok",
+              "since": "2026-03-01T09:00:00Z"
+            },
+            {
+              "project": "b2b",
+              "env": "pr-141",
+              "health": "unknown",
+              "since": "2026-03-02T08:15:00Z"
+            },
+            {
+              "project": "b2b",
+              "env": "dev",
+              "health": "ok",
+              "since": "2026-03-01T09:00:00Z"
+            },
+            {
+              "project": "b2b",
+              "env": "prod",
+              "health": "bad",
+              "since": "2026-03-02T08:15:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

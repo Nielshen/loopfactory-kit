@@ -1,0 +1,12 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-empty-alerts-1",
+        "value": {
+          "items": []
+        }
+      }
+    }
+  ]
+}

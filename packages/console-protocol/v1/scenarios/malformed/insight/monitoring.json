@@ -1,0 +1,31 @@
+{
+  "exchanges": [
+    {
+      "malformed": true,
+      "expectProblems": [
+        "value.panels[0].stepSeconds",
+        "value.panels[0].values[1]"
+      ],
+      "note": "A value as a string, and a step of zero.",
+      "reply": {
+        "rev": "fx-malformed-monitoring-1",
+        "value": {
+          "panels": [
+            {
+              "name": "http_rate",
+              "unit": "per-second",
+              "start": "2026-03-02T08:02:00Z",
+              "stepSeconds": 0,
+              "values": [
+                1,
+                "NaN",
+                null
+              ]
+            }
+          ],
+          "alerts": []
+        }
+      }
+    }
+  ]
+}

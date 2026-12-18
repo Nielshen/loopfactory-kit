@@ -6,6 +6,9 @@ schema = 1
 public = ["portal.example.com"]
 
 # The platform's capabilities the console's API calls over NATS, each
-# under lf.cap.<capability>.v1.<op>; nothing else on the bus yet.
+# under lf.cap.<capability>.v1.<op>; and the interim chat's stream and
+# bucket (src/chat/), which the platform creates in the tenant's account.
 [capabilities]
 platform = ["identity", "delivery", "insight"]   # CAPABILITIES in src/platform/mod.rs
+keyvalue = { buckets = ["chat-state"] }          # BUCKET in src/chat/mod.rs
+messaging = { streams = ["chat"] }               # STREAM in src/chat/mod.rs

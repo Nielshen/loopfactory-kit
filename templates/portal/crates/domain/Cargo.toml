@@ -8,5 +8,8 @@ publish = false
 # Pure rules and types: no I/O, no kit, no axum, no dependency of the app.
 [dependencies]
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

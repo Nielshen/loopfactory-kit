@@ -10,6 +10,8 @@
 //! A local stand-in: when the kit grows a clock and an id source, they
 //! fold into `kit::Host`.
 
+use std::future::Future;
+
 /// The host's ambient services, in the kit's `Send` shape.
 pub trait Ambient: Send + Sync + 'static {
     /// Milliseconds since the Unix epoch, from the wall clock. For ids and
@@ -27,6 +29,10 @@ pub trait Ambient: Send + Sync + 'static {
     /// Writes one line to the host's log. Only [`crate::log`] builds the
     /// lines.
     fn log(&self, line: &str);
+
+    /// Waits `ns` nanoseconds on the monotonic clock: a short pause between
+    /// two attempts, never a timeout.
+    fn pause(&self, ns: u64) -> impl Future<Output = ()> + Send;
 }
 
 /// Every host's monotonic clock is the platform clients' clock.
@@ -69,9 +75,11 @@ where
 pub mod fake {
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+    use std::future::Future;
+
     use super::{Ambient, NoRandomness, fill_from};
     use crate::kit::Host;
-    use crate::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv};
+    use crate::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv, FakeStream};
 
     /// The wall clock of every test host: 2026-12-18T09:30:00.250Z.
     pub const NOW_UNIX_MS: u64 = 1_797_586_200_250;
@@ -90,6 +98,7 @@ pub mod fake {
     #[derive(Debug, Default)]
     struct State {
         monotonic_ns: u64,
+        pauses: Vec<u64>,
         next_byte: u8,
         /// How many random bytes are left; `None` for no limit.
         entropy: Option<usize>,
@@ -121,12 +130,18 @@ pub mod fake {
         pub fn lines(&self) -> Vec<String> {
             lock(&self.lines).clone()
         }
+
+        /// The pauses asked for so far, in nanoseconds, oldest first.
+        pub fn pauses(&self) -> Vec<u64> {
+            lock(&self.state).pauses.clone()
+        }
     }
 
     impl Host for TestHost {
         type Config = FakeConfig;
         type Bus = FakeBus;
         type Kv = FakeKv;
+        type Stream = FakeStream;
 
         fn config(&self) -> &FakeConfig {
             Host::config(&self.kit)
@@ -138,6 +153,10 @@ pub mod fake {
 
         fn kv(&self, name: &str) -> FakeKv {
             Host::kv(&self.kit, name)
+        }
+
+        fn stream(&self, name: &str) -> FakeStream {
+            Host::stream(&self.kit, name)
         }
     }
 
@@ -174,6 +193,12 @@ pub mod fake {
 
         fn log(&self, line: &str) {
             lock(&self.lines).push(line.to_string());
+        }
+
+        /// Records the pause and returns at once.
+        fn pause(&self, ns: u64) -> impl Future<Output = ()> + Send {
+            lock(&self.state).pauses.push(ns);
+            std::future::ready(())
         }
     }
 }

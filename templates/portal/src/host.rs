@@ -7,9 +7,10 @@
 //! the conversion: anything with a branch sits behind a trait.
 //!
 //! The kit's `Bus` is `wasmcloud:nats/core` request and reply, which the
-//! platform clients (`crate::platform`) call the capabilities over.
-//! `Config` and `Kv` answer "nothing" until the world imports
-//! `wasi:config` and `wasmcloud:nats/kv`.
+//! platform clients (`crate::platform`) call the capabilities over; its
+//! `Kv` is `wasmcloud:nats/kv` and its `Stream` `wasmcloud:nats/jetstream`,
+//! which the chat (`crate::chat`) stores in. `Config` answers "nothing"
+//! until the world imports `wasi:config`.
 
 /// The bindings and the export, the only `unsafe` code of the component.
 #[expect(
@@ -40,14 +41,14 @@ use bindings::wasi::http::types::{
     ErrorCode, Fields, Method as WasiMethod, Request as WasiRequest, Response as WasiResponse,
 };
 use bindings::wasi::random::random;
-use bindings::wasmcloud::nats::core;
 use bindings::wasmcloud::nats::types::{HeaderEntry, NatsError, NatsMessage};
+use bindings::wasmcloud::nats::{core, jetstream, kv};
 use wit_bindgen::StreamResult;
 
 use crate::ambient::NoRandomness;
 use crate::assets::ASSETS;
 use crate::http::{BodyTooLarge, Malformed};
-use crate::kit::{Bus, Config, Entry, Host, KitError, Kv};
+use crate::kit::{Bus, Config, Entry, Host, KitError, Kv, Published, Stored, Stream};
 use crate::{Ambient, MAX_BODY_BYTES};
 
 struct Component;
@@ -191,12 +192,17 @@ impl Ambient for WasmCloud {
         drop(stderr.write_all(line.as_bytes()));
         drop(stderr.write_all(b"\n"));
     }
+
+    async fn pause(&self, ns: u64) {
+        monotonic_clock::wait_for(ns).await;
+    }
 }
 
 impl Host for WasmCloud {
     type Config = NoConfig;
     type Bus = NatsBus;
-    type Kv = NoKv;
+    type Kv = NatsKv;
+    type Stream = NatsStream;
 
     fn config(&self) -> &NoConfig {
         &NoConfig
@@ -206,8 +212,16 @@ impl Host for WasmCloud {
         &NatsBus
     }
 
-    fn kv(&self, _name: &str) -> NoKv {
-        NoKv
+    fn kv(&self, name: &str) -> NatsKv {
+        NatsKv {
+            bucket: name.to_string(),
+        }
+    }
+
+    fn stream(&self, name: &str) -> NatsStream {
+        NatsStream {
+            stream: name.to_string(),
+        }
     }
 }
 
@@ -284,44 +298,122 @@ fn kit_error(error: NatsError) -> KitError {
     }
 }
 
-/// No `wasmcloud:nats/kv` in the world yet: every call is denied.
-struct NoKv;
-
-fn not_imported() -> KitError {
-    KitError::Denied("the world imports no wasmcloud:nats/kv".into())
+/// `wasmcloud:nats/kv`. The bucket must exist and be in the grant; the
+/// platform creates the buckets named in `app.toml`.
+struct NatsKv {
+    bucket: String,
 }
 
-#[expect(
-    clippy::unused_async_trait_impl,
-    reason = "the trait's signatures: an answer without an import has nothing to await"
-)]
-impl Kv for NoKv {
-    async fn get(&self, _key: &str) -> Result<Option<Vec<u8>>, KitError> {
-        Err(not_imported())
+impl NatsKv {
+    async fn open(&self) -> Result<kv::Bucket, KitError> {
+        kv::open(self.bucket.clone()).await.map_err(kit_error)
+    }
+}
+
+impl Kv for NatsKv {
+    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KitError> {
+        Ok(self.get_revision(key).await?.map(|entry| entry.value))
     }
 
-    async fn get_revision(&self, _key: &str) -> Result<Option<Entry>, KitError> {
-        Err(not_imported())
+    async fn get_revision(&self, key: &str) -> Result<Option<Entry>, KitError> {
+        match self.open().await?.get(key.to_string()).await {
+            Ok(entry) => Ok(Some(Entry {
+                value: entry.value,
+                revision: entry.revision,
+            })),
+            Err(NatsError::KeyNotFound) => Ok(None),
+            Err(e) => Err(kit_error(e)),
+        }
     }
 
-    async fn put(&self, _key: &str, _value: Vec<u8>) -> Result<(), KitError> {
-        Err(not_imported())
+    async fn put(&self, key: &str, value: Vec<u8>) -> Result<(), KitError> {
+        let bucket = self.open().await?;
+        bucket
+            .put(key.to_string(), value)
+            .await
+            .map_err(kit_error)?;
+        Ok(())
     }
 
-    async fn create(&self, _key: &str, _value: Vec<u8>) -> Result<u64, KitError> {
-        Err(not_imported())
+    /// wasmCloud reports a key that exists as a `jetstream` error, not as
+    /// `revision-mismatch`; a re-read tells the two apart.
+    async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
+        let bucket = self.open().await?;
+        match bucket.create(key.to_string(), value).await {
+            Ok(revision) => Ok(revision),
+            Err(NatsError::Jetstream(why)) => match bucket.get(key.to_string()).await {
+                Ok(entry) => Err(KitError::RevisionMismatch(entry.revision)),
+                Err(_) => Err(kit_error(NatsError::Jetstream(why))),
+            },
+            Err(e) => Err(kit_error(e)),
+        }
     }
 
     async fn update(
         &self,
-        _key: &str,
-        _value: Vec<u8>,
-        _expected_revision: u64,
+        key: &str,
+        value: Vec<u8>,
+        expected_revision: u64,
     ) -> Result<u64, KitError> {
-        Err(not_imported())
+        let bucket = self.open().await?;
+        bucket
+            .update(key.to_string(), value, expected_revision)
+            .await
+            .map_err(kit_error)
     }
 
-    async fn delete(&self, _key: &str) -> Result<(), KitError> {
-        Err(not_imported())
+    async fn delete(&self, key: &str) -> Result<(), KitError> {
+        let bucket = self.open().await?;
+        bucket.delete(key.to_string()).await.map_err(kit_error)
+    }
+}
+
+/// `wasmcloud:nats/jetstream`. The stream must exist, cover the subject
+/// and be in the grant, with the subject in `subject-allow`; `get` is a
+/// direct get, so the stream needs `allow_direct`. The platform creates
+/// the streams named in `app.toml`.
+struct NatsStream {
+    stream: String,
+}
+
+/// The header a NATS stream deduplicates on.
+const MSG_ID_HEADER: &str = "Nats-Msg-Id";
+
+impl Stream for NatsStream {
+    async fn publish(
+        &self,
+        subject: &str,
+        msg_id: &str,
+        body: Vec<u8>,
+    ) -> Result<Published, KitError> {
+        let message = NatsMessage {
+            subject: subject.to_string(),
+            body,
+            reply_to: None,
+            headers: nats_headers(&[(MSG_ID_HEADER, msg_id)]),
+        };
+        let ack = jetstream::publish(message).await.map_err(kit_error)?;
+        if ack.stream_name != self.stream {
+            return Err(KitError::Denied(format!(
+                "{subject} is stored by {}, not {}",
+                ack.stream_name, self.stream
+            )));
+        }
+        Ok(Published {
+            seq: ack.sequence,
+            duplicate: ack.duplicate,
+        })
+    }
+
+    async fn get(&self, seq: u64) -> Result<Option<Stored>, KitError> {
+        match jetstream::get_by_sequence(self.stream.clone(), seq).await {
+            Ok(message) => Ok(Some(Stored {
+                subject: message.subject,
+                seq: message.sequence,
+                body: message.data,
+            })),
+            Err(NatsError::NotFound(_)) => Ok(None),
+            Err(e) => Err(kit_error(e)),
+        }
     }
 }

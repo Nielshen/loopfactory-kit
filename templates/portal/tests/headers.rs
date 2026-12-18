@@ -18,42 +18,26 @@ use portal::http::security::{StyleNonce, content_security_policy};
 use portal::kit::fake::FakeHost;
 use portal::settings::BUILD;
 
-/// The snapshot: every header of `GET /` from a fresh test host, in order.
+/// The snapshot: every header of `GET /` from a fresh test host, in order,
+/// in `snapshots/headers__the_header_snapshot_of_index_html.snap`. The
+/// build id stands as `[build]`, so the snapshot holds with `LF_BUILD` set.
 #[test]
 fn the_header_snapshot_of_index_html() {
     let res = get("/");
-    let headers: Vec<(String, String)> = res
+    assert_eq!(res.header("lf-build"), Some(BUILD));
+    let headers: Vec<String> = res
         .headers
         .iter()
-        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_string()))
+        .map(|(name, value)| {
+            let value = if name == "lf-build" {
+                "[build]"
+            } else {
+                value.to_str().unwrap()
+            };
+            format!("{name}: {value}")
+        })
         .collect();
-    let csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{FIRST_NONCE}'; \
-         img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
-         base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; \
-         require-trusted-types-for 'script'; trusted-types default"
-    );
-    let expected: Vec<(String, String)> = [
-        ("content-type", "text/html; charset=utf-8"),
-        ("cache-control", "no-store"),
-        ("content-length", "93"),
-        ("content-security-policy", csp.as_str()),
-        ("cross-origin-opener-policy", "same-origin"),
-        ("cross-origin-resource-policy", "same-origin"),
-        (
-            "permissions-policy",
-            "geolocation=(), camera=(), microphone=(), payment=(), usb=()",
-        ),
-        ("referrer-policy", "strict-origin-when-cross-origin"),
-        ("x-content-type-options", "nosniff"),
-        ("x-frame-options", "DENY"),
-        ("lf-request-id", FIRST_REQUEST_ID),
-        ("lf-build", BUILD),
-    ]
-    .into_iter()
-    .map(|(name, value)| (name.to_string(), value.to_string()))
-    .collect();
-    assert_eq!(headers, expected);
+    insta::assert_snapshot!(headers.join("\n"));
 }
 
 #[test]

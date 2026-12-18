@@ -35,10 +35,10 @@ use serde_json::{Value, json};
 use super::{ASSETS, Answer};
 
 /// `2026-03-02T09:00:00Z`, the catalogue's `FIXTURE_NOW`.
-pub const FIXTURE_NOW_MS: u64 = 1_772_442_000_000;
+pub(crate) const FIXTURE_NOW_MS: u64 = 1_772_442_000_000;
 
 /// The default scenario's owner.
-pub const OWNER: &str = "fx-default-owner-0001";
+pub(crate) const OWNER: &str = "fx-default-owner-0001";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -48,7 +48,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 // The protocol package on disk
 
 /// `v1/` of the protocol package, where an install or the kit puts it.
-pub fn protocol() -> PathBuf {
+pub(crate) fn protocol() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let installed = "node_modules/@loopfactory/console-protocol/v1";
     std::iter::once(root.join("web").join(installed))
@@ -62,13 +62,13 @@ pub fn protocol() -> PathBuf {
         .expect("the protocol package @loopfactory/console-protocol is not installed: bun install in web/")
 }
 
-pub fn read_json(path: &Path) -> Value {
+pub(crate) fn read_json(path: &Path) -> Value {
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// The op's fixture in `scenario`, through `base`.
-pub fn resolve(scenario: &str, spec: &OpSpec) -> Value {
+pub(crate) fn resolve(scenario: &str, spec: &OpSpec) -> Value {
     let dir = protocol().join("scenarios");
     let file = format!("{}/{}.json", spec.cap.as_str(), spec.op);
     let mut from = scenario.to_string();
@@ -86,12 +86,12 @@ pub fn resolve(scenario: &str, spec: &OpSpec) -> Value {
 }
 
 /// The permission table.
-pub fn permissions() -> Value {
+pub(crate) fn permissions() -> Value {
     read_json(&protocol().join("permissions.v1.json"))
 }
 
 /// `allowed(id, roles)` of the package: deny by default.
-pub fn allowed(table: &Value, id: &str, roles: &[&str]) -> bool {
+pub(crate) fn allowed(table: &Value, id: &str, roles: &[&str]) -> bool {
     let Some(row) = table["rows"]
         .as_array()
         .unwrap()
@@ -113,7 +113,7 @@ pub fn allowed(table: &Value, id: &str, roles: &[&str]) -> bool {
 
 /// `permissionsFor(roles)`: every non-public id the roles allow, in the
 /// table's order.
-pub fn permissions_for(table: &Value, roles: &[&str]) -> Vec<String> {
+pub(crate) fn permissions_for(table: &Value, roles: &[&str]) -> Vec<String> {
     table["rows"]
         .as_array()
         .unwrap()
@@ -127,7 +127,7 @@ pub fn permissions_for(table: &Value, roles: &[&str]) -> Vec<String> {
 
 /// JSON equality with numbers compared by value: `10` and `10.0` are one
 /// number in JSON.
-pub fn json_eq(a: &Value, b: &Value) -> bool {
+pub(crate) fn json_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
         (Value::Array(x), Value::Array(y)) => {
@@ -147,7 +147,7 @@ pub fn json_eq(a: &Value, b: &Value) -> bool {
 
 /// One call the bus saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeenCall {
+pub(crate) struct SeenCall {
     pub subject: String,
     pub headers: Vec<(String, String)>,
     pub body: Value,
@@ -155,11 +155,11 @@ pub struct SeenCall {
 
 impl SeenCall {
     /// `<cap>.<op>`.
-    pub fn op(&self) -> String {
+    pub(crate) fn op(&self) -> String {
         op_of(&self.subject).id()
     }
 
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(n, _)| n == name)
@@ -173,7 +173,7 @@ enum Override {
 }
 
 /// See the [module](self).
-pub struct ScenarioBus {
+pub(crate) struct ScenarioBus {
     scenario: String,
     overrides: Mutex<BTreeMap<String, Override>>,
     roles: Mutex<BTreeMap<String, Vec<String>>>,
@@ -332,7 +332,7 @@ impl Bus for ScenarioBus {
 /// A host for the route tests: the scenario bus, the kit's fake for the
 /// rest, the fixture clock, counting randomness and the log lines.
 #[derive(Debug)]
-pub struct ScenarioHost {
+pub(crate) struct ScenarioHost {
     kit: FakeHost,
     bus: ScenarioBus,
     monotonic_ns: Mutex<u64>,
@@ -341,7 +341,7 @@ pub struct ScenarioHost {
 }
 
 impl ScenarioHost {
-    pub fn new(scenario: &str) -> Arc<Self> {
+    pub(crate) fn new(scenario: &str) -> Arc<Self> {
         Arc::new(Self {
             kit: FakeHost::new(),
             bus: ScenarioBus {
@@ -359,43 +359,43 @@ impl ScenarioHost {
     }
 
     /// `op` answers `reply` (a whole envelope) from now on.
-    pub fn reply(&self, op: &OpSpec, reply: Value) {
+    pub(crate) fn reply(&self, op: &OpSpec, reply: Value) {
         lock(&self.bus.overrides).insert(op.id(), Override::Reply(reply));
     }
 
     /// `op` fails on the bus with `error` from now on.
-    pub fn fail(&self, op: &OpSpec, error: KitError) {
+    pub(crate) fn fail(&self, op: &OpSpec, error: KitError) {
         lock(&self.bus.overrides).insert(op.id(), Override::Fail(error));
     }
 
     /// The session `handle` has `roles`.
-    pub fn roles(&self, handle: &str, roles: &[&str]) {
+    pub(crate) fn roles(&self, handle: &str, roles: &[&str]) {
         lock(&self.bus.roles).insert(
             handle.to_string(),
             roles.iter().map(|r| (*r).to_string()).collect(),
         );
     }
 
-    pub fn calls(&self) -> Vec<SeenCall> {
+    pub(crate) fn calls(&self) -> Vec<SeenCall> {
         lock(&self.bus.calls).clone()
     }
 
-    pub fn ops(&self) -> Vec<String> {
+    pub(crate) fn ops(&self) -> Vec<String> {
         self.calls().iter().map(SeenCall::op).collect()
     }
 
     /// The most calls that were in flight at once.
-    pub fn most_in_flight(&self) -> usize {
+    pub(crate) fn most_in_flight(&self) -> usize {
         self.bus.most_in_flight.load(Ordering::SeqCst)
     }
 
-    pub fn forget(&self) {
+    pub(crate) fn forget(&self) {
         lock(&self.bus.calls).clear();
         lock(&self.lines).clear();
         self.bus.most_in_flight.store(0, Ordering::SeqCst);
     }
 
-    pub fn lines(&self) -> Vec<String> {
+    pub(crate) fn lines(&self) -> Vec<String> {
         lock(&self.lines).clone()
     }
 }
@@ -448,7 +448,7 @@ impl Ambient for ScenarioHost {
 
 /// `GET path` from the console's own page, signed in as `session` when
 /// given, with extra headers.
-pub fn get_as(session: Option<&str>, path: &str, headers: &[(&str, &str)]) -> Request<Body> {
+pub(crate) fn get_as(session: Option<&str>, path: &str, headers: &[(&str, &str)]) -> Request<Body> {
     let mut builder = Request::builder()
         .method(Method::GET)
         .uri(path)
@@ -463,7 +463,7 @@ pub fn get_as(session: Option<&str>, path: &str, headers: &[(&str, &str)]) -> Re
 }
 
 /// Sends `request` through the whole frame.
-pub fn send_on(host: &Arc<ScenarioHost>, request: Request<Body>) -> Answer {
+pub(crate) fn send_on(host: &Arc<ScenarioHost>, request: Request<Body>) -> Answer {
     block_on(async {
         let response = portal::http::handle(Arc::clone(host), ASSETS, request).await;
         let (parts, body) = response.into_parts();
@@ -477,6 +477,6 @@ pub fn send_on(host: &Arc<ScenarioHost>, request: Request<Body>) -> Answer {
 }
 
 /// `GET path` as the default scenario's owner.
-pub fn owner_get(host: &Arc<ScenarioHost>, path: &str) -> Answer {
+pub(crate) fn owner_get(host: &Arc<ScenarioHost>, path: &str) -> Answer {
     send_on(host, get_as(Some(OWNER), path, &[]))
 }

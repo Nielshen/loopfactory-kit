@@ -34,10 +34,13 @@ impl Config for FakeConfig {
 /// One request the app sent over a [`FakeBus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BusCall {
+    /// The subject the request went to.
     pub subject: String,
     /// `(name, value)`, in the order sent.
     pub headers: Vec<(String, String)>,
+    /// The request's body.
     pub body: Vec<u8>,
+    /// How long the app said it would wait.
     pub timeout: Duration,
 }
 
@@ -59,6 +62,7 @@ impl std::fmt::Debug for FakeBus {
 
 impl FakeBus {
     /// Answers `subject` with `reply`, which may also return an error.
+    #[must_use]
     pub fn on(
         mut self,
         subject: &str,
@@ -69,6 +73,7 @@ impl FakeBus {
     }
 
     /// Fails every request on `subject` with `error`.
+    #[must_use]
     pub fn fail(self, subject: &str, error: KitError) -> Self {
         self.on(subject, move |_| Err(error.clone()))
     }
@@ -89,6 +94,10 @@ fn header_refused(name: &str, value: &str) -> bool {
         || value.contains(['\r', '\n'])
 }
 
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the trait's signatures: a fake answers at once"
+)]
 impl Bus for FakeBus {
     /// Records every call, refused ones included. A header the host would
     /// refuse fails as `Denied`, as on wasmCloud.
@@ -121,19 +130,31 @@ impl Bus for FakeBus {
 /// What a key-value call asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KvOp {
+    /// [`Kv::get`]
     Get,
+    /// [`Kv::get_revision`]
     GetRevision,
+    /// [`Kv::put`]
     Put,
+    /// [`Kv::create`]
     Create,
-    Update { expected_revision: u64 },
+    /// [`Kv::update`], with the revision the app expected.
+    Update {
+        /// The `expected_revision` the app passed.
+        expected_revision: u64,
+    },
+    /// [`Kv::delete`]
     Delete,
 }
 
 /// One key-value call the app made, refused ones included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KvCall {
+    /// The bucket the handle was for, granted or not.
     pub bucket: String,
+    /// The key.
     pub key: String,
+    /// What the call asked for.
     pub op: KvOp,
 }
 
@@ -221,6 +242,10 @@ impl FakeKv {
     }
 }
 
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the trait's signatures: a fake answers at once"
+)]
 impl Kv for FakeKv {
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KitError> {
         self.call(KvOp::Get, key, |state, at| {
@@ -268,29 +293,40 @@ impl Kv for FakeKv {
     }
 }
 
+/// A host for tests: a config map, a [`FakeBus`] and in-memory buckets.
 #[derive(Debug, Default)]
 pub struct FakeHost {
+    /// What [`Config::get`] answers.
     pub config: FakeConfig,
+    /// The bus requests go to.
     pub bus: FakeBus,
+    /// The buckets the app was granted; any other is `Denied`.
     pub buckets: Vec<String>,
     kv: Arc<Mutex<KvState>>,
 }
 
 impl FakeHost {
+    /// A host with no config, a bus without responders and no bucket.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The host with the config `key` set to `value`.
+    #[must_use]
     pub fn config(mut self, key: &str, value: &str) -> Self {
         self.config.0.insert(key.to_string(), value.to_string());
         self
     }
 
+    /// The host with the bucket `name` granted.
+    #[must_use]
     pub fn bucket(mut self, name: &str) -> Self {
         self.buckets.push(name.to_string());
         self
     }
 
+    /// The host with `bus` as its bus.
+    #[must_use]
     pub fn bus(mut self, bus: FakeBus) -> Self {
         self.bus = bus;
         self
@@ -342,6 +378,10 @@ impl Host for FakeHost {
 
 /// Runs a future whose every await is ready at once, as with the fakes
 /// above. Gives up after many polls instead of hanging a test.
+///
+/// # Panics
+///
+/// When the future is still pending after 10 000 polls.
 pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     let mut cx = Context::from_waker(Waker::noop());

@@ -89,6 +89,18 @@ traits stay as they are.
 `templates/portal/src/kit/` holds a copy of `mod.rs` and `fake.rs`;
 change both together (`scripts/templates.test.ts` fails if they differ).
 
+## The gates
+
+CI runs the Cargo gates of the harness's shape `rust-wasm` here as in
+`templates/portal` (its README lists them): rustfmt, Clippy on both
+targets with `-D warnings`, nextest and the doc tests, rustdoc,
+cargo-machete and cargo-deny. `Cargo.toml` `[workspace.lints]`,
+`clippy.toml`, `rustfmt.toml`, `deny.toml` and `.config/nextest.toml`
+are the shape's, `deny.toml`'s marked lists filled for this crate's tree.
+A lint is loosened only with `#[expect(lint, reason = "…")]`: here on the
+bindings module (`unsafe_code`), the one log function in `src/app.rs`
+(`print_stderr`) and the kit fakes (`unused_async_trait_impl`).
+
 ## Build and test
 
 Pinned: Rust 1.100.1 (`rust-toolchain.toml`, with the `wasm32-wasip2`
@@ -100,6 +112,7 @@ installs by version and sha256.
 
 ```sh
 cargo test                                   # the app against the fakes, native
+cargo nextest run                            # the same, as CI runs them
 bun run --cwd web build                      # the frontend into web/dist
 cargo build --release --target wasm32-wasip2 # target/wasm32-wasip2/release/wasm_app.wasm
 wash build                                   # both steps, as .wash/config.yaml says

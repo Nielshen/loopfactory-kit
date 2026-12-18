@@ -93,6 +93,7 @@ impl ETag {
 /// the user it cached the answer for, and the revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cached {
+    /// The user the answer was cached for.
     pub user: String,
     /// Passed to the capability as `ifRev`.
     pub rev: String,

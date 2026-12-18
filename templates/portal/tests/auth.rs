@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -35,12 +36,12 @@ const SET_SESSION: &str =
 const CLEAR_SESSION: &str =
     "__Host-lf_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict";
 
-fn value(value: Value) -> Result<Vec<u8>, KitError> {
-    Ok(serde_json::to_vec(&json!({ "value": value })).unwrap())
+fn value(value: &Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({ "value": value })).unwrap()
 }
 
-fn refusal(code: &str) -> Result<Vec<u8>, KitError> {
-    Ok(serde_json::to_vec(&json!({ "error": { "code": code, "message": "fx" } })).unwrap())
+fn refusal(code: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({ "error": { "code": code, "message": "fx" } })).unwrap()
 }
 
 /// `identity` as the default scenario has it: `login.begin` echoes the
@@ -50,26 +51,26 @@ fn identity(complete_return_to: impl Into<String>) -> FakeBus {
     let complete_return_to = complete_return_to.into();
     FakeBus::default()
         .on(&IDENTITY_LOGIN_BEGIN.subject(), |_| {
-            value(json!({
+            Ok(value(&json!({
                 "loginId": LOGIN_ID,
                 "authorizeUrl": AUTHORIZE,
                 "expiresAt": "2026-12-18T09:40:00Z",
-            }))
+            })))
         })
         .on(&IDENTITY_LOGIN_COMPLETE.subject(), move |body| {
             let request: Value = serde_json::from_slice(body).unwrap();
             if request["loginId"] != LOGIN_ID || request["state"] != STATE {
-                return refusal("unauthenticated");
+                return Ok(refusal("unauthenticated"));
             }
-            value(json!({
+            Ok(value(&json!({
                 "handle": HANDLE,
                 "returnTo": complete_return_to,
                 "expiresAt": "2026-12-18T21:30:00Z",
                 "idleExpiresAt": "2026-12-18T10:30:00Z",
-            }))
+            })))
         })
         .on(&IDENTITY_LOGOUT.subject(), |_| {
-            value(json!({ "endSessionUrl": END_SESSION }))
+            Ok(value(&json!({ "endSessionUrl": END_SESSION })))
         })
 }
 
@@ -268,7 +269,7 @@ fn login_fails_without_identity_and_sets_no_cookie() {
         host_with(FakeBus::default().fail(&IDENTITY_LOGIN_BEGIN.subject(), KitError::NoResponders));
     let res = login(&host, "%2F");
     assert_error(&res, 503, "unavailable");
-    assert!(set_cookies(&res).is_empty());
+    assert!(set_cookies(&res).is_empty(), "{:?}", set_cookies(&res));
     assert!(host.lines()[0].contains("\"cause\":\"auth.login-begin\""));
 }
 
@@ -276,15 +277,15 @@ fn login_fails_without_identity_and_sets_no_cookie() {
 #[test]
 fn a_login_id_that_breaks_the_cookie_is_refused() {
     let host = host_with(FakeBus::default().on(&IDENTITY_LOGIN_BEGIN.subject(), |_| {
-        value(json!({
+        Ok(value(&json!({
             "loginId": "x;Domain=example.com",
             "authorizeUrl": AUTHORIZE,
             "expiresAt": "2026-12-18T09:40:00Z",
-        }))
+        })))
     }));
     let res = login(&host, "%2F");
     assert_error(&res, 502, "unavailable");
-    assert!(set_cookies(&res).is_empty());
+    assert!(set_cookies(&res).is_empty(), "{:?}", set_cookies(&res));
 }
 
 #[test]
@@ -292,7 +293,11 @@ fn a_head_never_starts_a_sign_in() {
     let host = host();
     let res = send_to(&host, req(Method::HEAD, "/auth/login", SAME_ORIGIN_NAV));
     assert_eq!(res.status, 405);
-    assert!(host.kit.bus.calls().is_empty());
+    assert!(
+        host.kit.bus.calls().is_empty(),
+        "{:?}",
+        host.kit.bus.calls()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -418,11 +423,15 @@ fn logout_without_a_session_is_already_done() {
         assert_eq!(res.json(), json!({}));
         assert_eq!(set_cookies(&res), [CLEAR_SESSION]);
         assert!(res.header("clear-site-data").is_some());
-        assert!(host.kit.bus.calls().is_empty());
+        assert!(
+            host.kit.bus.calls().is_empty(),
+            "{:?}",
+            host.kit.bus.calls()
+        );
     }
-    let host = host_with(
-        FakeBus::default().on(&IDENTITY_LOGOUT.subject(), |_| refusal("unauthenticated")),
-    );
+    let host = host_with(FakeBus::default().on(&IDENTITY_LOGOUT.subject(), |_| {
+        Ok(refusal("unauthenticated"))
+    }));
     let res = logout(&host, Some(SESSION_COOKIE));
     assert_eq!(res.status, 200);
     assert_eq!(set_cookies(&res), [CLEAR_SESSION]);
@@ -435,7 +444,7 @@ fn a_failed_logout_keeps_the_cookie() {
     let host = host_with(FakeBus::default().fail(&IDENTITY_LOGOUT.subject(), KitError::Timeout));
     let res = logout(&host, Some(SESSION_COOKIE));
     assert_error(&res, 504, "timeout");
-    assert!(set_cookies(&res).is_empty());
+    assert!(set_cookies(&res).is_empty(), "{:?}", set_cookies(&res));
     assert_eq!(res.header("clear-site-data"), None);
 }
 
@@ -451,7 +460,11 @@ fn logout_is_post_only() {
         ),
     );
     assert_eq!(res.status, 405);
-    assert!(host.kit.bus.calls().is_empty());
+    assert!(
+        host.kit.bus.calls().is_empty(),
+        "{:?}",
+        host.kit.bus.calls()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +530,10 @@ fn stays_on_this_origin(location: &str) -> bool {
 }
 
 fn percent_encode(raw: &str) -> String {
-    raw.bytes().map(|b| format!("%{b:02X}")).collect()
+    raw.bytes().fold(String::new(), |mut out, b| {
+        write!(out, "%{b:02X}").unwrap();
+        out
+    })
 }
 
 /// Strings made of the characters that matter to a URL parser, plus any.

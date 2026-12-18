@@ -38,6 +38,7 @@ use crate::platform::wire::{
 };
 use crate::platform::{Delivery, Identity, Insight, PlatformError};
 
+/// `GET /api/v1/projects`.
 pub async fn list<H: Host + Ambient>(
     State(host): State<Arc<H>>,
     request: Request<Body>,
@@ -68,6 +69,7 @@ pub async fn list<H: Host + Ambient>(
     )
 }
 
+/// `GET /api/v1/projects/{id}`.
 pub async fn one<H: Host + Ambient>(
     State(host): State<Arc<H>>,
     Path(id): Path<String>,
@@ -99,6 +101,7 @@ pub async fn one<H: Host + Ambient>(
     )
 }
 
+/// `GET /api/v1/projects/{id}/monitoring`.
 pub async fn monitoring<H: Host + Ambient>(
     State(host): State<Arc<H>>,
     Path(id): Path<String>,
@@ -141,6 +144,7 @@ pub async fn monitoring<H: Host + Ambient>(
     )
 }
 
+/// `GET /api/v1/projects/{id}/deployments`.
 pub async fn deployments<H: Host + Ambient>(
     State(host): State<Arc<H>>,
     Path(id): Path<String>,

@@ -2,28 +2,41 @@
 
 use serde::Serialize;
 
+/// The request method; the ones routes match on have a variant of their own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Method {
+    /// `GET`
     Get,
+    /// `HEAD`
     Head,
+    /// `POST`
     Post,
+    /// `PUT`
     Put,
+    /// `DELETE`
     Delete,
+    /// Any other method, as sent.
     Other(String),
 }
 
+/// A request as a route sees it.
 #[derive(Debug, Clone)]
 pub struct Request {
+    /// The method.
     pub method: Method,
     /// The path without the query, always starting with `/`.
     pub path: String,
+    /// The query without its `?`, if there is one.
     pub query: Option<String>,
     /// Header names in lower case.
     pub headers: Vec<(String, String)>,
+    /// The body, read whole.
     pub body: Vec<u8>,
 }
 
 impl Request {
+    /// A request without headers and body; `path_with_query` is split at
+    /// its first `?`, and a missing leading `/` is added.
     pub fn new(method: Method, path_with_query: &str) -> Self {
         let (path, query) = match path_with_query.split_once('?') {
             Some((path, query)) => (path, Some(query.to_string())),
@@ -43,11 +56,14 @@ impl Request {
         }
     }
 
+    /// The request with `body` as its body.
+    #[must_use]
     pub fn with_body(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.body = body.into();
         self
     }
 
+    /// The first header named `name`, compared without case.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -56,14 +72,19 @@ impl Request {
     }
 }
 
+/// A response as a route returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
+    /// The status code.
     pub status: u16,
+    /// `(name, value)`, in the order added.
     pub headers: Vec<(String, String)>,
+    /// The body.
     pub body: Vec<u8>,
 }
 
 impl Response {
+    /// A response with `status`, no headers and an empty body.
     pub fn new(status: u16) -> Self {
         Self {
             status,
@@ -72,11 +93,15 @@ impl Response {
         }
     }
 
+    /// The response with the header `name: value` added.
+    #[must_use]
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_string(), value.to_string()));
         self
     }
 
+    /// The response with `body` as its body.
+    #[must_use]
     pub fn with_body(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.body = body.into();
         self
@@ -102,6 +127,7 @@ impl Response {
             .with_body(body.to_string())
     }
 
+    /// The first header named `name`, compared without case.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()

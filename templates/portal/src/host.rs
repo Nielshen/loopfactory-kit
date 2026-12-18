@@ -11,12 +11,22 @@
 //! `Config` and `Kv` answer "nothing" until the world imports
 //! `wasi:config` and `wasmcloud:nats/kv`.
 
+/// The bindings and the export, the only `unsafe` code of the component.
+#[expect(
+    unsafe_code,
+    clippy::same_length_and_capacity,
+    reason = "wit-bindgen generated bindings"
+)]
 mod bindings {
+    use super::Component;
+
     wit_bindgen::generate!({
         world: "app",
         path: "wit",
         generate_all,
     });
+
+    export!(Component with_types_in self);
 }
 
 use std::io::Write as _;
@@ -49,8 +59,6 @@ impl Guest for Component {
         Ok(write_response(response).await)
     }
 }
-
-bindings::export!(Component with_types_in bindings);
 
 /// The WASI request as an `axum::http` one, with the raw path. A body
 /// above the cap is not read: the request carries [`BodyTooLarge`]
@@ -125,7 +133,8 @@ async fn read_body(request: WasiRequest, limit: usize) -> Option<Vec<u8>> {
         None => Err(ErrorCode::HttpRequestBodySize(None)),
     };
     wit_bindgen::spawn_local(async move {
-        let _ = done_tx.write(done).await;
+        // Nothing to do if the host stopped listening.
+        drop(done_tx.write(done).await);
     });
     result
 }
@@ -135,11 +144,11 @@ async fn write_response(response: axum::http::Response<Body>) -> WasiResponse {
     // The frame's bodies are in memory already: collecting does not wait.
     let body = axum::body::to_bytes(body, usize::MAX)
         .await
-        .map(|bytes| bytes.to_vec())
-        .unwrap_or_default();
+        .map_or_else(|_| Vec::new(), |bytes| bytes.to_vec());
     let fields = Fields::new();
     for (name, value) in &parts.headers {
-        let _ = fields.append(name.as_str(), value.as_bytes());
+        // A header the host refuses is left out.
+        drop(fields.append(name.as_str(), value.as_bytes()));
     }
     let (mut body_tx, body_rx) = bindings::wit_stream::new();
     let (trailers_tx, trailers_rx) = bindings::wit_future::new(|| Ok(None));
@@ -148,7 +157,7 @@ async fn write_response(response: axum::http::Response<Body>) -> WasiResponse {
             body_tx.write_all(body).await;
         }
         drop(body_tx);
-        let _ = trailers_tx.write(Ok(None)).await;
+        drop(trailers_tx.write(Ok(None)).await);
     });
     let (wasi_response, _sent) = WasiResponse::new(fields, Some(body_rx), trailers_rx);
     let _ = wasi_response.set_status_code(parts.status.as_u16());
@@ -177,8 +186,10 @@ impl Ambient for WasmCloud {
 
     fn log(&self, line: &str) {
         let mut stderr = std::io::stderr().lock();
-        let _ = stderr.write_all(line.as_bytes());
-        let _ = stderr.write_all(b"\n");
+        // A log line that cannot be written is lost; there is nowhere else
+        // to report it.
+        drop(stderr.write_all(line.as_bytes()));
+        drop(stderr.write_all(b"\n"));
     }
 }
 
@@ -258,7 +269,18 @@ fn kit_error(error: NatsError) -> KitError {
         NatsError::Timeout(_) => KitError::Timeout,
         NatsError::NoResponders => KitError::NoResponders,
         NatsError::RevisionMismatch(current) => KitError::RevisionMismatch(current),
-        other => KitError::Unavailable(format!("{other:?}")),
+        other @ (NatsError::Connection(_)
+        | NatsError::Disconnected
+        | NatsError::MaxPayloadExceeded(_)
+        | NatsError::Jetstream(_)
+        | NatsError::KeyNotFound
+        | NatsError::NoMessages
+        | NatsError::LimitExceeded(_)
+        | NatsError::NotFound(_)
+        | NatsError::UnsupportedByServer(_)
+        | NatsError::AlreadySettled
+        | NatsError::AckOwnedByHost
+        | NatsError::Unexpected(_)) => KitError::Unavailable(format!("{other:?}")),
     }
 }
 
@@ -269,6 +291,10 @@ fn not_imported() -> KitError {
     KitError::Denied("the world imports no wasmcloud:nats/kv".into())
 }
 
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the trait's signatures: an answer without an import has nothing to await"
+)]
 impl Kv for NoKv {
     async fn get(&self, _key: &str) -> Result<Option<Vec<u8>>, KitError> {
         Err(not_imported())

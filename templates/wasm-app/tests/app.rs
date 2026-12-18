@@ -1,8 +1,5 @@
 //! The app against in-memory fakes: no runtime, no NATS, no cluster.
 
-// A failing index in a test is a failing test.
-#![allow(clippy::indexing_slicing)]
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -259,7 +256,7 @@ fn greet_checks_its_input_and_the_reply() {
     let host = host().bus(FakeBus::default().on(GREETER_SUBJECT, |_| Ok(b"not json".to_vec())));
     let bad = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":""}"#);
     assert_eq!(call(&host, bad).status, 400);
-    assert!(host.bus.calls().is_empty());
+    assert!(host.bus.calls().is_empty(), "{:?}", host.bus.calls());
     let ok = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#);
     assert_eq!(call(&host, ok).status, 502);
 }
@@ -328,7 +325,7 @@ fn static_files_take_get_and_head_only() {
     let host = host();
     let head = call(&host, Request::new(Method::Head, "/favicon.svg"));
     assert_eq!(head.status, 200);
-    assert!(head.body.is_empty());
+    assert!(head.body.is_empty(), "{:?}", head.body);
     assert_eq!(head.header("content-type"), Some("image/svg+xml"));
     assert_eq!(call(&host, Request::new(Method::Post, "/")).status, 405);
 }

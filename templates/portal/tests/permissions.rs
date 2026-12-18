@@ -89,10 +89,10 @@ fn the_matrix_of_routes_and_roles_follows_the_table() {
             }
             if route.path == "/api/v1/glance" && may {
                 let tasks = &res.json()["tasks"];
-                if !allowed(&table, &INSIGHT_TASKS.id(), &names) {
-                    assert_eq!(tasks, &json!({"due": 0, "overdue": 0}), "{cell}");
-                } else {
+                if allowed(&table, &INSIGHT_TASKS.id(), &names) {
                     assert_eq!(tasks, &json!({"due": 1, "overdue": 0}), "{cell}");
+                } else {
+                    assert_eq!(tasks, &json!({"due": 0, "overdue": 0}), "{cell}");
                 }
             }
             if route.path == "/api/v1/session" {
@@ -114,13 +114,13 @@ fn without_a_session_every_route_is_401() {
         let host = ScenarioHost::new("default");
         let res = send_on(&host, get_as(None, &path_of(route), &[]));
         assert_error(&res, 401, "unauthenticated");
-        assert!(host.calls().is_empty());
+        assert!(host.calls().is_empty(), "{:?}", host.calls());
     }
     // A cookie that cannot be a handle counts as none.
     let host = ScenarioHost::new("default");
     let res = send_on(&host, get_as(Some("x;y"), "/api/v1/projects", &[]));
     assert_error(&res, 401, "unauthenticated");
-    assert!(host.calls().is_empty());
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
 }
 
 /// The capability is the first line; the session's permissions are the

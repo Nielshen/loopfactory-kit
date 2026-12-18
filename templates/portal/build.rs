@@ -48,7 +48,11 @@ fn main() {
         "/// Every file of `web/dist` once, sorted by path.\npub static ASSETS: &[Asset] = &[\n",
     );
     for rel in &rels {
-        if rel.ends_with(".map") || rel.ends_with(".map.gz") {
+        let unzipped = rel.strip_suffix(".gz").unwrap_or(rel);
+        if Path::new(unzipped)
+            .extension()
+            .is_some_and(|ext| ext == "map")
+        {
             continue;
         }
         if rel

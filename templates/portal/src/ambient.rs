@@ -217,7 +217,9 @@ mod tests {
 
     #[test]
     fn an_empty_buffer_asks_nothing() {
-        let result = fill_from(&mut [], |_| -> Vec<u8> { unreachable!() });
+        let result = fill_from(&mut [], |_| -> Vec<u8> {
+            panic!("asked the host for bytes")
+        });
         assert_eq!(result, Ok(()));
     }
 }

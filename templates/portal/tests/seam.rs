@@ -274,7 +274,7 @@ fn a_comment_marker_in_a_literal_hides_nothing() {
         r#"let u = "https://x"; wit_bindgen::generate!({});"#,
         r##"let u = r#"a "// b"#; wit_bindgen::x();"##,
         r#"let c = '"'; let s = "//"; wit_bindgen::x();"#,
-        r#"let q = '\''; fn f<'a>(x: &'a str) {} wit_bindgen::x();"#,
+        r"let q = '\''; fn f<'a>(x: &'a str) {} wit_bindgen::x();",
         "let s = \"a\\\"//\"; wit_bindgen::x();",
     ] {
         assert!(
@@ -374,7 +374,7 @@ fn the_world_imports_only_wasi_and_listed_host_interfaces() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let world = fs::read_to_string(root.join("wit/world.wit")).unwrap();
     let imports = imports(&world);
-    assert!(!imports.is_empty());
+    assert!(!imports.is_empty(), "no import found");
     let refused: Vec<&String> = imports.iter().filter(|i| !allowed(i)).collect();
     assert!(refused.is_empty(), "{refused:?}");
 }

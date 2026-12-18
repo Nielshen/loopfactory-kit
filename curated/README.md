@@ -73,6 +73,7 @@ Where a row offers two crates, an app picks one and stays with it.
 | IDs, randomness | `uuid`, `rand`, `getrandom` | `uuid` with `v4`, `v7` |
 | Regular expressions | `regex` | |
 | Property tests, tests only | `proptest` | `=1.12.0`, a dev-dependency, never in a component; without default features, `std` only. See [the amendment](#amendment-2026-12-18-proptest) |
+| Snapshot tests, tests only | `insta` | `=1.49.0`, a dev-dependency, never in a component; without default features, `json` only. See [the amendment](#amendment-2026-12-18-insta) |
 | Images | `image` | heavy work goes to the platform's `media` capability |
 | Compression | `flate2`, `ruzstd`, `zstd`, `lz4_flex` | |
 | Archives | `zip` | |
@@ -161,6 +162,26 @@ Its transitive crates come with it, at the versions of
 `num-traits`, `bitflags`, `unarray` and their helpers. None is a
 procedural macro; four have a `build.rs` (`getrandom`, `libc`,
 `num-traits`, `cpufeatures`), which runs in the test build only.
+
+### Amendment 2026-12-18: insta
+
+The harness's shape `rust-wasm` names `insta` and `proptest` as the
+dev-dependencies of an app's tests, and the template gates (K10) adopt
+the shape. A snapshot test compares an answer, a header set or generated
+text with a file committed beside the test (`tests/snapshots/`), so a
+change shows in the pull request's diff. Added:
+
+- `insta` `=1.49.0`, without default features, with `json` only: no
+  terminal colours and no `cargo-insta`. Under `CI=true` a changed
+  snapshot fails and nothing is written; a change is accepted with
+  `INSTA_UPDATE=always` and reviewed in the diff. A dev-dependency of a
+  template's tests, never a dependency of a component.
+
+Its transitive crates come with it, at the versions of
+[`templates/portal/Cargo.lock`](../templates/portal/Cargo.lock):
+`similar`, `once_cell`, `tempfile` and through it `fastrand`, `rustix`,
+`errno` and `linux-raw-sys`. None is a procedural macro; `rustix` has a
+`build.rs`, which runs in the test build only.
 
 ## npm packages
 

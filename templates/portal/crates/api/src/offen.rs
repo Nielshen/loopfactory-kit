@@ -112,6 +112,10 @@ pub enum ItemSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the variants serialise to insight's task kinds, `secret-rotation-due` and the others"
+)]
 pub enum TaskKind {
     SecretRotationDue,
     SecretRotationOverdue,
@@ -175,7 +179,7 @@ pub struct OffenActionRequest {
 
 /// `choice` is present exactly when the action is `choose`.
 fn choice_matches(action: OffenAction) -> impl FnOnce(&Option<ChoiceId>, &()) -> garde::Result {
-    move |choice, _| match (action, choice) {
+    move |choice, ()| match (action, choice) {
         (OffenAction::Choose, None) => Err(garde::Error::new("choose needs a choice")),
         (OffenAction::Done | OffenAction::Ignore, Some(_)) => {
             Err(garde::Error::new("only choose takes a choice"))

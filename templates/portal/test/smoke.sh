@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds the component and runs it under `wash dev`, then runs
-# test/smoke.ts, checks the size budgets (scripts/size.ts), and
-# compares its real imports and exports with test/component.wit.snapshot.
+# test/smoke.ts, validates the component (wasm-tools validate), checks the
+# size budgets (scripts/size.ts), and compares its real imports and
+# exports with test/component.wit.snapshot.
 # No cluster, no credentials: a local nats-server stands in for the
 # platform's, with no responder on the capability subjects yet. Needs on
-# PATH: wash, nats-server, bun, cargo (rustup reads rust-toolchain.toml).
+# PATH: wash, nats-server, wasm-tools, bun, cargo (rustup reads
+# rust-toolchain.toml).
 # Uses 127.0.0.1:4222 and :8000.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,6 +33,10 @@ if ! bun test/smoke.ts http://127.0.0.1:8000; then
   tail -n 40 "$work/wash.log" >&2
   exit 1
 fi
+
+# The release component is valid WebAssembly and a valid component.
+wasm-tools validate "$component"
+echo "smoke: the component validates"
 
 # The size budgets: the component, scripts, CSS and fonts, each with its
 # change against scripts/size.json; fails over a hard limit.

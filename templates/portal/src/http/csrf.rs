@@ -50,10 +50,15 @@ pub enum Policy {
 /// Which rule a request broke; its name goes into the log line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
+    /// `Sec-Fetch-Site` names another site.
     Site,
+    /// `Origin` is not the portal's own.
     Origin,
+    /// `X-LF-CSRF: 1` is missing.
     Header,
+    /// The body is not `application/json`.
     ContentType,
+    /// A navigation where only `fetch` belongs.
     Navigation,
 }
 

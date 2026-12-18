@@ -72,7 +72,7 @@ pub struct MessagesQuery {
 
 /// `before` is refused when `after` is given.
 fn not_both(after: bool) -> impl FnOnce(&Option<Seq>, &()) -> garde::Result {
-    move |before, _| match (after, before) {
+    move |before, ()| match (after, before) {
         (true, Some(_)) => Err(garde::Error::new("after and before exclude each other")),
         _ => Ok(()),
     }

@@ -51,6 +51,7 @@ use crate::platform::{Delivery, Identity, Insight, Platform, PlatformError};
 /// The most pages of today's deploys the glance reads: 500 deploys.
 pub const DEPLOY_PAGES: usize = 5;
 
+/// `GET /api/v1/glance`.
 pub async fn get<H: Host + Ambient>(
     State(host): State<Arc<H>>,
     request: Request<Body>,

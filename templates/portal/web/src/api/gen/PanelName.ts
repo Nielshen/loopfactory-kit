@@ -4,6 +4,6 @@
 
 /**
  * The named panels; there is no free query. The names are the
- * protocol's, which are snake_case.
+ * protocol's, which are `snake_case`.
  */
 export type PanelName = "http_rate" | "http_5xx_rate" | "http_p95" | "host_memory";

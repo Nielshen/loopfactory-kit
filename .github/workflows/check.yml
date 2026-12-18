@@ -30,8 +30,12 @@ jobs:
       - run: bun run test
       - run: bun run build
 
-  # The component templates: Rust tests, the component build, and a smoke
-  # test of the component under `wash dev` against a local nats-server.
+  # The component templates: the Cargo gates of the harness's shape
+  # `rust-wasm` (fmt, Clippy on both targets, nextest and the doc tests,
+  # rustdoc, cargo-machete, cargo-deny), the component build, and a smoke
+  # test of the component under `wash dev` against a local nats-server,
+  # which also validates the component, checks its size budgets and
+  # compares its WIT with the committed snapshot.
   # For wasm-app, `bun run verify` runs the smoke test and the browser
   # journeys on one pinned Chromium headless shell.
   component:
@@ -56,6 +60,22 @@ jobs:
       CHROMIUM_VERSION: 160.0.8195.19
       CHROMIUM_SHA256: 0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      # The Cargo gate tools at the shape's versions, each the sha256 of
+      # its x86_64 Linux release archive (the project's own `.sha256` where
+      # it publishes one).
+      NEXTEST_VERSION: 0.9.154
+      NEXTEST_SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
+      DENY_VERSION: 0.22.3
+      DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+      MACHETE_VERSION: 0.10.1
+      MACHETE_SHA256: 785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5
+      WASM_TOOLS_VERSION: 1.264.0
+      WASM_TOOLS_SHA256: cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1
+      # As the harness runs the tests: a changed insta snapshot fails and
+      # nothing is written, and proptest runs a fixed number of cases.
+      CI: 'true'
+      TZ: UTC
+      PROPTEST_CASES: '256'
     defaults:
       run:
         working-directory: templates/${{ matrix.template }}
@@ -89,16 +109,37 @@ jobs:
             echo "rustup installed from a manifest with hashes the pinned one lacks" >&2
             exit 1
           fi
+      - name: cargo-nextest, cargo-deny, cargo-machete and wasm-tools, checksums verified
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p tools gate-bin
+          fetch() { curl -fsSL -o "tools/$1" "$2"; echo "$3  tools/$1" | sha256sum -c -; }
+          fetch nextest.tar.gz "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz" "$NEXTEST_SHA256"
+          fetch deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" "$DENY_SHA256"
+          fetch machete.tar.gz "https://github.com/bnjbvr/cargo-machete/releases/download/v${MACHETE_VERSION}/cargo-machete-v${MACHETE_VERSION}-x86_64-unknown-linux-musl.tar.gz" "$MACHETE_SHA256"
+          fetch wasm-tools.tar.gz "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz" "$WASM_TOOLS_SHA256"
+          tar -xzf tools/nextest.tar.gz -C gate-bin cargo-nextest
+          tar -xzf tools/deny.tar.gz -C gate-bin --strip-components=1 "cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
+          tar -xzf tools/machete.tar.gz -C gate-bin --strip-components=1 "cargo-machete-v${MACHETE_VERSION}-x86_64-unknown-linux-musl/cargo-machete"
+          tar -xzf tools/wasm-tools.tar.gz -C gate-bin --strip-components=1 "wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux/wasm-tools"
+          echo "${RUNNER_TEMP}/gate-bin" >> "$GITHUB_PATH"
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo nextest run --locked --profile ci
+      # nextest runs no doc tests.
+      - run: cargo test --locked --doc
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo machete
+      - run: cargo deny --locked check
       # The same tests in a copy outside the kit, as a product repo has it.
       - run: test/copied.sh
         if: matrix.template == 'portal'
       - run: bun run --cwd web build
       # Now with web/dist embedded: each file once, each gzip inflating with
       # flate2 to the bytes Bun's zlib compressed.
-      - run: cargo test --locked --test assets
+      - run: cargo nextest run --locked --profile ci --test assets
         if: matrix.template == 'portal'
       - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
       - name: wash and nats-server, checksums verified

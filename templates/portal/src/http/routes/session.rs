@@ -22,6 +22,7 @@ const VISIBLE_MS: u32 = 15_000;
 /// … and while it is hidden.
 const HIDDEN_MS: u32 = 60_000;
 
+/// `GET /api/v1/session`.
 pub async fn get<H: Host + Ambient>(
     State(host): State<Arc<H>>,
     request: Request<Body>,

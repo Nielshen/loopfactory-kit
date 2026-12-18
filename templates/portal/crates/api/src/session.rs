@@ -52,6 +52,10 @@ pub struct Organisation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the fields serialise to the wire's `focusedMs`, `visibleMs` and `hiddenMs`"
+)]
 pub struct PollHints {
     /// The tab is visible and focused.
     pub focused_ms: u32,

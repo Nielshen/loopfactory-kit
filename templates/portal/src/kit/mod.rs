@@ -99,6 +99,7 @@ pub trait Bus: Send + Sync + 'static {
 /// A value and the revision it was written at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    /// The bytes stored.
     pub value: Vec<u8>,
     /// Grows with every write to the bucket; starts at 1.
     pub revision: u64,
@@ -149,11 +150,16 @@ pub trait Kv: Send + Sync + 'static {
 
 /// Everything a request handler may use from its host.
 pub trait Host: Send + Sync + 'static {
+    /// The host's [`Config`].
     type Config: Config;
+    /// The host's [`Bus`].
     type Bus: Bus;
+    /// A bucket handle of the host's [`Kv`].
     type Kv: Kv;
 
+    /// The app's configuration.
     fn config(&self) -> &Self::Config;
+    /// The bus, limited to the subjects the app was granted.
     fn bus(&self) -> &Self::Bus;
     /// The bucket `name`; the host refuses buckets the app was not granted.
     fn kv(&self, name: &str) -> Self::Kv;

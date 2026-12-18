@@ -19,19 +19,67 @@ serde_json = "=1.0.157"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wit-bindgen = { version = "=0.60.0", features = ["async-spawn"] }
 
-[lints.rust]
+# The lint set of the harness's shape `rust-wasm` (its Cargo.toml.tmpl and
+# docs/guides/rust.md), equal outside the lines marked `kit:`. Warnings
+# here; CI runs Clippy and rustdoc with `-D warnings`. Loosen only with
+# `#[expect(lint, reason = "...")]` on the smallest item: `#[allow]` is
+# denied, so every loosening carries its reason.
+[workspace.lints.rust]
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
 missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+let_underscore_drop = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
 
-[lints.clippy]
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+# kit: the five panic paths the kit's templates denied before the shape
+# existed stay `deny` (stricter than the shape's `warn`).
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
 indexing_slicing = "deny"
+string_slice = "warn"
 dbg_macro = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+wildcard_enum_match_arm = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+invalid_html_tags = "warn"
+unescaped_backticks = "warn"
+redundant_explicit_links = "warn"
+missing_crate_level_docs = "warn"
+
+[lints]
+workspace = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies optimised, the app's own code at opt-level 0.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = "s"
 lto = true
 strip = true
 codegen-units = 1
+panic = "abort"
+overflow-checks = true

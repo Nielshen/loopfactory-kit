@@ -219,6 +219,14 @@ features = ["std"]
 note = "added 2026-12-18 for the console's return_to fuzz (K2d); a dev-dependency only, never compiled into a component; no fork (a child process per case) and no timeout"
 
 [[crate]]
+name = "insta"
+purpose = "snapshot tests: an answer, a header set or generated text compared with a committed file, in native tests"
+version = "=1.49.0"
+default-features = false
+features = ["json"]
+note = "added 2026-12-18 with the template gates (K10); a dev-dependency only, never compiled into a component; under CI=true a changed snapshot fails and nothing is written"
+
+[[crate]]
 name = "image"
 purpose = "images"
 note = "heavy work goes to the platform's media capability"

@@ -40,6 +40,8 @@ capabilities it calls are in `src/platform/`.
 | `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight` |
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
 | `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios |
+| `tests/snapshots/` | the `insta` snapshots of `tests/`, committed |
+| `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` (see "The gates" below) |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
 | `test/smoke.sh` | the component under `wash dev` against a local nats-server, the size budgets, and its real WIT against `test/component.wit.snapshot` |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
@@ -52,6 +54,7 @@ cd templates/portal
 bun run --cwd web dev          # the UI alone, http://localhost:5173
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
 cargo test --workspace         # the frame, the files, the crates; native
+cargo nextest run              # the same tests as CI runs them (see "The gates")
 wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
 bun scripts/size.ts            # the size budgets; --update writes scripts/size.json
 test/smoke.sh                  # the component under wash dev; needs wash, nats-server, bun, cargo
@@ -194,8 +197,7 @@ Pinned as in `templates/wasm-app`: Rust 1.100.1 (`rust-toolchain.toml`,
 with the `wasm32-wasip2` target), `wit-bindgen` 0.60.0, `axum` 0.8.9
 without default features (plus `matched-path`), `tower-service` 0.3.3,
 `serde` 1.0.230, `serde_json` 1.0.157, `Cargo.lock` committed; wash 2.14.0
-in CI. Clippy denies `unwrap_used`, `expect_used`, `panic` and
-`indexing_slicing`; `clippy.toml` lets tests unwrap, expect and index.
+in CI. The lints and the other gates are below.
 The test host (`portal::ambient::fake`) exists only under `cfg(test)` and
 with the `test-support` feature, which the crate's own integration tests
 switch on through a dev-dependency on itself; the component never has it.
@@ -213,6 +215,60 @@ Since routes call the platform clients they hold
 `wasmcloud:nats/core@0.1.4` and `wasmcloud:nats/types@0.1.4` (the message
 and error records `core` uses) too. `test/smoke.sh` fails when the real
 imports change; review a change like a new grant.
+
+## The gates
+
+CI runs, for this template and for `templates/wasm-app`, the Cargo gates of
+the harness's shape `rust-wasm`, with its configuration files copied
+unchanged except for the lists marked as the product's own:
+
+| Gate | Command | Configured in |
+|---|---|---|
+| format | `cargo fmt --check` | `rustfmt.toml` |
+| lint | `cargo clippy --locked --all-targets -- -D warnings`, and again with `--target wasm32-wasip2` | `Cargo.toml` `[workspace.lints]`, `clippy.toml` |
+| test | `cargo nextest run --locked --profile ci`, then `cargo test --locked --doc` (nextest runs no doc tests); `CI=true`, `PROPTEST_CASES=256` | `.config/nextest.toml` |
+| docs | `cargo doc --locked --no-deps` with `RUSTDOCFLAGS=-D warnings` | `Cargo.toml` `[workspace.lints.rustdoc]` |
+| unused dependencies | `cargo machete` | |
+| advisories, licences, bans, sources | `cargo deny --locked check` | `deny.toml` |
+| artifact | the release component: `wasm-tools validate`, its WIT against `test/component.wit.snapshot`, the size budgets of `scripts/size.ts`; in `test/smoke.sh` | `scripts/size.json` |
+
+The lint set is the shape's: Clippy's default groups, `pedantic`, the
+restriction picks that close panic paths, output and wildcard matches,
+and the rustc and rustdoc lints for docs, visibility and casts. The five
+panic-path lints the kit denied before the shape existed stay `deny`
+(`unwrap_used`, `expect_used`, `panic`, `indexing_slicing`,
+`dbg_macro`); the rest warn in the file and fail under CI's
+`-D warnings`. `clippy.toml` lets tests unwrap, expect, panic, index and
+print.
+
+**Every loosening carries its reason.** `#[allow]` is denied
+(`allow_attributes`, `allow_attributes_without_reason`): a lint is
+loosened only with `#[expect(lint, reason = "…")]` on the smallest item,
+and an expectation that no longer fires is itself a warning. The
+template's expectations:
+
+| Where | Lint | Why |
+|---|---|---|
+| `src/host.rs`, the bindings module | `unsafe_code`, `clippy::same_length_and_capacity` | `wit-bindgen`'s generated code; the export sits inside the module so that nothing else is exempt |
+| `src/lib.rs`, `platform` | `missing_docs` | the capability protocol's wire types: the protocol package documents each field, variant and op |
+| `crates/api/src/lib.rs` | `missing_docs` | the API's wire types: a field has a comment where its name and type do not say it all, and `ts-rs` copies it into the TypeScript |
+| `crates/api/src/validate.rs` | `clippy::ref_option`, `clippy::trivially_copy_pass_by_ref` | `garde` calls a custom validator as `fn(&T, &Context)` |
+| `crates/api/src/offen.rs`, `src/platform/insight.rs` (`TaskKind`); `crates/api/src/session.rs` (`PollHints`) | `clippy::enum_variant_names`; `clippy::struct_field_names` | the names serialise to the wire's |
+| `src/kit/fake.rs`, `src/host.rs` (`NoKv`) | `clippy::unused_async_trait_impl` | the kit traits' `async` signatures, on fakes that answer at once |
+| `src/kit/fake.rs` (`block_on`) | `clippy::panic` | a hung future fails a test |
+
+An inner `#![allow(lint, reason = "…")]` passes `allow_attributes`, which
+checks outer attributes only; `allow_attributes_without_reason` still
+needs its reason. The template has four: `dead_code` in the two files of
+`tests/common/` (each test binary uses part of them), and the panic paths
+in the two files of `crates/api/tests/`, whose helpers Clippy flags in
+spite of `clippy.toml`'s `allow-*-in-tests`.
+
+`deny.toml` marks the product's own lists: the crates whose build script
+may run (`allow-build-scripts`, each crate in the tree that has one) and
+the accepted duplicates (`syn` 2 beside 3, build-time macros only). Path
+dependencies carry a version, since cargo-deny counts a path without one
+as a wildcard.
 
 ## The read routes
 

@@ -3,7 +3,7 @@
 
 #![allow(dead_code, reason = "each test binary uses only part of it")]
 
-pub mod scenario;
+pub(crate) mod scenario;
 
 use std::sync::Arc;
 
@@ -14,10 +14,10 @@ use portal::assets::{Asset, Encoding};
 use portal::kit::fake::{FakeHost, block_on};
 use serde_json::Value;
 
-pub const INDEX: &[u8] =
+pub(crate) const INDEX: &[u8] =
     b"<!doctype html><meta name=\"lf-style-nonce\" content=\"__LF_STYLE_NONCE__\">console";
 
-pub const ASSETS: &[Asset] = &[
+pub(crate) const ASSETS: &[Asset] = &[
     Asset {
         path: "/index.html",
         content_type: "text/html; charset=utf-8",
@@ -59,35 +59,35 @@ pub const ASSETS: &[Asset] = &[
 /// The id and the nonce of the first request to a fresh test host: the
 /// fake's clock, then its "random" bytes 0 to 9 for the id and 10 to 25
 /// for the nonce.
-pub const FIRST_REQUEST_ID: &str = "01a2887c-a6ba-7001-8203-040506070809";
-pub const FIRST_NONCE: &str = "0a0b0c0d0e0f10111213141516171819";
+pub(crate) const FIRST_REQUEST_ID: &str = "01a2887c-a6ba-7001-8203-040506070809";
+pub(crate) const FIRST_NONCE: &str = "0a0b0c0d0e0f10111213141516171819";
 
 #[derive(Debug)]
-pub struct Answer {
+pub(crate) struct Answer {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
 }
 
 impl Answer {
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
     }
 
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
 }
 
-pub fn host() -> Arc<TestHost> {
+pub(crate) fn host() -> Arc<TestHost> {
     Arc::new(TestHost::new(FakeHost::new()))
 }
 
-pub fn request(method: Method, path: &str) -> Request<Body> {
+pub(crate) fn request(method: Method, path: &str) -> Request<Body> {
     Request::builder()
         .method(method)
         .uri(path)
@@ -98,7 +98,7 @@ pub fn request(method: Method, path: &str) -> Request<Body> {
 /// The request as the console's own script sends it: same origin by
 /// Fetch Metadata, with the CSRF header and a JSON body type, so the CSRF
 /// middleware lets it through to the route.
-pub fn from_own_page(mut request: Request<Body>) -> Request<Body> {
+pub(crate) fn from_own_page(mut request: Request<Body>) -> Request<Body> {
     let headers = request.headers_mut();
     headers.insert("sec-fetch-site", "same-origin".parse().unwrap());
     headers.insert("x-lf-csrf", "1".parse().unwrap());
@@ -106,7 +106,7 @@ pub fn from_own_page(mut request: Request<Body>) -> Request<Body> {
     request
 }
 
-pub fn send_to(host: &Arc<TestHost>, request: Request<Body>) -> Answer {
+pub(crate) fn send_to(host: &Arc<TestHost>, request: Request<Body>) -> Answer {
     block_on(async {
         let response = portal::http::handle(Arc::clone(host), ASSETS, request).await;
         let (parts, body) = response.into_parts();
@@ -119,16 +119,16 @@ pub fn send_to(host: &Arc<TestHost>, request: Request<Body>) -> Answer {
     })
 }
 
-pub fn send(request: Request<Body>) -> Answer {
+pub(crate) fn send(request: Request<Body>) -> Answer {
     send_to(&host(), request)
 }
 
-pub fn get(path: &str) -> Answer {
+pub(crate) fn get(path: &str) -> Answer {
     send(request(Method::GET, path))
 }
 
 /// Every error is the envelope, with the request's id.
-pub fn assert_error(answer: &Answer, status: u16, code: &str) {
+pub(crate) fn assert_error(answer: &Answer, status: u16, code: &str) {
     assert_eq!(answer.status, status, "{}", answer.text());
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("no-store"));

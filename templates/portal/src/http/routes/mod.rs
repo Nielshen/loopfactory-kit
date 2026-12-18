@@ -11,7 +11,7 @@
 //!
 //! 0. refuses a malformed path id or query with `400`, before any call;
 //! 1. builds the request's [`Platform`] with the caller of
-//!    [`caller`](super::session::caller) (the cookie's handle, `Lf-User-Initiated`) and
+//!    [`caller`] (the cookie's handle, `Lf-User-Initiated`) and
 //!    the handler's [`Budget`];
 //! 2. joins `identity.session.get` with its data calls: no data leaves
 //!    without a checked session, and a session that fails decides the
@@ -56,6 +56,7 @@ use crate::platform::{Budget, Platform, PlatformError, identity};
 /// One route of the API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteSpec {
+    /// The HTTP method, upper case.
     pub method: &'static str,
     /// axum's template, such as `/api/v1/projects/{id}`.
     pub path: &'static str,
@@ -74,6 +75,7 @@ pub struct RouteSpec {
     pub etag: bool,
 }
 
+/// [`session::get`].
 pub const SESSION: RouteSpec = RouteSpec {
     method: "GET",
     path: "/api/v1/session",
@@ -84,6 +86,7 @@ pub const SESSION: RouteSpec = RouteSpec {
     etag: false,
 };
 
+/// [`glance::get`].
 pub const GLANCE: RouteSpec = RouteSpec {
     method: "GET",
     path: "/api/v1/glance",
@@ -105,6 +108,7 @@ pub const GLANCE: RouteSpec = RouteSpec {
     etag: true,
 };
 
+/// [`projects::list`].
 pub const PROJECTS: RouteSpec = RouteSpec {
     method: "GET",
     path: "/api/v1/projects",
@@ -115,6 +119,7 @@ pub const PROJECTS: RouteSpec = RouteSpec {
     etag: true,
 };
 
+/// [`projects::one`].
 pub const PROJECT: RouteSpec = RouteSpec {
     method: "GET",
     path: "/api/v1/projects/{id}",
@@ -125,6 +130,7 @@ pub const PROJECT: RouteSpec = RouteSpec {
     etag: true,
 };
 
+/// [`projects::monitoring`].
 pub const MONITORING: RouteSpec = RouteSpec {
     method: "GET",
     path: "/api/v1/projects/{id}/monitoring",
@@ -135,6 +141,7 @@ pub const MONITORING: RouteSpec = RouteSpec {
     etag: true,
 };
 
+/// [`projects::deployments`].
 pub const DEPLOYMENTS: RouteSpec = RouteSpec {
     method: "GET",
     path: "/api/v1/projects/{id}/deployments",

@@ -13,6 +13,9 @@ const ROUTES: readonly Route[] = [
   { name: 'project', project: 'shop', tab: 'monitoring' },
   { name: 'project', project: 'plattform', tab: 'sicherheit' },
   { name: 'project', project: 'a b%c', tab: 'monitoring' },
+  { name: 'project', project: 'shop.de', tab: 'ueberblick' },
+  { name: 'channel', channel: 'c.1', message: 'm.2' },
+  { name: 'admin', page: 'v1.2' },
   { name: 'admin', page: 'team' },
   { name: 'entry', entry: 'dateien' },
   { name: 'entry', entry: 'bestellungen' },
@@ -34,6 +37,16 @@ describe('The route table', () => {
     expect(pathOf({ name: 'project', project: 'shop', tab: 'monitoring' })).toBe('/projekte/shop/monitoring');
     expect(pathOf({ name: 'admin', page: 'team' })).toBe('/verwaltung/team');
     expect(pathOf({ name: 'channel', channel: 'a/b' })).toBe('/chat/a%2Fb');
+  });
+
+  test('a last id with a dot ends in /, so the component serves the page, not a 404', () => {
+    expect(pathOf({ name: 'project', project: 'shop.de', tab: 'ueberblick' })).toBe('/projekte/shop.de/');
+    expect(pathOf({ name: 'project', project: 'shop.de', tab: 'monitoring' })).toBe('/projekte/shop.de/monitoring');
+    expect(pathOf({ name: 'channel', channel: 'c', message: 'm.2' })).toBe('/chat/c/m.2/');
+    expect(to('projekte/shop.de')).toBe('/projekte/shop.de/');
+    expect(isConsolePath('/projekte/shop.de/')).toBe(true);
+    // The component's own rule: any dot in the last segment is a file.
+    expect(isConsolePath('/projekte/shop.de')).toBe(false);
   });
 
   test('reads aliases and trailing slashes as the canonical route', () => {
@@ -63,7 +76,7 @@ describe('return_to', () => {
   test('is a relative path with one leading slash, else /', () => {
     expect(safeReturnTo('/projekte/shop/monitoring?range=7d#http_p95')).toBe('/projekte/shop/monitoring?range=7d#http_p95');
     expect(safeReturnTo('/chat/mara-b2b/m-1')).toBe('/chat/mara-b2b/m-1');
-    for (const evil of ['//evil.test/x', '/\\evil.test', 'https://evil.test/', 'javascript:alert(1)', 'chat', '', '/\tchat', '/auth/logout', '/api/v1/session', '/assets/x.js']) {
+    for (const evil of ['//evil.test/x', '/chat/..//evil.test/x', '/a/b/../..//evil.test', '/\\evil.test', 'https://evil.test/', 'javascript:alert(1)', 'chat', '', '/\tchat', '/auth/logout', '/api/v1/session', '/assets/x.js']) {
       expect(safeReturnTo(evil)).toBe('/');
     }
   });
@@ -127,8 +140,16 @@ describe('Navigation in the page', () => {
     window.history.replaceState(null, '', '/#/projekte/shop/monitoring?range=7d');
     upgradeHashLink();
     expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe('/projekte/shop/monitoring?range=7d');
-    window.history.replaceState(null, '', '/#//evil.test');
+    for (const evil of ['/#//evil.test', '/#/chat/..//evil.test/x']) {
+      window.history.replaceState(null, '', evil);
+      upgradeHashLink();
+      expect(window.location.pathname).toBe('/');
+    }
+  });
+
+  test('an old message link (?m=) becomes the message path', () => {
+    window.history.replaceState(null, '', '/#/chat/mara-b2b?m=m-5&frage=Wo');
     upgradeHashLink();
-    expect(window.location.pathname).toBe('/');
+    expect(`${window.location.pathname}${window.location.search}`).toBe('/chat/mara-b2b/m-5?frage=Wo');
   });
 });

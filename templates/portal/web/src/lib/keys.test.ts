@@ -156,6 +156,31 @@ describe('The engine', () => {
   });
 });
 
+describe('Modifiers', () => {
+  test('on a Mac only ⌘K opens the palette: Ctrl+K stays the text field\'s', () => {
+    const keys = createKeys({ enabled: () => true, apple: true });
+    const ran: string[] = [];
+    keys.bind('palette', () => ran.push('palette'));
+    expect(keys.handle(press('k', { ctrlKey: true }))).toBe(false);
+    expect(keys.handle(press('k', { metaKey: true }))).toBe(true);
+    const other = createKeys({ enabled: () => true, apple: false });
+    other.bind('palette', () => ran.push('other'));
+    expect(other.handle(press('k', { ctrlKey: true }))).toBe(true);
+    expect(other.handle(press('k', { ctrlKey: true, metaKey: true }))).toBe(false);
+    expect(ran).toEqual(['palette', 'other']);
+  });
+
+  test('Ctrl+Alt+letter and Alt+letter are no single keys', () => {
+    const { keys, ran } = setup();
+    keys.bind('prev', () => ran.push('prev'));
+    keys.bind('next', () => ran.push('next'));
+    expect(keys.handle(press('k', { ctrlKey: true, altKey: true, getModifierState: () => false }))).toBe(false);
+    expect(keys.handle(press('k', { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(keys.handle(press('j', { altKey: true }))).toBe(false);
+    expect(ran).toEqual([]);
+  });
+});
+
 describe('The switch', () => {
   test('is on until switched off, and remembered', () => {
     expect(storedShortcuts()).toBe(true);

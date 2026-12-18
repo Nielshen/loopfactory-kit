@@ -61,6 +61,16 @@ export function parsePath(pathname: string): Route {
 
 const seg = (value: string) => encodeURIComponent(value);
 
+/**
+ * A path from segments. The component takes a last segment with a dot for
+ * a file and answers 404 when it has none, so a path whose last id holds a
+ * dot (`/projekte/shop.de`) ends in `/`, which it serves `index.html` for.
+ */
+function join(parts: readonly string[]): string {
+  const path = `/${parts.map(seg).join('/')}`;
+  return parts.at(-1)?.includes('.') ? `${path}/` : path;
+}
+
 /** The canonical path of a route: `parsePath(pathOf(r))` is `r` again. */
 export function pathOf(route: Route): string {
   switch (route.name) {
@@ -72,15 +82,15 @@ export function pathOf(route: Route): string {
     case 'offen':
       return '/chat/offen';
     case 'channel':
-      return `/chat/${seg(route.channel)}${route.message === undefined ? '' : `/${seg(route.message)}`}`;
+      return join(route.message === undefined ? ['chat', route.channel] : ['chat', route.channel, route.message]);
     case 'projects':
       return '/projekte';
     case 'project':
-      return `/projekte/${seg(route.project)}${route.tab === DEFAULT_TAB ? '' : `/${seg(route.tab)}`}`;
+      return join(route.tab === DEFAULT_TAB ? ['projekte', route.project] : ['projekte', route.project, route.tab]);
     case 'admin':
-      return `/verwaltung/${seg(route.page)}`;
+      return join(['verwaltung', route.page]);
     case 'entry':
-      return `/${seg(route.entry)}`;
+      return join([route.entry]);
   }
 }
 
@@ -93,12 +103,7 @@ export function href(route: Route, query: Record<string, string> = {}, fragment?
 /** A link from slash-separated segments: `to('projekte/shop')` is `/projekte/shop`. */
 export function to(path: string, query: Record<string, string> = {}): string {
   const search = new URLSearchParams(query).toString();
-  const clean = path
-    .split('/')
-    .filter(Boolean)
-    .map((part) => seg(part))
-    .join('/');
-  return `/${clean}${search ? `?${search}` : ''}`;
+  return `${join(path.split('/').filter(Boolean))}${search ? `?${search}` : ''}`;
 }
 
 /** Where the browser is: the route, its query and its fragment. */
@@ -161,8 +166,8 @@ export function usePlace(): Place {
 /** Whether a path is one the console renders, not one the component serves itself. */
 export function isConsolePath(pathname: string): boolean {
   if (/^\/(?:auth|api)(?:\/|$)/.test(pathname)) return false;
-  // The component serves files: a last segment with an extension is one.
-  return !/\.[A-Za-z0-9]+$/.test(pathname.split('/').at(-1) ?? '');
+  // The component's rule (`static_files.rs`): a last segment with a dot is a file.
+  return !(pathname.split('/').at(-1) ?? '').includes('.');
 }
 
 /**
@@ -215,8 +220,15 @@ export function interceptLinks(root: Document = document): () => void {
 export function upgradeHashLink(): void {
   const { pathname, hash } = window.location;
   if (pathname !== '/' || !hash.startsWith('#/')) return;
-  const target = safeReturnTo(hash.slice(1));
-  window.history.replaceState(null, '', target);
+  const url = new URL(safeReturnTo(hash.slice(1)), window.location.origin);
+  // The hash router named a message as `?m=`; a path names it now.
+  const route = parsePath(url.pathname);
+  const message = url.searchParams.get('m');
+  if (route.name === 'channel' && route.message === undefined && message !== null) {
+    url.searchParams.delete('m');
+    url.pathname = pathOf({ ...route, message });
+  }
+  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   emit();
 }
 
@@ -237,7 +249,8 @@ export function safeReturnTo(target: string): string {
   } catch {
     return '/';
   }
-  if (url.origin !== BASE || !isConsolePath(url.pathname)) return '/';
+  // Dot segments can make `/a/..//host` out of a path that started with one slash.
+  if (url.origin !== BASE || url.pathname.startsWith('//') || !isConsolePath(url.pathname)) return '/';
   return `${url.pathname}${url.search}${url.hash}`;
 }
 

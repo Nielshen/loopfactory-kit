@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { split, waitsOnMe } from '@/lib/open';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProjects } from '@/resources';
-import { to } from '@/router';
+import { href, to } from '@/router';
 import { de } from '@/text/de';
 import { Channel } from './channel';
 import { Glance } from './glance';
@@ -100,7 +100,7 @@ function Sidebar({
     <nav aria-label="Kanäle" className="surface hidden max-w-[248px] flex-[1_1_220px] flex-col gap-px px-2 py-3 md:flex">
       {count !== undefined && (
         <a
-          href={to('chat')}
+          href={href({ name: 'offen' })}
           aria-current={current === undefined ? 'page' : undefined}
           className={cn(
             'mb-1.5 flex min-h-10 items-center gap-2 rounded-[10px] px-2.5 text-sm font-bold no-underline',
@@ -164,7 +164,7 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
         <DropdownMenuContent align="start" className="max-h-[70vh] w-64 overflow-auto">
           {count !== undefined && (
             <DropdownMenuItem asChild>
-              <a href={to('chat')}>
+              <a href={href({ name: 'offen' })}>
                 <span className="flex-1 font-bold">Offen</span>
                 <Badge tone="count">{count}</Badge>
               </a>
@@ -180,7 +180,7 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
       </DropdownMenu>
       <span className="flex-1" />
       {current && count !== undefined && (
-        <a href={to('chat')} className="jump min-h-10 text-sm" aria-label={`Offen in allen Projekten: ${count}`}>
+        <a href={href({ name: 'offen' })} className="jump min-h-10 text-sm" aria-label={`Offen in allen Projekten: ${count}`}>
           Offen
           <Badge tone="count" className="text-[11px]">
             {count}

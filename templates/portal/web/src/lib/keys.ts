@@ -67,9 +67,12 @@ export interface KeyEventLike {
   readonly metaKey: boolean;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
+  readonly shiftKey?: boolean;
   readonly isComposing?: boolean;
   readonly defaultPrevented?: boolean;
   readonly target: EventTarget | null;
+  /** The browser's own word on AltGr, where it has one. */
+  getModifierState?(key: string): boolean;
   preventDefault(): void;
 }
 
@@ -96,6 +99,8 @@ export interface KeysOptions {
   readonly now?: () => number;
   /** How long the second key of a sequence such as `g o` may wait. */
   readonly sequenceMs?: number;
+  /** A Mac keeps Ctrl+K for the text fields (kill line): there only ⌘K opens the palette. */
+  readonly apple?: boolean;
 }
 
 export type KeyHandler = (key: string) => void;
@@ -114,6 +119,7 @@ export interface Keys {
 export function createKeys(options: KeysOptions): Keys {
   const now = options.now ?? (() => Date.now());
   const wait = options.sequenceMs ?? 1500;
+  const apple = options.apple ?? isApple();
   const handlers = new Map<KeyId, KeyHandler[]>();
   const listeners = new Set<() => void>();
   let pending: { key: string; at: number } | null = null;
@@ -146,11 +152,14 @@ export function createKeys(options: KeysOptions): Keys {
     },
     handle(event) {
       if (event.defaultPrevented || event.isComposing || event.key === 'Process' || event.key === 'Dead') return false;
-      // AltGr (Ctrl+Alt on Windows) and Option on a Mac type characters such as [ and ] on German layouts.
-      const altGraph = event.ctrlKey && event.altKey && !event.metaKey;
+      // AltGr (Ctrl+Alt on Windows) and Option on a Mac type characters such as [ and ] on German layouts;
+      // a letter or a digit with Alt is a command of the browser or the system, never ours.
+      const altGraph = event.getModifierState?.('AltGraph') ?? (event.ctrlKey && event.altKey && !event.metaKey);
+      if (event.altKey && /^[a-z0-9]$/i.test(event.key)) return false;
       if ((event.metaKey || event.ctrlKey) && !altGraph) {
-        if (event.altKey) return false;
-        const row = rowFor(`mod+${event.key.toLowerCase()}`);
+        if (event.altKey || event.shiftKey) return false;
+        const mod = event.metaKey ? !event.ctrlKey : !apple && event.ctrlKey;
+        const row = mod ? rowFor(`mod+${event.key.toLowerCase()}`) : undefined;
         return row === undefined ? false : fire(row, event.key, event);
       }
       const prefix = pending;

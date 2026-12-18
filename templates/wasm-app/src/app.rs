@@ -197,6 +197,9 @@ fn unavailable(what: &str, error: &KitError) -> Response {
         KitError::NoResponders | KitError::Unavailable(_) => {
             Response::error(503, "unavailable", "a dependency is unavailable")
         }
+        KitError::RevisionMismatch(_) => {
+            Response::error(409, "conflict", "changed meanwhile, try again")
+        }
         KitError::Denied(_) => Response::error(500, "internal", "internal error"),
     }
 }

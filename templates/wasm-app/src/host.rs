@@ -2,6 +2,8 @@
 //!
 //! It turns `wasi:http` requests into `kit::http` ones and back, and
 //! implements the kit traits on `wasi:config/store` and `wasmcloud:nats`.
+//! `wit-bindgen`'s import futures are `Send`, so the trait methods await
+//! them directly and their futures meet the traits' `Send` bound.
 //! Credentials, servers and grants are the host's: the component never
 //! sees them.
 
@@ -27,7 +29,7 @@ use wit_bindgen::StreamResult;
 use crate::app::{self, MAX_BODY_BYTES};
 use crate::assets::ASSETS;
 use crate::kit::http::{Method, Request, Response};
-use crate::kit::{Bus, Config, Host, KitError, Kv};
+use crate::kit::{Bus, Config, Entry, Host, KitError, Kv};
 
 struct Component;
 
@@ -42,6 +44,14 @@ impl Guest for Component {
 }
 
 bindings::export!(Component with_types_in bindings);
+
+// The handler's future is `Send` on the real host too, as `axum` needs it
+// to be (see `crate::kit`). Checked when this compiles; never called.
+const _: fn() = || {
+    fn send<T: Send>(_: &T) {}
+    let future = app::handle(&WasmCloud, ASSETS, Request::new(Method::Get, "/"));
+    send(&future);
+};
 
 async fn read_request(request: WasiRequest) -> Result<Request, Response> {
     let method = match request.get_method() {
@@ -198,23 +208,61 @@ struct NatsKv {
     bucket: String,
 }
 
+impl NatsKv {
+    async fn open(&self) -> Result<kv::Bucket, KitError> {
+        kv::open(self.bucket.clone()).await.map_err(kit_error)
+    }
+}
+
 impl Kv for NatsKv {
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KitError> {
-        let bucket = kv::open(self.bucket.clone()).await.map_err(kit_error)?;
-        match bucket.get(key.to_string()).await {
-            Ok(entry) => Ok(Some(entry.value)),
+        Ok(self.get_revision(key).await?.map(|entry| entry.value))
+    }
+
+    async fn get_revision(&self, key: &str) -> Result<Option<Entry>, KitError> {
+        match self.open().await?.get(key.to_string()).await {
+            Ok(entry) => Ok(Some(Entry {
+                value: entry.value,
+                revision: entry.revision,
+            })),
             Err(NatsError::KeyNotFound) => Ok(None),
             Err(e) => Err(kit_error(e)),
         }
     }
 
     async fn put(&self, key: &str, value: Vec<u8>) -> Result<(), KitError> {
-        let bucket = kv::open(self.bucket.clone()).await.map_err(kit_error)?;
+        let bucket = self.open().await?;
         bucket
             .put(key.to_string(), value)
             .await
             .map_err(kit_error)?;
         Ok(())
+    }
+
+    async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
+        let bucket = self.open().await?;
+        bucket
+            .create(key.to_string(), value)
+            .await
+            .map_err(kit_error)
+    }
+
+    async fn update(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        expected_revision: u64,
+    ) -> Result<u64, KitError> {
+        let bucket = self.open().await?;
+        bucket
+            .update(key.to_string(), value, expected_revision)
+            .await
+            .map_err(kit_error)
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), KitError> {
+        let bucket = self.open().await?;
+        bucket.delete(key.to_string()).await.map_err(kit_error)
     }
 }
 
@@ -223,6 +271,7 @@ fn kit_error(error: NatsError) -> KitError {
         NatsError::Denied(denial) => KitError::Denied(denial.name),
         NatsError::Timeout(_) => KitError::Timeout,
         NatsError::NoResponders => KitError::NoResponders,
+        NatsError::RevisionMismatch(current) => KitError::RevisionMismatch(current),
         other => KitError::Unavailable(format!("{other:?}")),
     }
 }

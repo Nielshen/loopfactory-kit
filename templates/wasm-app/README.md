@@ -37,6 +37,46 @@ the details go to the log (stderr). Bodies above 64 KiB are refused
 with 413. Hashed files under `/assets/` are cached for a year, everything
 else is revalidated; HTML carries a content security policy.
 
+## The kit traits
+
+`Config`, `Bus`, `Kv` and `Host` in `src/kit/mod.rs` have one shape:
+
+```rust
+pub trait Kv: Send + Sync + 'static {
+    fn get(&self, key: &str) -> impl Future<Output = Result<Option<Vec<u8>>, KitError>> + Send;
+    // …
+}
+```
+
+- **Why `Send`:** `axum` runs a handler only if its future is `Send`, and
+  a handler holds the host across its awaits. A component is
+  single-threaded; the bound only lets the futures through. `wit-bindgen`
+  0.60's import futures are `Send`, so `src/host.rs` awaits them directly:
+  no `unsafe`, no extra runtime. A test (`the_handler_future_is_send`) and
+  a compile-time check in `src/host.rs` keep it so.
+- **Implementations** may write `async fn`; the compiler checks that the
+  future is `Send`. Hold no `MutexGuard`, `Rc` or `RefCell` borrow across
+  an await.
+- **Fakes** (`kit::fake`) keep their state behind `Mutex`, shared through
+  `Arc` between handles, and recover a poisoned lock instead of
+  unwrapping it. They record their calls (`FakeBus::calls`,
+  `FakeHost::kv_calls`) and fail on demand (`FakeBus::fail`,
+  `FakeHost::fail_next_kv`). Native tests drive them with `block_on`,
+  since every fake answers at once.
+- **Key-value with a revision:** `get_revision` returns the value and its
+  revision; `create` writes only a new key and `update` only at the
+  expected revision, else `KitError::RevisionMismatch` with the current
+  one. State two requests may change at once is written that way, never
+  read, changed and `put`.
+
+If a later `wit-bindgen` makes its import futures non-`Send`, `host.rs`
+runs each host call with `wit_bindgen::spawn_local` and hands back the
+receiving end of a `futures::channel::oneshot`, which is `Send`; the
+traits stay as they are.
+
+`templates/portal/src/kit/` holds a copy of `mod.rs` and `fake.rs`;
+change both together.
+
 ## Build and test
 
 Pinned: Rust 1.100.1 (`rust-toolchain.toml`, with the `wasm32-wasip2`
@@ -76,6 +116,9 @@ change needs a restart.
   any component.
 - **Tests:** use the fakes in `kit::fake` and `block_on`; the routes need
   no runtime.
+- **Another trait:** in the same shape, `Send + Sync + 'static` with
+  methods returning `impl Future<Output = …> + Send`, and a fake on
+  `Arc<Mutex<…>>`.
 
 ## Licences of the vendored WIT
 

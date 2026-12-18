@@ -1,18 +1,25 @@
 //! In-memory hosts for tests: no runtime, no NATS, no cluster.
+//!
+//! The fakes record their calls and fail on demand: a bus subject answers
+//! with any `KitError`, and [`FakeHost::fail_next_kv`] makes the next
+//! key-value call fail. Their state sits behind `Mutex` (shared through
+//! `Arc` where handles share it), so they are `Send + Sync` as the traits
+//! ask. A lock poisoned by a panicking test is recovered, never unwrapped.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::pin;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use super::{Bus, Config, Host, KitError, Kv};
+use super::{Bus, Config, Entry, Host, KitError, Kv};
 
-type Reply = Box<dyn Fn(&[u8]) -> Result<Vec<u8>, KitError>>;
-/// Values by (bucket, key), shared by the handles of one host.
-type Store = Rc<RefCell<BTreeMap<(String, String), Vec<u8>>>>;
+type Reply = Box<dyn Fn(&[u8]) -> Result<Vec<u8>, KitError> + Send + Sync>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Fixed configuration.
 #[derive(Debug, Default, Clone)]
@@ -24,10 +31,20 @@ impl Config for FakeConfig {
     }
 }
 
+/// One request the app sent over a [`FakeBus`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusCall {
+    pub subject: String,
+    pub body: Vec<u8>,
+    pub timeout: Duration,
+}
+
 /// A bus that answers each subject with a function, and records the calls.
+/// A subject without a function has no responders.
+#[derive(Default)]
 pub struct FakeBus {
     handlers: BTreeMap<String, Reply>,
-    pub calls: RefCell<Vec<(String, Vec<u8>, Duration)>>,
+    calls: Mutex<Vec<BusCall>>,
 }
 
 impl std::fmt::Debug for FakeBus {
@@ -38,23 +55,25 @@ impl std::fmt::Debug for FakeBus {
     }
 }
 
-impl Default for FakeBus {
-    fn default() -> Self {
-        Self {
-            handlers: BTreeMap::new(),
-            calls: RefCell::new(Vec::new()),
-        }
-    }
-}
-
 impl FakeBus {
+    /// Answers `subject` with `reply`, which may also return an error.
     pub fn on(
         mut self,
         subject: &str,
-        reply: impl Fn(&[u8]) -> Result<Vec<u8>, KitError> + 'static,
+        reply: impl Fn(&[u8]) -> Result<Vec<u8>, KitError> + Send + Sync + 'static,
     ) -> Self {
         self.handlers.insert(subject.to_string(), Box::new(reply));
         self
+    }
+
+    /// Fails every request on `subject` with `error`.
+    pub fn fail(self, subject: &str, error: KitError) -> Self {
+        self.on(subject, move |_| Err(error.clone()))
+    }
+
+    /// The requests so far, oldest first.
+    pub fn calls(&self) -> Vec<BusCall> {
+        lock(&self.calls).clone()
     }
 }
 
@@ -65,9 +84,11 @@ impl Bus for FakeBus {
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
-        self.calls
-            .borrow_mut()
-            .push((subject.to_string(), body.clone(), timeout));
+        lock(&self.calls).push(BusCall {
+            subject: subject.to_string(),
+            body: body.clone(),
+            timeout,
+        });
         match self.handlers.get(subject) {
             Some(reply) => reply(&body),
             None => Err(KitError::NoResponders),
@@ -75,41 +96,136 @@ impl Bus for FakeBus {
     }
 }
 
-/// Buckets shared between the handles a [`FakeHost`] gives out. A bucket
-/// not listed in `granted` is refused, as the platform refuses one the app
-/// did not name in `app.toml`.
-#[derive(Debug, Default, Clone)]
+/// What a key-value call asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KvOp {
+    Get,
+    GetRevision,
+    Put,
+    Create,
+    Update { expected_revision: u64 },
+    Delete,
+}
+
+/// One key-value call the app made, refused ones included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvCall {
+    pub bucket: String,
+    pub key: String,
+    pub op: KvOp,
+}
+
+/// The buckets of one [`FakeHost`], shared by every handle it gives out.
+#[derive(Debug, Default)]
+struct KvState {
+    entries: BTreeMap<(String, String), Entry>,
+    /// The last revision of each bucket: like NATS, one counter per bucket.
+    revisions: BTreeMap<String, u64>,
+    failures: VecDeque<KitError>,
+    calls: Vec<KvCall>,
+}
+
+impl KvState {
+    fn revision(&self, at: &(String, String)) -> u64 {
+        self.entries.get(at).map_or(0, |entry| entry.revision)
+    }
+
+    fn next_revision(&mut self, bucket: &str) -> u64 {
+        let last = self.revisions.entry(bucket.to_string()).or_default();
+        *last += 1;
+        *last
+    }
+
+    fn write(&mut self, at: (String, String), value: Vec<u8>) -> u64 {
+        let revision = self.next_revision(&at.0);
+        self.entries.insert(at, Entry { value, revision });
+        revision
+    }
+}
+
+/// One bucket of a [`FakeHost`]. A bucket the host was not given with
+/// [`FakeHost::bucket`] is refused, as the platform refuses one the app did
+/// not name in `app.toml`.
+#[derive(Debug, Clone)]
 pub struct FakeKv {
     bucket: String,
     granted: bool,
-    data: Store,
+    state: Arc<Mutex<KvState>>,
 }
 
 impl FakeKv {
-    pub fn value(&self, key: &str) -> Option<Vec<u8>> {
-        self.data
-            .borrow()
-            .get(&(self.bucket.clone(), key.to_string()))
-            .cloned()
+    /// Records the call, then answers with an injected failure, a refusal,
+    /// or what `apply` makes of the state. Atomic: the lock is held
+    /// throughout, as the server orders the writes to one bucket.
+    fn call<T>(
+        &self,
+        op: KvOp,
+        key: &str,
+        apply: impl FnOnce(&mut KvState, (String, String)) -> Result<T, KitError>,
+    ) -> Result<T, KitError> {
+        let mut state = lock(&self.state);
+        state.calls.push(KvCall {
+            bucket: self.bucket.clone(),
+            key: key.to_string(),
+            op,
+        });
+        if let Some(error) = state.failures.pop_front() {
+            return Err(error);
+        }
+        if !self.granted {
+            return Err(KitError::Denied(format!("bucket {}", self.bucket)));
+        }
+        apply(&mut state, (self.bucket.clone(), key.to_string()))
     }
 }
 
 impl Kv for FakeKv {
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KitError> {
-        if !self.granted {
-            return Err(KitError::Denied(format!("bucket {}", self.bucket)));
-        }
-        Ok(self.value(key))
+        self.call(KvOp::Get, key, |state, at| {
+            Ok(state.entries.get(&at).map(|entry| entry.value.clone()))
+        })
+    }
+
+    async fn get_revision(&self, key: &str) -> Result<Option<Entry>, KitError> {
+        self.call(KvOp::GetRevision, key, |state, at| {
+            Ok(state.entries.get(&at).cloned())
+        })
     }
 
     async fn put(&self, key: &str, value: Vec<u8>) -> Result<(), KitError> {
-        if !self.granted {
-            return Err(KitError::Denied(format!("bucket {}", self.bucket)));
-        }
-        self.data
-            .borrow_mut()
-            .insert((self.bucket.clone(), key.to_string()), value);
-        Ok(())
+        self.call(KvOp::Put, key, |state, at| {
+            state.write(at, value);
+            Ok(())
+        })
+    }
+
+    async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
+        self.call(KvOp::Create, key, |state, at| match state.revision(&at) {
+            0 => Ok(state.write(at, value)),
+            current => Err(KitError::RevisionMismatch(current)),
+        })
+    }
+
+    async fn update(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        expected_revision: u64,
+    ) -> Result<u64, KitError> {
+        let op = KvOp::Update { expected_revision };
+        self.call(op, key, |state, at| match state.revision(&at) {
+            current if current == expected_revision => Ok(state.write(at, value)),
+            current => Err(KitError::RevisionMismatch(current)),
+        })
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), KitError> {
+        self.call(KvOp::Delete, key, |state, at| {
+            // A delete is a write in NATS too: it moves the bucket on.
+            state.next_revision(&at.0);
+            state.entries.remove(&at);
+            Ok(())
+        })
     }
 }
 
@@ -118,7 +234,7 @@ pub struct FakeHost {
     pub config: FakeConfig,
     pub bus: FakeBus,
     pub buckets: Vec<String>,
-    data: Store,
+    kv: Arc<Mutex<KvState>>,
 }
 
 impl FakeHost {
@@ -143,10 +259,26 @@ impl FakeHost {
 
     /// What the app stored under `key` in `bucket`.
     pub fn kv_value(&self, bucket: &str, key: &str) -> Option<Vec<u8>> {
-        self.data
-            .borrow()
+        self.kv_entry(bucket, key).map(|entry| entry.value)
+    }
+
+    /// What the app stored under `key` in `bucket`, with its revision.
+    pub fn kv_entry(&self, bucket: &str, key: &str) -> Option<Entry> {
+        lock(&self.kv)
+            .entries
             .get(&(bucket.to_string(), key.to_string()))
             .cloned()
+    }
+
+    /// The key-value calls so far, of every bucket, oldest first.
+    pub fn kv_calls(&self) -> Vec<KvCall> {
+        lock(&self.kv).calls.clone()
+    }
+
+    /// Makes the next key-value call, of any bucket, fail with `error`.
+    /// Called again, it queues: each failure is used once, in order.
+    pub fn fail_next_kv(&self, error: KitError) {
+        lock(&self.kv).failures.push_back(error);
     }
 }
 
@@ -167,7 +299,7 @@ impl Host for FakeHost {
         FakeKv {
             bucket: name.to_string(),
             granted: self.buckets.iter().any(|b| b == name),
-            data: Rc::clone(&self.data),
+            state: Arc::clone(&self.kv),
         }
     }
 }
@@ -182,8 +314,212 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
             return out;
         }
     }
-    #[allow(clippy::panic)]
+    #[expect(clippy::panic, reason = "a test helper: a hung future fails the test")]
     {
         panic!("future did not complete: block_on only drives futures that never wait")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUCKET: &str = "b";
+
+    fn number(entry: Option<&Entry>) -> u32 {
+        entry
+            .and_then(|e| std::str::from_utf8(&e.value).ok())
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Adds one to the counter under `key` with compare-and-set; returns
+    /// how many writes lost and were retried.
+    fn increment(kv: &FakeKv, key: &str) -> Result<u32, KitError> {
+        let mut lost = 0;
+        loop {
+            let current = block_on(kv.get_revision(key))?;
+            let next = (number(current.as_ref()) + 1).to_string().into_bytes();
+            let written = match current {
+                None => block_on(kv.create(key, next)),
+                Some(entry) => block_on(kv.update(key, next, entry.revision)),
+            };
+            match written {
+                Ok(_) => return Ok(lost),
+                Err(KitError::RevisionMismatch(_)) => lost += 1,
+                Err(other) => return Err(other),
+            }
+        }
+    }
+
+    fn assert_send_sync<T: Send + Sync + 'static>() {}
+
+    #[test]
+    fn the_fakes_are_send_and_sync() {
+        assert_send_sync::<FakeHost>();
+        assert_send_sync::<FakeKv>();
+        assert_send_sync::<FakeBus>();
+        assert_send_sync::<FakeConfig>();
+    }
+
+    #[test]
+    fn two_interleaved_writers_lose_no_update() {
+        let host = FakeHost::new().bucket(BUCKET);
+        let (a, b) = (host.kv(BUCKET), host.kv(BUCKET));
+        assert_eq!(block_on(a.create("n", b"1".to_vec())), Ok(1));
+
+        // Both read revision 1; a writes first, so b's write loses.
+        let seen_by_a = block_on(a.get_revision("n"));
+        let seen_by_b = block_on(b.get_revision("n"));
+        assert_eq!(seen_by_a, seen_by_b);
+        let read = seen_by_a.ok().flatten().map_or(0, |e| e.revision);
+        assert_eq!(block_on(a.update("n", b"2".to_vec(), read)), Ok(2));
+        assert_eq!(
+            block_on(b.update("n", b"2".to_vec(), read)),
+            Err(KitError::RevisionMismatch(2))
+        );
+
+        // b re-reads and re-applies on top of a's write.
+        let again = block_on(b.get_revision("n")).ok().flatten();
+        assert_eq!(number(again.as_ref()), 2);
+        let revision = again.map_or(0, |e| e.revision);
+        assert_eq!(block_on(b.update("n", b"3".to_vec(), revision)), Ok(3));
+        assert_eq!(host.kv_value(BUCKET, "n"), Some(b"3".to_vec()));
+    }
+
+    #[test]
+    fn writers_on_two_threads_lose_no_update() {
+        let host = FakeHost::new().bucket(BUCKET);
+        let rounds = 200;
+        let lost: Vec<Result<u32, KitError>> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..2)
+                .map(|_| {
+                    let kv = host.kv(BUCKET);
+                    scope.spawn(move || -> Result<u32, KitError> {
+                        let mut lost = 0;
+                        for _ in 0..rounds {
+                            lost += increment(&kv, "n")?;
+                        }
+                        Ok(lost)
+                    })
+                })
+                .collect();
+            writers
+                .into_iter()
+                .map(|w| w.join().unwrap_or(Err(KitError::Timeout)))
+                .collect()
+        });
+        assert!(lost.iter().all(Result::is_ok), "{lost:?}");
+        assert_eq!(number(host.kv_entry(BUCKET, "n").as_ref()), 2 * rounds);
+    }
+
+    #[test]
+    fn create_and_update_check_the_revision() {
+        let host = FakeHost::new().bucket(BUCKET);
+        let kv = host.kv(BUCKET);
+        assert_eq!(
+            block_on(kv.update("k", b"x".to_vec(), 1)),
+            Err(KitError::RevisionMismatch(0))
+        );
+        assert_eq!(block_on(kv.create("k", b"x".to_vec())), Ok(1));
+        assert_eq!(
+            block_on(kv.create("k", b"y".to_vec())),
+            Err(KitError::RevisionMismatch(1))
+        );
+        assert_eq!(block_on(kv.put("other", b"z".to_vec())), Ok(()));
+        assert_eq!(
+            block_on(kv.update("k", b"y".to_vec(), 1)),
+            Ok(3),
+            "revisions count per bucket"
+        );
+        assert_eq!(block_on(kv.delete("k")), Ok(()));
+        assert_eq!(block_on(kv.get("k")), Ok(None));
+        assert_eq!(block_on(kv.get_revision("k")), Ok(None));
+        assert_eq!(block_on(kv.create("k", b"again".to_vec())), Ok(5));
+        assert_eq!(block_on(kv.delete("never-written")), Ok(()));
+    }
+
+    #[test]
+    fn kv_fails_on_demand_and_records_its_calls() {
+        let host = FakeHost::new().bucket(BUCKET);
+        let kv = host.kv(BUCKET);
+        host.fail_next_kv(KitError::Timeout);
+        host.fail_next_kv(KitError::Denied("bucket b".into()));
+        assert_eq!(block_on(kv.get("k")), Err(KitError::Timeout));
+        assert_eq!(
+            block_on(kv.put("k", b"v".to_vec())),
+            Err(KitError::Denied("bucket b".into()))
+        );
+        assert_eq!(block_on(kv.get("k")), Ok(None));
+
+        let other = host.kv("not-granted");
+        assert!(matches!(
+            block_on(other.update("k", Vec::new(), 7)),
+            Err(KitError::Denied(_))
+        ));
+
+        let ops: Vec<(String, KvOp)> = host
+            .kv_calls()
+            .into_iter()
+            .map(|c| (c.bucket, c.op))
+            .collect();
+        assert_eq!(
+            ops,
+            [
+                (BUCKET.to_string(), KvOp::Get),
+                (BUCKET.to_string(), KvOp::Put),
+                (BUCKET.to_string(), KvOp::Get),
+                (
+                    "not-granted".to_string(),
+                    KvOp::Update {
+                        expected_revision: 7
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_bus_fails_on_demand_and_records_its_calls() {
+        let bus = FakeBus::default()
+            .fail("slow", KitError::Timeout)
+            .on("echo", |body| Ok(body.to_vec()));
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            block_on(bus.request("slow", b"a".to_vec(), second)),
+            Err(KitError::Timeout)
+        );
+        assert_eq!(
+            block_on(bus.request("echo", b"b".to_vec(), second)),
+            Ok(b"b".to_vec())
+        );
+        assert_eq!(
+            block_on(bus.request("nobody", Vec::new(), second)),
+            Err(KitError::NoResponders)
+        );
+        let subjects: Vec<String> = bus.calls().into_iter().map(|c| c.subject).collect();
+        assert_eq!(subjects, ["slow", "echo", "nobody"]);
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_recovered() {
+        let host = FakeHost::new().bucket(BUCKET);
+        let kv = host.kv(BUCKET);
+        let poisoned = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = lock(&host.kv);
+                    let poison = true;
+                    #[expect(clippy::panic, reason = "poisons the lock on purpose")]
+                    if poison {
+                        panic!("poison the lock")
+                    }
+                })
+                .join()
+                .is_err()
+        });
+        assert!(poisoned);
+        assert_eq!(block_on(kv.put("k", b"v".to_vec())), Ok(()));
+        assert_eq!(host.kv_value(BUCKET, "k"), Some(b"v".to_vec()));
     }
 }

@@ -3,10 +3,16 @@ import type { State } from '@/api/cache';
 import type { ApiErrorCode } from '@/api/errors';
 import type { Session } from '@/api/gen';
 import { BottomBar } from '@/components/bottom-bar';
-import { Nav } from '@/components/nav';
+import { Nav, useMineCount } from '@/components/nav';
 import { ShortcutsProvider, useShortcut } from '@/components/shortcuts';
+import { ExpiredDialog } from '@/components/state/expired';
+import { NewBuildLine } from '@/components/state/new-build';
+import { OfflineLine } from '@/components/state/offline';
+import { Bone, Loading } from '@/components/state/skeleton';
+import { useItemNotifications } from '@/lib/notify';
+import { useTitleBadge } from '@/lib/title-badge';
 import { chatRoute, entries, entryRoute, findEntry, rememberChannel, sectionOf, type NavEntry } from '@/navigation';
-import { hasFeature, useSession } from '@/resources';
+import { hasFeature, useOffen, useProjects, useSession } from '@/resources';
 import { href, interceptLinks, loginHref, navigate, upgradeHashLink, usePlace, type Place, type Route } from '@/router';
 import { useRuntime } from '@/runtime';
 import { EmptyEntry } from '@/screens/admin/page';
@@ -95,9 +101,17 @@ export function startRoute(session: Session): Route | undefined {
   return first === undefined ? undefined : entryRoute(first);
 }
 
+/** The navigation bar's shape, while the session loads. */
+const SHELL_SKELETON = (
+  <div className="flex min-h-14 items-center gap-3 border-b border-border bg-card px-3 py-2 md:min-h-16 md:px-6">
+    <span className="size-[30px] rounded-[10px] bg-muted" />
+    <Bone className="w-28" />
+  </div>
+);
+
 /** Without a session: signing in, or why it failed. The sign-in brings the user back here. */
 function NoSession({ state, code }: { state: State; code: ApiErrorCode | undefined }) {
-  if (state === 'loading') return <main className="p-8 text-muted-foreground">Lädt …</main>;
+  if (state === 'loading') return <Loading loading label="Die Konsole" skeleton={SHELL_SKELETON} />;
   return (
     <main className="mx-auto box-border flex max-w-[640px] flex-col items-start gap-3 px-6 py-10">
       <h1 className="m-0 text-[22px] font-[650]">{code === 'unauthenticated' ? 'Nicht angemeldet' : 'Die Konsole ist gerade nicht erreichbar'}</h1>
@@ -154,20 +168,61 @@ function ShellKeys({ session, place, onPalette }: { session: Session; place: Pla
   return null;
 }
 
-/** Scrolls to `#<anchor>` once its element exists: `/projekte/<id>/<tab>#<anchor>`. */
+/**
+ * Scrolls to `#<anchor>` once its element exists: `/projekte/<id>/<tab>#<anchor>`.
+ * The element may come later than the screen (a lazy tab, data still
+ * loading), so it watches the document until it appears or the place changes.
+ */
 function useFragment(place: Place): void {
   const done = useRef('');
+  const key = `${place.path}#${place.fragment}`;
+  const { fragment } = place;
   useEffect(() => {
-    const key = `${place.path}#${place.fragment}`;
-    if (place.fragment === '' || done.current === key) return;
-    const target = document.getElementById(place.fragment);
-    if (target === null) return;
-    done.current = key;
-    target.scrollIntoView({ block: 'start' });
-  });
+    if (fragment === '' || done.current === key) return undefined;
+    const jump = (): boolean => {
+      const target = document.getElementById(fragment);
+      if (target === null) return false;
+      done.current = key;
+      target.scrollIntoView({ block: 'start' });
+      return true;
+    };
+    if (jump()) return undefined;
+    const observer = new MutationObserver(() => {
+      if (jump()) observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [key, fragment]);
 }
 
-function Shell({ session, place }: { session: Session; place: Place }) {
+const NO_PROJECTS: readonly never[] = [];
+
+/**
+ * What the console tells outside the page: the Offen count in the tab
+ * title and on the icon, and a browser notification for a new item with
+ * me once the user opted in.
+ */
+function Signals({ session }: { session: Session }) {
+  const offenOn = hasFeature(session, 'chat') && hasFeature(session, 'offen');
+  const mine = useMineCount(offenOn);
+  const offen = useOffen(offenOn);
+  const projects = useProjects(offenOn && hasFeature(session, 'projects'));
+  useTitleBadge(offenOn ? mine : 0);
+  useItemNotifications(offen.data?.items, projects.data?.items ?? NO_PROJECTS);
+  return null;
+}
+
+/** The lines above the navigation: no connection, a new build. One live region for both. */
+function StatusLines() {
+  return (
+    <div role="status">
+      <OfflineLine />
+      <NewBuildLine />
+    </div>
+  );
+}
+
+function Shell({ session, place, expired = false }: { session: Session; place: Place; expired?: boolean }) {
   const [palette, setPalette] = useState(false);
   const togglePalette = useCallback(() => setPalette((open) => !open), []);
   const openPalette = useCallback(() => setPalette(true), []);
@@ -195,12 +250,15 @@ function Shell({ session, place }: { session: Session; place: Place }) {
   return (
     <div className="min-h-screen max-sm:pb-[calc(64px+env(safe-area-inset-bottom))]">
       <SkipLink />
+      <StatusLines />
       <Nav active={sectionOf(route)} session={session} onPalette={openPalette} />
       <div id={CONTENT_ID} tabIndex={-1} className="outline-none">
         {screen(place, session)}
       </div>
       <BottomBar route={route} session={session} onPalette={openPalette} />
-      <ShellKeys session={session} place={place} onPalette={togglePalette} />
+      {/* Behind the expired dialog no key moves the console. */}
+      {!expired && <ShellKeys session={session} place={place} onPalette={togglePalette} />}
+      <Signals session={session} />
       {palette && (
         <Suspense fallback={null}>
           <Palette session={session} onChoose={choose} onClose={closePalette} />
@@ -219,13 +277,18 @@ function ConsoleShell() {
   const place = usePlace();
   const { client, poller } = useRuntime();
   const session = useSession();
-  const data = session.data;
   // A 401 clears the cache, the session included: say so instead of loading forever.
   const [expired, setExpired] = useState(false);
   useEffect(() => client.onSessionExpired(() => setExpired(true)), [client]);
+  // The session of the last screen: an expiry keeps the console under its dialog.
+  const [last, setLast] = useState<Session | undefined>(undefined);
+  const current = session.data;
   useEffect(() => {
-    if (data !== undefined) setExpired(false);
-  }, [data]);
+    if (current === undefined) return;
+    setExpired(false);
+    setLast(current);
+  }, [current]);
+  const data = current ?? (expired ? last : undefined);
   useEffect(() => {
     upgradeHashLink();
     return interceptLinks();
@@ -246,7 +309,12 @@ function ConsoleShell() {
     );
   }
   if (atRoot && start !== undefined) return <div className="min-h-screen" />;
-  return <Shell session={data} place={place} />;
+  return (
+    <>
+      <Shell session={data} place={place} expired={expired && current === undefined} />
+      {expired && current === undefined && <ExpiredDialog />}
+    </>
+  );
 }
 
 /** The console: the key map around the shell. */

@@ -13,6 +13,13 @@
  *   other: the poller goes on at its backoff.
  * - Idle: after 30 min hidden the poller stops; it resumes as soon as the
  *   tab is visible again.
+ * - Health: `health()` counts the pulses in a row that got no answer or a
+ *   gateway's `502`, `503` or `504` (the offline line shows after two),
+ *   and keeps when the last one succeeded and the interval in effect, so a
+ *   screen can tell data older than twice that interval (plan 3.2).
+ *   While pulses fail so, `retryNow` (the browser's `online`) and the tab
+ *   getting focus poll at once instead of waiting out the backoff, so the
+ *   offline line goes as soon as the connection is back.
  * - One request at a time, sending the last `cursor` and `ETag`; a `304`
  *   changes nothing.
  * - The cache's `clear` (logout, `session-expired`) drops the last pulse,
@@ -41,6 +48,19 @@ export interface Presence {
   onChange(listener: () => void): () => void;
 }
 
+/** How the pulse is doing, for the offline line and the stale marks. */
+export interface PollHealth {
+  /** Pulses in a row that got no answer or a `502`, `503` or `504`. */
+  readonly failures: number;
+  /** When the last pulse succeeded, a `304` too; `null` before the first. */
+  readonly okAt: number | null;
+  /** The interval between pulses in the tab's mode now, without jitter or backoff. */
+  readonly intervalMs: number;
+}
+
+/** Statuses that say the console is not reachable, not that it answered no. */
+const UNREACHABLE = new Set([0, 502, 503, 504]);
+
 /** `polling`, `idle` (stopped by 30 min hidden, resumes when visible) or `stopped`. */
 export type PollState = 'polling' | 'idle' | 'stopped';
 
@@ -55,6 +75,12 @@ export interface Poller {
   state(): PollState;
   /** Called after every pulse that changed and after a clear. */
   subscribe(listener: () => void): () => void;
+  /** The same object until it changes. */
+  health(): PollHealth;
+  /** Polls at once while pulses fail for want of a connection; a `Retry-After` still holds. */
+  retryNow(): void;
+  /** Called when `health()` changed. */
+  watchHealth(listener: () => void): () => void;
   /** Stops, and lets go of the cache and the listeners. */
   dispose(): void;
 }
@@ -95,6 +121,7 @@ function invalidate(cache: Pick<Cache, 'invalidate'>, before: Pulse, after: Puls
 export function createPoller(deps: PollerDeps): Poller {
   const { client, cache, clock, random, presence } = deps;
   const listeners = new Set<() => void>();
+  const healthListeners = new Set<() => void>();
   let hints = DEFAULT_HINTS;
   let last: { pulse: Pulse; etag: string | null } | undefined;
   let state: PollState = 'stopped';
@@ -111,6 +138,24 @@ export function createPoller(deps: PollerDeps): Poller {
   let epoch = 0;
   /** A clear happened, and no pulse has succeeded since. */
   let cleared = false;
+  let unreachable = 0;
+  let okAt: number | null = null;
+
+  function baseInterval(): number {
+    const mode = presence.mode();
+    const base = mode === 'focused' ? hints.focusedMs : mode === 'visible' ? hints.visibleMs : hints.hiddenMs;
+    return Math.max(base, last?.pulse.pollMs ?? 0);
+  }
+
+  let health: PollHealth = { failures: 0, okAt: null, intervalMs: baseInterval() };
+
+  /** Makes a new `health` when a field moved, and tells who watches it. */
+  function refreshHealth(): void {
+    const intervalMs = baseInterval();
+    if (health.failures === unreachable && health.okAt === okAt && health.intervalMs === intervalMs) return;
+    health = { failures: unreachable, okAt, intervalMs };
+    for (const listener of healthListeners) listener();
+  }
 
   const notify = (): void => {
     for (const listener of listeners) listener();
@@ -126,13 +171,12 @@ export function createPoller(deps: PollerDeps): Poller {
       lastAt = clock.now();
     }
     notify();
+    refreshHealth();
     schedule();
   });
 
   function interval(): number {
-    const mode = presence.mode();
-    const base = mode === 'focused' ? hints.focusedMs : mode === 'visible' ? hints.visibleMs : hints.hiddenMs;
-    const floor = Math.max(base, last?.pulse.pollMs ?? 0);
+    const floor = baseInterval();
     return errors === 0 ? floor : Math.min(floor * 2 ** errors, Math.max(MAX_BACKOFF_MS, floor));
   }
 
@@ -172,6 +216,8 @@ export function createPoller(deps: PollerDeps): Poller {
     lastAt = clock.now();
     if (result.ok) {
       errors = 0;
+      unreachable = 0;
+      okAt = lastAt;
       notBefore = 0;
       last = { pulse: result.value, etag: result.etag };
       if (cleared) {
@@ -184,8 +230,11 @@ export function createPoller(deps: PollerDeps): Poller {
       }
     } else {
       errors += 1;
+      // An answer that says no (a `401`, say) is a connection all the same.
+      unreachable = UNREACHABLE.has(result.status) ? unreachable + 1 : 0;
       notBefore = lastAt + (result.error.retryAfterMs ?? 0);
     }
+    refreshHealth();
     schedule();
   }
 
@@ -199,11 +248,20 @@ export function createPoller(deps: PollerDeps): Poller {
     unlisten = null;
   }
 
+  function retryNow(): void {
+    if (state !== 'polling' || controller !== null || unreachable === 0) return;
+    errors = 0;
+    lastAt = null;
+    schedule();
+  }
+
   function changed(): void {
     const hidden = presence.mode() === 'hidden';
     hiddenSince = hidden ? (hiddenSince ?? clock.now()) : null;
     if (state === 'idle' && !hidden) state = 'polling';
-    schedule();
+    refreshHealth();
+    if (presence.mode() === 'focused' && unreachable > 0) retryNow();
+    else schedule();
   }
 
   return {
@@ -216,6 +274,7 @@ export function createPoller(deps: PollerDeps): Poller {
     stop,
     setHints(next) {
       hints = next;
+      refreshHealth();
       schedule();
     },
     current: () => last?.pulse,
@@ -226,10 +285,19 @@ export function createPoller(deps: PollerDeps): Poller {
         listeners.delete(listener);
       };
     },
+    health: () => health,
+    retryNow,
+    watchHealth(listener) {
+      healthListeners.add(listener);
+      return () => {
+        healthListeners.delete(listener);
+      };
+    },
     dispose() {
       stop();
       unclear();
       listeners.clear();
+      healthListeners.clear();
     },
   };
 }

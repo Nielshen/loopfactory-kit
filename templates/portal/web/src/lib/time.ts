@@ -33,3 +33,10 @@ export function at(iso: string, now: number = Date.now()): string {
   }
   return `${date.getDate()}.${date.getMonth() + 1}.`;
 }
+
+/** "14:05" today, "12.12. 14:05" before: when something began, whatever range is shown. */
+export function since(iso: string, now: number = Date.now()): string {
+  const date = new Date(iso);
+  const time = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  return new Date(now).toDateString() === date.toDateString() ? time : `${date.getDate()}.${date.getMonth() + 1}. ${time}`;
+}

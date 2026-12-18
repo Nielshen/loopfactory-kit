@@ -1,12 +1,19 @@
-import type { BallItem, Channel, Environment, Project, Session } from '@/api/gen';
+import type { BallItem, Channel, Project, Session } from '@/api/gen';
+import { HealthMark, shortVersion } from '@/components/env-tile';
 import { Icon } from '@/components/icons';
-import { HEALTH_WORD, Monogram, StatusDot } from '@/components/people';
+import { Monogram } from '@/components/people';
+import { Degraded } from '@/components/state/degraded';
+import { Empty } from '@/components/state/empty';
+import { ErrorState } from '@/components/state/error';
+import { Forbidden } from '@/components/state/forbidden';
+import { Bone, Loading } from '@/components/state/skeleton';
+import { Stale } from '@/components/state/stale';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { concerns } from '@/lib/open';
 import { byStage } from '@/lib/stages';
 import { cn } from '@/lib/utils';
-import { hasFeature, useChannels, useOffen, useProjects } from '@/resources';
+import { hasFeature, useChannels, useOffen, useProjects, useRetry } from '@/resources';
 import { to } from '@/router';
 import { de } from '@/text/de';
 
@@ -20,12 +27,6 @@ export function prodState(project: Project): { text: string; tone: Tone } {
   const behind = prod.behindDev ?? 0;
   if (behind > 0) return { text: `${behind} hinter dev`, tone: 'warn' };
   return { text: 'auf Stand', tone: 'ok' };
-}
-
-/** The short form of what runs: the commit's first 7 characters, else the image digest's. */
-export function shortVersion(env: Environment): string {
-  if (env.version === undefined) return '–';
-  return env.version.commit?.slice(0, 7) ?? env.version.digest.replace(/^sha256:/, '').slice(0, 7);
 }
 
 /** What waits on me in the project. */
@@ -96,7 +97,7 @@ function Title({ project }: { project: Project }) {
           {project.name}
         </a>
       </h3>
-      <StatusDot health={project.health} label={`${project.name}: ${HEALTH_WORD[project.health]}`} />
+      <HealthMark health={project.health} />
     </>
   );
 }
@@ -164,6 +165,24 @@ function AppCard({ project, open, channel }: { project: Project; open: number; c
   );
 }
 
+/** The list's layout while it loads: the platform's row and three app cards. */
+const LIST_SKELETON = (
+  <div className="flex flex-col gap-3">
+    <div className="surface flex h-[74px] items-center gap-3 px-[18px]">
+      <span className="size-[34px] rounded-[10px] bg-muted" />
+      <Bone className="w-40" />
+    </div>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-4">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="surface flex h-[168px] flex-col gap-3 px-[18px] py-4">
+          <Bone className="w-1/2" />
+          <Bone className="mt-auto h-11 w-full" />
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
 /**
  * Projekte: the platform pinned on top, then the apps. The list is the
  * monitoring overview. The platform's project comes only to those who run
@@ -173,6 +192,7 @@ export function Projects({ session }: { session: Session }) {
   const projects = useProjects();
   const offen = useOffen(hasFeature(session, 'offen'));
   const channels = useChannels(hasFeature(session, 'chat'));
+  const retry = useRetry();
   const items = offen.data?.items;
   const channelList = channels.data?.items;
   const list = projects.data?.items;
@@ -180,29 +200,47 @@ export function Projects({ session }: { session: Session }) {
   const apps = list?.filter((p) => p.kind === 'app') ?? [];
   return (
     <main className="mx-auto box-border flex max-w-[1360px] flex-col gap-3 px-3 pb-14 pt-4 md:px-8 md:pt-6">
-      <h1 className="m-0 text-[28px] font-[650] tracking-tight">Projekte</h1>
-      {list === undefined && <p className="m-0 text-muted-foreground">{projects.error === null ? 'Lädt …' : de.errors[projects.error.code]}</p>}
-      {platform.length > 0 && (
-        <section aria-labelledby="group-platform" className="flex flex-col gap-2">
-          <h2 id="group-platform" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
-            Plattform
-          </h2>
-          {platform.map((p) => (
-            <PlatformCard key={p.id} project={p} open={openFor(items, p.id)} channel={channelOf(channelList, p.id)} />
-          ))}
-        </section>
-      )}
-      {list !== undefined && (
-        <section aria-labelledby="group-apps" className="flex flex-col gap-2">
-          <h2 id="group-apps" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
-            Apps · {apps.length}
-          </h2>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-4">
-            {apps.map((p) => (
-              <AppCard key={p.id} project={p} open={openFor(items, p.id)} channel={channelOf(channelList, p.id)} />
-            ))}
-          </div>
-        </section>
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h1 className="m-0 text-[28px] font-[650] tracking-tight">Projekte</h1>
+        <Stale snapshot={projects} section="delivery" />
+      </div>
+      {list === undefined && projects.state === 'forbidden' ? (
+        <Forbidden what="die Projekte" />
+      ) : list === undefined && projects.state === 'error' && projects.error !== null ? (
+        <ErrorState what="Die Projekte" plural error={projects.error} works={de.projects.worksWithout} onRetry={() => retry('projects')} />
+      ) : (
+        <Loading loading={list === undefined} label="Projekte" skeleton={LIST_SKELETON}>
+          {list !== undefined && (
+            <Degraded snapshot={projects} section="delivery" source={de.projects.sources.delivery} className="flex flex-col gap-3">
+              {platform.length > 0 && (
+                <section aria-labelledby="group-platform" className="flex flex-col gap-2">
+                  <h2 id="group-platform" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
+                    Plattform
+                  </h2>
+                  {platform.map((p) => (
+                    <PlatformCard key={p.id} project={p} open={openFor(items, p.id)} channel={channelOf(channelList, p.id)} />
+                  ))}
+                </section>
+              )}
+              <section aria-labelledby="group-apps" className="flex flex-col gap-2">
+                <h2 id="group-apps" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
+                  Apps · {apps.length}
+                </h2>
+                {apps.length === 0 ? (
+                  <Empty kind="unused" title={de.projects.emptyTitle}>
+                    {de.projects.emptyText}
+                  </Empty>
+                ) : (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-4">
+                    {apps.map((p) => (
+                      <AppCard key={p.id} project={p} open={openFor(items, p.id)} channel={channelOf(channelList, p.id)} />
+                    ))}
+                  </div>
+                )}
+              </section>
+            </Degraded>
+          )}
+        </Loading>
       )}
     </main>
   );

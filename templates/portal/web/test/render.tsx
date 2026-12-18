@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import axe from 'axe-core';
 import type { Clock } from '@/api/client';
+import { clientError, type ApiError, type ApiErrorCode } from '@/api/errors';
 import type { Session } from '@/api/gen';
 import { decode, isRecord, session as sessionDecoder } from '@/api/guards';
 import { Console } from '@/console';
@@ -144,8 +146,64 @@ export function renderConsole(path: string = '/', options: RenderOptions = {}) {
   return { ...view, runtime };
 }
 
+/**
+ * Renders `ui` alone inside a runtime over the scenario's fixtures, for a
+ * component that needs the runtime but not the console around it.
+ */
+export function renderInRuntime(ui: ReactElement, options: Omit<RenderOptions, 'files'> = {}) {
+  const files = scenario(options.scenario ?? 'demo');
+  const responder = createFixtureFetch({ files, ...(options.overrides ? { overrides: options.overrides } : {}) });
+  const fetch = options.wrap ? options.wrap(responder) : responder;
+  const runtime = createRuntime({ fetch, ...(options.clock ? { clock: options.clock } : {}), ...(options.random ? { random: options.random } : {}) });
+  runtimes.add(runtime);
+  const view = render(<RuntimeProvider runtime={runtime}>{ui}</RuntimeProvider>);
+  return { ...view, runtime };
+}
+
+/** An error of `code`, as the client reports one the component answered with `requestId`. */
+export function errorOf(code: ApiErrorCode, requestId: string | null = null): ApiError {
+  return { ...clientError(code, code), requestId };
+}
+
+/** A gate in front of the responder: answers wait until `open()`. */
+export function gated() {
+  let release: () => void = () => {};
+  let gate = new Promise<void>((resolve) => (release = resolve));
+  const wrap =
+    (fetch: FetchLike): FetchLike =>
+    async (url, init) => {
+      await gate;
+      return fetch(url, init);
+    };
+  return {
+    wrap,
+    open: () => release(),
+    close: () => {
+      gate = new Promise<void>((resolve) => (release = resolve));
+    },
+  };
+}
+
 /** axe-core violations in the document. Contrast is held by the tokens' own test. */
 export async function a11yViolations(): Promise<string[]> {
   const result = await axe.run(document.body, { rules: { 'color-contrast': { enabled: false } } });
   return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+}
+
+/**
+ * `path` (no query) answers `status` with the error envelope while broken:
+ * from the start, or from `breakNow()` on; `heal()` lets it through again.
+ */
+export function failing(path: string, status: number, code: string, options: { from?: 'start' | 'later' } = {}) {
+  let broken = (options.from ?? 'start') === 'start';
+  const wrap =
+    (fetch: FetchLike): FetchLike =>
+    async (url, init) =>
+      broken && url.split('?')[0] === path
+        ? new Response(JSON.stringify({ error: { code, message: 'upstream text', requestId: 'req-k6c' } }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          })
+        : fetch(url, init);
+  return { wrap, breakNow: () => (broken = true), heal: () => (broken = false) };
 }

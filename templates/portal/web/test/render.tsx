@@ -189,3 +189,21 @@ export async function a11yViolations(): Promise<string[]> {
   const result = await axe.run(document.body, { rules: { 'color-contrast': { enabled: false } } });
   return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 }
+
+/**
+ * `path` (no query) answers `status` with the error envelope while broken:
+ * from the start, or from `breakNow()` on; `heal()` lets it through again.
+ */
+export function failing(path: string, status: number, code: string, options: { from?: 'start' | 'later' } = {}) {
+  let broken = (options.from ?? 'start') === 'start';
+  const wrap =
+    (fetch: FetchLike): FetchLike =>
+    async (url, init) =>
+      broken && url.split('?')[0] === path
+        ? new Response(JSON.stringify({ error: { code, message: 'upstream text', requestId: 'req-k6c' } }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          })
+        : fetch(url, init);
+  return { wrap, breakNow: () => (broken = true), heal: () => (broken = false) };
+}

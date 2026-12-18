@@ -168,17 +168,31 @@ function ShellKeys({ session, place, onPalette }: { session: Session; place: Pla
   return null;
 }
 
-/** Scrolls to `#<anchor>` once its element exists: `/projekte/<id>/<tab>#<anchor>`. */
+/**
+ * Scrolls to `#<anchor>` once its element exists: `/projekte/<id>/<tab>#<anchor>`.
+ * The element may come later than the screen (a lazy tab, data still
+ * loading), so it watches the document until it appears or the place changes.
+ */
 function useFragment(place: Place): void {
   const done = useRef('');
+  const key = `${place.path}#${place.fragment}`;
+  const { fragment } = place;
   useEffect(() => {
-    const key = `${place.path}#${place.fragment}`;
-    if (place.fragment === '' || done.current === key) return;
-    const target = document.getElementById(place.fragment);
-    if (target === null) return;
-    done.current = key;
-    target.scrollIntoView({ block: 'start' });
-  });
+    if (fragment === '' || done.current === key) return undefined;
+    const jump = (): boolean => {
+      const target = document.getElementById(fragment);
+      if (target === null) return false;
+      done.current = key;
+      target.scrollIntoView({ block: 'start' });
+      return true;
+    };
+    if (jump()) return undefined;
+    const observer = new MutationObserver(() => {
+      if (jump()) observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [key, fragment]);
 }
 
 const NO_PROJECTS: readonly never[] = [];

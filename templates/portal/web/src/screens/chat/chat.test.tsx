@@ -106,7 +106,7 @@ describe('Channel', () => {
     expect(messages.getByText('Versandlabel als PDF')).toBeTruthy();
     expect(messages.getByText('1 Antwort')).toBeTruthy();
     const alert = messages.getByText('Freigabe-Mails verzögert').closest('li') as HTMLElement;
-    expect(within(alert).getByRole('link', { name: 'Monitoring ↗' }).getAttribute('href')).toBe('/projekte/mara-b2b/monitoring');
+    expect(within(alert).getByRole('link', { name: 'Monitoring ↗' }).getAttribute('href')).toBe('/projekte/mara-b2b/monitoring?env=prod#alert-fx-da-2');
   });
 
   test('a sent message appears in the channel', async () => {

@@ -1,0 +1,10 @@
+{
+  "description": "The customer's name and mark in the brand file made for it.",
+  "edits": [
+    {
+      "file": "web/src/brand.ts",
+      "find": "  name: 'loopfactory',\n",
+      "replace": "  name: 'Acme Werke',\n"
+    }
+  ]
+}

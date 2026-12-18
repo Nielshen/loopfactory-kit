@@ -1,0 +1,6 @@
+{
+  "template": "demo-admin",
+  "version": "0.2.0",
+  "description": "Another template whose name extends demo: not demo's codemod.",
+  "renames": [{ "from": "x", "to": "y" }]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "A new screen: a file of its own, no edit of the kit's screens.",
+  "edits": [
+    {
+      "file": "web/src/screens/reports/reports.tsx",
+      "create": "import { Stub } from '@/screens/stub';\n\n/** Acme Werke: the monthly reports. */\nexport function Reports() {\n  return <Stub title=\"Berichte\" />;\n}\n"
+    }
+  ]
+}

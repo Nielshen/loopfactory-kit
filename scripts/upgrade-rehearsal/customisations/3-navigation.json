@@ -1,0 +1,10 @@
+{
+  "description": "A navigation item for the customer's own page, as the last entry.",
+  "edits": [
+    {
+      "file": "web/src/navigation.ts",
+      "find": "    summary: 'Anbieter, Modelle, Budget und Verbrauch, mit Stufe und Einwilligung.',\n  },\n];\n",
+      "replace": "    summary: 'Anbieter, Modelle, Budget und Verbrauch, mit Stufe und Einwilligung.',\n  },\n  // Acme Werke: the reports page.\n  { id: 'berichte', label: 'Berichte', icon: 'file', place: 'top', origin: 'extension', app: 'reports', feature: 'reports', summary: 'Monatsberichte der Werke.' },\n];\n"
+    }
+  ]
+}

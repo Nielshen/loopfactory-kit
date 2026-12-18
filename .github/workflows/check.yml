@@ -30,6 +30,48 @@ jobs:
       - run: bun run test
       - run: bun run build
 
+  # The wasm-app template: Rust tests with fakes, the component build, and a
+  # smoke test of the component under `wash dev` against a local nats-server.
+  component:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WASH_VERSION: 2.14.0
+      WASH_SHA256: 6b59bc85f92ad82a81390323042b20b6a3c09f8d8ded50c13da1c535d76f12b9
+      NATS_VERSION: 2.15.4
+      NATS_SHA256: f18e89a0646174fef4eae3ba9f6e8bec96f277657f089f1c2e6b51d3f37b9d85
+    defaults:
+      run:
+        working-directory: templates/wasm-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: .
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: bun run --cwd web build
+      - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
+      - name: wash and nats-server, checksums verified
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p bin
+          curl -fsSL -o bin/wash "https://github.com/wasmCloud/wasmCloud/releases/download/v${WASH_VERSION}/wash-x86_64-unknown-linux-gnu"
+          echo "${WASH_SHA256}  bin/wash" | sha256sum -c -
+          curl -fsSL -o nats.tar.gz "https://github.com/nats-io/nats-server/releases/download/v${NATS_VERSION}/nats-server-v${NATS_VERSION}-linux-amd64.tar.gz"
+          echo "${NATS_SHA256}  nats.tar.gz" | sha256sum -c -
+          tar -xzf nats.tar.gz --strip-components=1 -C bin "nats-server-v${NATS_VERSION}-linux-amd64/nats-server"
+          chmod +x bin/wash bin/nats-server
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+      - run: test/smoke.sh
+
   cla:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

@@ -1,0 +1,249 @@
+//! The app against in-memory fakes: no runtime, no NATS, no cluster.
+
+// A failing index in a test is a failing test.
+#![allow(clippy::indexing_slicing)]
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use wasm_app::app::{self, GREETER_SUBJECT, NOTES_BUCKET, valid_id};
+use wasm_app::assets::Asset;
+use wasm_app::kit::KitError;
+use wasm_app::kit::fake::{FakeBus, FakeHost, block_on};
+use wasm_app::kit::http::{Method, Request, Response};
+
+const ASSETS: &[Asset] = &[
+    Asset {
+        path: "/index.html",
+        content_type: "text/html; charset=utf-8",
+        body: b"<!doctype html>app",
+    },
+    Asset {
+        path: "/assets/index-abc123.js",
+        content_type: "text/javascript; charset=utf-8",
+        body: b"js",
+    },
+    Asset {
+        path: "/favicon.svg",
+        content_type: "image/svg+xml",
+        body: b"<svg/>",
+    },
+];
+
+fn call(host: &FakeHost, req: Request) -> Response {
+    block_on(app::handle(host, ASSETS, req))
+}
+
+fn json_body(res: &Response) -> Value {
+    serde_json::from_slice(&res.body).unwrap_or(Value::Null)
+}
+
+fn host() -> FakeHost {
+    FakeHost::new().bucket(NOTES_BUCKET)
+}
+
+#[test]
+fn hello_uses_the_configured_greeting() {
+    let res = call(
+        &host().config("greeting", "Moin"),
+        Request::new(Method::Get, "/api/hello"),
+    );
+    assert_eq!(res.status, 200);
+    assert_eq!(res.header("content-type"), Some("application/json"));
+    assert_eq!(json_body(&res), json!({ "message": "Moin, world" }));
+}
+
+#[test]
+fn hello_has_a_default() {
+    let res = call(&host(), Request::new(Method::Get, "/api/hello"));
+    assert_eq!(json_body(&res), json!({ "message": "Hello, world" }));
+}
+
+#[test]
+fn a_note_round_trips_through_the_bucket() {
+    let host = host();
+    let put = Request::new(Method::Put, "/api/notes/first-1").with_body(r#"{"text":"hi"}"#);
+    assert_eq!(call(&host, put).status, 200);
+
+    let res = call(&host, Request::new(Method::Get, "/api/notes/first-1"));
+    assert_eq!(res.status, 200);
+    assert_eq!(json_body(&res), json!({ "id": "first-1", "text": "hi" }));
+    assert!(host.kv_value(NOTES_BUCKET, "note.first-1").is_some());
+}
+
+#[test]
+fn a_missing_note_is_404() {
+    let res = call(&host(), Request::new(Method::Get, "/api/notes/nope"));
+    assert_eq!(res.status, 404);
+    assert_eq!(json_body(&res)["error"]["code"], "not-found");
+}
+
+#[test]
+fn note_ids_and_bodies_are_checked() {
+    let host = host();
+    for path in ["/api/notes/Upper", "/api/notes/a.b", "/api/notes/a%2Fb"] {
+        assert_eq!(
+            call(&host, Request::new(Method::Get, path)).status,
+            400,
+            "{path}"
+        );
+    }
+    let bad = Request::new(Method::Put, "/api/notes/x").with_body("not json");
+    assert_eq!(call(&host, bad).status, 400);
+    let long = json!({ "text": "x".repeat(4001) }).to_string();
+    let too_long = Request::new(Method::Put, "/api/notes/x").with_body(long);
+    assert_eq!(call(&host, too_long).status, 400);
+}
+
+#[test]
+fn valid_ids() {
+    assert!(valid_id("a"));
+    assert!(valid_id("note-2"));
+    assert!(valid_id(&"a".repeat(64)));
+    assert!(!valid_id(""));
+    assert!(!valid_id(&"a".repeat(65)));
+    assert!(!valid_id("a_b"));
+    assert!(!valid_id("a>"));
+    assert!(!valid_id("*"));
+}
+
+#[test]
+fn a_bucket_outside_the_grant_fails_without_details() {
+    let res = call(&FakeHost::new(), Request::new(Method::Get, "/api/notes/x"));
+    assert_eq!(res.status, 500);
+    let body = String::from_utf8_lossy(&res.body);
+    assert!(!body.contains("bucket"), "leaks details: {body}");
+}
+
+#[test]
+fn greet_asks_the_greeter_over_the_bus() {
+    let bus = FakeBus::default().on(GREETER_SUBJECT, |body| {
+        let request: Value = serde_json::from_slice(body).map_err(|_| KitError::Timeout)?;
+        Ok(
+            json!({ "greeting": format!("Hi {}", request["name"].as_str().unwrap_or("?")) })
+                .to_string()
+                .into_bytes(),
+        )
+    });
+    let host = host().bus(bus);
+    let res = call(
+        &host,
+        Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#),
+    );
+    assert_eq!(res.status, 200);
+    assert_eq!(
+        json_body(&res),
+        json!({ "reply": { "greeting": "Hi Ada" } })
+    );
+
+    let calls = host.bus.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, GREETER_SUBJECT);
+    assert_eq!(calls[0].2, Duration::from_secs(2));
+}
+
+#[test]
+fn greet_maps_bus_errors() {
+    let cases: [(KitError, u16); 4] = [
+        (KitError::Timeout, 504),
+        (KitError::NoResponders, 503),
+        (
+            KitError::Unavailable("nats://secret-host:4222 down".into()),
+            503,
+        ),
+        (KitError::Denied("greeter.greet".into()), 500),
+    ];
+    for (error, status) in cases {
+        let reply = error.clone();
+        let host = host().bus(FakeBus::default().on(GREETER_SUBJECT, move |_| Err(reply.clone())));
+        let res = call(
+            &host,
+            Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#),
+        );
+        assert_eq!(res.status, status, "{error}");
+        let body = String::from_utf8_lossy(&res.body);
+        assert!(
+            !body.contains("secret-host") && !body.contains("greeter.greet"),
+            "leaks: {body}"
+        );
+    }
+}
+
+#[test]
+fn greet_checks_its_input_and_the_reply() {
+    let host = host().bus(FakeBus::default().on(GREETER_SUBJECT, |_| Ok(b"not json".to_vec())));
+    let bad = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":""}"#);
+    assert_eq!(call(&host, bad).status, 400);
+    assert!(host.bus.calls.borrow().is_empty());
+    let ok = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#);
+    assert_eq!(call(&host, ok).status, 502);
+}
+
+#[test]
+fn unknown_api_routes_and_methods() {
+    let host = host();
+    assert_eq!(
+        call(&host, Request::new(Method::Get, "/api/nope")).status,
+        404
+    );
+    assert_eq!(
+        call(&host, Request::new(Method::Delete, "/api/hello")).status,
+        405
+    );
+    assert_eq!(
+        call(&host, Request::new(Method::Get, "/api/greet")).status,
+        405
+    );
+}
+
+#[test]
+fn the_frontend_is_served_with_its_headers() {
+    let host = host();
+    let index = call(&host, Request::new(Method::Get, "/"));
+    assert_eq!(index.status, 200);
+    assert_eq!(index.body, b"<!doctype html>app");
+    assert_eq!(index.header("cache-control"), Some("no-cache"));
+    assert!(
+        index
+            .header("content-security-policy")
+            .is_some_and(|v| v.contains("default-src 'self'"))
+    );
+    assert_eq!(index.header("x-content-type-options"), Some("nosniff"));
+
+    let js = call(
+        &host,
+        Request::new(Method::Get, "/assets/index-abc123.js?v=1"),
+    );
+    assert_eq!(js.status, 200);
+    assert_eq!(
+        js.header("cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
+    assert!(js.header("content-security-policy").is_none());
+}
+
+#[test]
+fn app_routes_get_index_and_missing_files_404() {
+    let host = host();
+    let route = call(&host, Request::new(Method::Get, "/settings/profile"));
+    assert_eq!(route.status, 200);
+    assert_eq!(route.body, b"<!doctype html>app");
+    assert_eq!(
+        call(&host, Request::new(Method::Get, "/missing.png")).status,
+        404
+    );
+    assert_eq!(
+        call(&host, Request::new(Method::Get, "/assets/gone-123.js")).status,
+        404
+    );
+}
+
+#[test]
+fn static_files_take_get_and_head_only() {
+    let host = host();
+    let head = call(&host, Request::new(Method::Head, "/favicon.svg"));
+    assert_eq!(head.status, 200);
+    assert!(head.body.is_empty());
+    assert_eq!(head.header("content-type"), Some("image/svg+xml"));
+    assert_eq!(call(&host, Request::new(Method::Post, "/")).status, 405);
+}

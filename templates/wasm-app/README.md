@@ -1,0 +1,84 @@
+# wasm-app: a tenant app as a wasmCloud 2 component
+
+A Rust component (`wasm32-wasip2`, WASI P3 where wasmCloud 2.14 has it)
+that serves its embedded React frontend and a small JSON API over
+`wasi:http`. It reads config through `wasi:config`, and does one NATS
+request/reply and one key-value get/put through `wasmcloud:nats`.
+
+The app code never imports vendor WIT. It is written against small
+traits in `src/kit/`; `src/host.rs` implements them on wasmCloud and is
+the only module that sees the bindings. Another host needs only another
+`host.rs`.
+
+| Path | What |
+|---|---|
+| `src/app.rs` | the routes, on plain types |
+| `src/kit/` | `Config`, `Bus`, `Kv`, `Host`, plain HTTP types, in-memory fakes |
+| `src/host.rs` | wasmCloud: `wasi:http/handler@0.3.2`, `wasi:config/store@0.2.0-rc.1`, `wasmcloud:nats/{core,kv}@0.1.4` (wasm32 only) |
+| `build.rs` | embeds `web/dist`; standard library only |
+| `web/` | the frontend: Vite, React, Tailwind, shadcn/ui on `@loopfactory/tokens` |
+| `wit/` | the world, and its dependencies vendored unchanged |
+| `app.toml` | what the app asks the platform for |
+| `.wash/config.yaml` | the build, and the local grants for `wash dev` |
+| `tests/app.rs` | the app against the fakes |
+| `test/smoke.sh` | the component under `wash dev` against a local NATS |
+
+## Routes
+
+| Route | Uses |
+|---|---|
+| `GET /api/hello` | config key `greeting` |
+| `GET`, `PUT /api/notes/{id}` | the key-value bucket `notes` |
+| `POST /api/greet` | a request to the app `greeter` on `greeter.greet`, 2 s timeout |
+| anything else | the frontend; `index.html` for a path without a file extension |
+
+Errors are JSON, `{"error": {"code", "message"}}`, without host details;
+the details go to the log (stderr). Bodies above 64 KiB are refused
+with 413. Hashed files under `/assets/` are cached for a year, everything
+else is revalidated; HTML carries a content security policy.
+
+## Build and test
+
+Pinned: Rust 1.100.1 (`rust-toolchain.toml`, with the `wasm32-wasip2`
+target), `wit-bindgen` 0.60.0, `serde` 1.0.230, `serde_json` 1.0.157,
+`Cargo.lock` committed; wash 2.14.0 and nats-server 2.15.4 in CI.
+
+```sh
+cargo test                                   # the app against the fakes, native
+bun run --cwd web build                      # the frontend into web/dist
+cargo build --release --target wasm32-wasip2 # target/wasm32-wasip2/release/wasm_app.wasm
+wash build                                   # both steps, as .wash/config.yaml says
+test/smoke.sh                                # needs wash, nats-server, bun, cargo
+```
+
+`wash dev` serves the app on port 8000 against `nats-server -js` on
+127.0.0.1:4222; the smoke test creates the `notes` bucket and answers
+`greeter.greet`, as the platform and the other app would. For the
+frontend with hot reload, run `bun run --cwd web dev` beside `wash dev`:
+Vite sends `/api` to port 8000.
+
+## On the platform
+
+The platform builds the component, pushes it to its registry and renders
+the workload from `app.toml`: the NATS binding with the app's own
+credentials, the grants (`subject-allow`, `bucket-allow`) and the bucket.
+The component never sees a server address or a credential, and reaches
+only what its grants allow. Config reaches it through `wasi:config`; a
+change needs a restart.
+
+## Adding to it
+
+- **Another capability:** add a trait to `src/kit/`, a fake beside it,
+  the import to `wit/world.wit`, its WIT under `wit/deps/`, and the
+  implementation to `src/host.rs`. Name it in `app.toml`.
+- **Crates:** only those on the platform's curated list. `wit-bindgen`
+  (and `futures`, which its `async-spawn` feature pulls in) is needed for
+  any component.
+- **Tests:** use the fakes in `kit::fake` and `block_on`; the routes need
+  no runtime.
+
+## Licences of the vendored WIT
+
+`wit/deps/` holds WIT files copied unchanged: `wasi-*-0.3.2` from WASI
+(Apache-2.0 WITH LLVM-exception), `wasi-config-0.2.0-rc.1` and
+`wasmcloud-nats-0.1.4` as shipped with wasmCloud 2.14.0 (Apache-2.0).

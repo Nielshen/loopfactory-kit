@@ -1,0 +1,23 @@
+version: 2.0.0
+
+build:
+  # The frontend is built first: build.rs embeds web/dist into the component.
+  command: bun run --cwd web build && cargo build --target wasm32-wasip2 --release --locked
+  component_path: target/wasm32-wasip2/release/wasm_app.wasm
+
+dev:
+  # A local nats-server with JetStream (`nats-server -js`), no credentials.
+  # On the platform the host owns the connection, the credentials and the
+  # grants; a workload only asks for the binding.
+  plugins:
+    - id: wasmcloud-nats
+      config:
+        servers: nats://127.0.0.1:4222
+        subject-allow: greeter.greet
+        bucket-allow: notes
+  host_interfaces:
+    - namespace: wasi
+      package: config
+      interfaces: [store]
+      config:
+        greeting: Hello from wash dev

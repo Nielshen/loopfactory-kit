@@ -61,6 +61,7 @@ macro_rules! export_all {
             Alert, AlertSeverity, AlertState,
             DeploymentsQuery, DeploymentPage, Deployment, DeploymentOutcome,
             IntentCreateRequest, IntentCreated, IntentState, IntentStatus,
+            LogoutAnswer,
         )
     };
     (@ $cfg:expr; $($ty:ty),+ $(,)?) => {

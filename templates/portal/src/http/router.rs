@@ -15,18 +15,21 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use tower_service::Service;
 
-use super::static_files;
+use super::{csrf, routes, static_files};
 use crate::Ambient;
 use crate::assets::Asset;
 use crate::kit::Host;
 
 /// The routes. `/api/v1/…` and `/auth/…` join here; whatever matches none
-/// goes to the static files.
+/// goes to the static files. The CSRF middleware runs before every route
+/// and the fallback.
 pub fn router<H: Host + Ambient>(host: Arc<H>, assets: &'static [Asset]) -> Router {
     Router::new()
+        .merge(routes::auth::routes::<H>())
         .fallback(
             move |request: Request<Body>| async move { static_files::serve(assets, &request) },
         )
+        .layer(middleware::from_fn(csrf::guard))
         .layer(middleware::from_fn(remember_route))
         .with_state(host)
 }

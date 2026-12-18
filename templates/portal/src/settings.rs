@@ -8,7 +8,7 @@
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
-//! | `origin` | the console's public origin, `https://host[:port]`; `http://` only for `localhost` and `127.0.0.1` | none, until sign-in needs it |
+//! | `origin` | the console's public origin, `https://host[:port]`; `http://` only for `localhost` and `127.0.0.1`. The CSRF middleware compares `Origin` with it when a browser sends no Fetch Metadata | none: such a request is then refused |
 //!
 //! Config comes through the kit's `Config`; until the world imports
 //! `wasi:config`, the component's config is empty.

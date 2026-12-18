@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+mod auth;
 mod chat;
 mod common;
 mod error;
@@ -32,6 +33,7 @@ mod pulse;
 mod session;
 mod validate;
 
+pub use auth::LogoutAnswer;
 pub use chat::{
     Channel, ChannelKind, ChannelList, Message, MessageBody, MessagePage, MessagesQuery,
     ReadCursor, ReadCursorRequest, SendMessageRequest,

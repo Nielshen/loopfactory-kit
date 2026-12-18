@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::Method;
-use common::{FIRST_NONCE, assert_error, get, request, send};
+use common::{FIRST_NONCE, assert_error, from_own_page, get, request, send};
 use portal::http::static_files::{CACHE_IMMUTABLE, CACHE_NO_STORE, CACHE_REVALIDATE};
 
 fn index_with_first_nonce() -> String {
@@ -105,7 +105,7 @@ fn api_paths_never_get_a_file() {
         (Method::DELETE, "/api/v1/session"),
         (Method::GET, "/%61pi/v1/session"),
     ] {
-        let res = send(request(method.clone(), path));
+        let res = send(from_own_page(request(method.clone(), path)));
         assert_error(&res, 404, "not-found");
         assert_eq!(
             res.json()["error"]["message"],

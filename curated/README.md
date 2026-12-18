@@ -72,6 +72,7 @@ Where a row offers two crates, an app picks one and stays with it.
 | Time | `time`, `chrono` | |
 | IDs, randomness | `uuid`, `rand`, `getrandom` | `uuid` with `v4`, `v7` |
 | Regular expressions | `regex` | |
+| Property tests, tests only | `proptest` | `=1.12.0`, a dev-dependency, never in a component; without default features, `std` only. See [the amendment](#amendment-2026-12-18-proptest) |
 | Images | `image` | heavy work goes to the platform's `media` capability |
 | Compression | `flate2`, `ruzstd`, `zstd`, `lz4_flex` | |
 | Archives | `zip` | |
@@ -141,6 +142,25 @@ Added:
 
 `wstd` and `wstd-axum` stay listed, for a later move to `wasm32-wasip3`
 together with the host; the server side does not use them until then.
+
+### Amendment 2026-12-18: proptest
+
+The console's sign-in takes a `return_to` from the browser and turns it
+into a redirect, and the security plan asks for it to be fuzzed: a
+hand-written list of bad cases misses the one a URL parser reads
+differently. Added:
+
+- `proptest` `=1.12.0`, without default features, with `std` only: no
+  `fork` (a child process per case) and no `timeout` (a thread per
+  case). A dev-dependency of a template's tests, never a dependency of a
+  component, so nothing of it reaches the platform's build of an app.
+
+Its transitive crates come with it, at the versions of
+[`templates/portal/Cargo.lock`](../templates/portal/Cargo.lock): `rand`,
+`rand_core`, `rand_xorshift`, `chacha20`, `getrandom`, `regex-syntax`,
+`num-traits`, `bitflags`, `unarray` and their helpers. None is a
+procedural macro; four have a `build.rs` (`getrandom`, `libc`,
+`num-traits`, `cpufeatures`), which runs in the test build only.
 
 ## npm packages
 

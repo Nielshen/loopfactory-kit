@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Method, Request};
-use common::{FIRST_NONCE, FIRST_REQUEST_ID, assert_error, get, host, request, send, send_to};
+use common::{
+    FIRST_NONCE, FIRST_REQUEST_ID, assert_error, from_own_page, get, host, request, send, send_to,
+};
 use portal::MAX_BODY_BYTES;
 use portal::ambient::fake::TestHost;
 use portal::http::BodyTooLarge;
@@ -196,7 +198,7 @@ fn without_randomness_the_request_fails_closed() {
 
 #[test]
 fn an_error_is_the_envelope_with_the_request_id() {
-    let res = get("/api/v1/session");
+    let res = send(from_own_page(request(Method::GET, "/api/v1/session")));
     assert_error(&res, 404, "not-found");
     assert_eq!(
         res.json(),
@@ -229,7 +231,7 @@ fn a_body_above_the_cap_is_refused_before_routing() {
 
     // At the cap is fine: the route decides.
     let res = send(with_length(
-        request(Method::POST, "/api/v1/chat"),
+        from_own_page(request(Method::POST, "/api/v1/chat")),
         MAX_BODY_BYTES,
     ));
     assert_error(&res, 404, "not-found");

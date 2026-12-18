@@ -1,0 +1,3 @@
+{
+  "endSessionUrl": "https://login.nordwerk.test/oidc/v1/end_session?id_token_hint=fx"
+}

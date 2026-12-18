@@ -1,0 +1,337 @@
+# The curated Rust crates a tenant app may depend on. Policy and reasons:
+# README.md in this directory. Nothing outside this list may be added.
+#
+# Per crate:
+#   name              the crate
+#   purpose           what it is on the list for
+#   features          the only features an app may switch on; without this
+#                     key, the crate's default features and no others
+#   default-features  false where the default features are refused
+#   version           only where a decision or the template already fixes
+#                     the pin; every other pin lives in the kit's templates
+#                     (Cargo.toml and Cargo.lock) and, on the platform, in
+#                     its registry, which holds only the listed versions
+#   needs-wasi-sdk    true for a crate with C code
+#   note              a limit on how it may be used
+#
+# Transitive dependencies come with a listed crate at the versions of the
+# template's Cargo.lock; depending on one directly needs its own entry.
+
+schema = 1
+
+[[crate]]
+name = "wstd"
+purpose = "WASI async runtime, HTTP server and client"
+
+[[crate]]
+name = "wit-bindgen"
+purpose = "WIT bindings, async host interfaces"
+version = "=0.60.0"
+features = ["async-spawn"]
+note = "moves only together with the host version, in a kit pull request"
+
+[[crate]]
+name = "futures"
+purpose = "async helpers that wit-bindgen's async-spawn pulls in"
+version = "0.3.34"
+
+[[crate]]
+name = "axum"
+purpose = "HTTP routing"
+default-features = false
+note = "no feature that needs hyper or tokio (http1, http2, ws, tokio)"
+
+[[crate]]
+name = "wstd-axum"
+purpose = "axum on wasi:http"
+
+[[crate]]
+name = "sea-query"
+purpose = "SQL building under kit::db"
+
+[[crate]]
+name = "postgres-types"
+purpose = "Postgres value types under kit::db"
+
+[[crate]]
+name = "connectrpc"
+purpose = "RPC"
+note = "runtime still open"
+
+[[crate]]
+name = "prost"
+purpose = "protobuf for RPC"
+
+[[crate]]
+name = "tokio"
+purpose = "async helpers"
+default-features = false
+features = ["rt", "sync", "time", "macros", "io-util"]
+
+[[crate]]
+name = "serde"
+purpose = "serialisation"
+version = "=1.0.230"
+features = ["derive"]
+
+[[crate]]
+name = "serde_json"
+purpose = "serialisation"
+version = "=1.0.157"
+
+[[crate]]
+name = "garde"
+purpose = "validation"
+
+[[crate]]
+name = "validator"
+purpose = "validation"
+note = "garde first"
+
+[[crate]]
+name = "ts-rs"
+purpose = "TypeScript types from Rust types"
+
+[[crate]]
+name = "utoipa"
+purpose = "OpenAPI document"
+
+[[crate]]
+name = "argon2"
+purpose = "password hashing"
+
+[[crate]]
+name = "bcrypt"
+purpose = "password hashing"
+note = "for old hashes only"
+
+[[crate]]
+name = "jsonwebtoken"
+purpose = "JWT, JOSE"
+note = "RustCrypto backend"
+
+[[crate]]
+name = "ring"
+purpose = "cryptography"
+
+[[crate]]
+name = "sha2"
+purpose = "cryptography (RustCrypto)"
+
+[[crate]]
+name = "hmac"
+purpose = "cryptography (RustCrypto)"
+
+[[crate]]
+name = "aes-gcm"
+purpose = "cryptography (RustCrypto)"
+
+[[crate]]
+name = "ed25519-dalek"
+purpose = "cryptography (RustCrypto)"
+
+[[crate]]
+name = "aws-lc-rs"
+purpose = "cryptography"
+needs-wasi-sdk = true
+
+[[crate]]
+name = "rustls"
+purpose = "TLS, rarely needed"
+note = "with ring; the host normally ends HTTPS"
+
+[[crate]]
+name = "openidconnect"
+purpose = "OIDC"
+note = "HTTP through kit::http"
+
+[[crate]]
+name = "oauth2"
+purpose = "OAuth"
+note = "HTTP through kit::http"
+
+[[crate]]
+name = "webauthn-rs"
+purpose = "WebAuthn"
+
+[[crate]]
+name = "totp-rs"
+purpose = "TOTP"
+
+[[crate]]
+name = "thiserror"
+purpose = "errors"
+
+[[crate]]
+name = "anyhow"
+purpose = "errors"
+
+[[crate]]
+name = "tracing"
+purpose = "logging, tracing"
+
+[[crate]]
+name = "tracing-subscriber"
+purpose = "logging, tracing"
+note = "JSON output"
+
+[[crate]]
+name = "time"
+purpose = "time"
+
+[[crate]]
+name = "chrono"
+purpose = "time"
+
+[[crate]]
+name = "uuid"
+purpose = "IDs"
+features = ["v4", "v7"]
+
+[[crate]]
+name = "rand"
+purpose = "randomness"
+
+[[crate]]
+name = "getrandom"
+purpose = "randomness"
+
+[[crate]]
+name = "regex"
+purpose = "regular expressions"
+
+[[crate]]
+name = "image"
+purpose = "images"
+note = "heavy work goes to the platform's media capability"
+
+[[crate]]
+name = "flate2"
+purpose = "compression"
+
+[[crate]]
+name = "ruzstd"
+purpose = "compression"
+
+[[crate]]
+name = "zstd"
+purpose = "compression"
+
+[[crate]]
+name = "lz4_flex"
+purpose = "compression"
+
+[[crate]]
+name = "zip"
+purpose = "archives"
+
+[[crate]]
+name = "typst"
+purpose = "creating PDFs"
+
+[[crate]]
+name = "typst-pdf"
+purpose = "creating PDFs"
+
+[[crate]]
+name = "printpdf"
+purpose = "creating PDFs"
+
+[[crate]]
+name = "lopdf"
+purpose = "editing PDFs"
+
+[[crate]]
+name = "calamine"
+purpose = "office files"
+
+[[crate]]
+name = "rust_xlsxwriter"
+purpose = "office files"
+
+[[crate]]
+name = "docx-rs"
+purpose = "office files"
+
+[[crate]]
+name = "pulldown-cmark"
+purpose = "Markdown"
+
+[[crate]]
+name = "comrak"
+purpose = "Markdown"
+
+[[crate]]
+name = "askama"
+purpose = "templates"
+
+[[crate]]
+name = "maud"
+purpose = "templates"
+
+[[crate]]
+name = "minijinja"
+purpose = "templates"
+
+[[crate]]
+name = "leptos"
+purpose = "Rust server-side rendering, optional"
+note = "SSR only; a pilot"
+
+[[crate]]
+name = "leptos_wasi"
+purpose = "Rust server-side rendering, optional"
+note = "a pilot"
+
+[[crate]]
+name = "lettre"
+purpose = "mail"
+note = "message builder only; sending goes through the platform's mail capability"
+
+[[crate]]
+name = "rusqlite"
+purpose = "SQLite, temporary only"
+needs-wasi-sdk = true
+note = "bundled; never persistent storage"
+
+# Refused. `features` narrows the refusal to those features of a listed
+# crate; without it the whole crate is refused.
+
+[[refused]]
+name = "reqwest"
+instead = "kit::http"
+
+[[refused]]
+name = "sqlx"
+instead = "kit::db"
+
+[[refused]]
+name = "tokio-postgres"
+instead = "kit::db"
+
+[[refused]]
+name = "async-nats"
+instead = "kit::bus, kit::kv"
+
+[[refused]]
+name = "tokio-tungstenite"
+instead = "kit::bus; NATS over WebSocket in the browser"
+
+[[refused]]
+name = "redis"
+instead = "kit::kv"
+
+[[refused]]
+name = "tonic"
+features = ["transport"]
+instead = "connectrpc"
+
+[[refused]]
+name = "axum"
+features = ["default"]
+instead = "axum without default features, with wstd-axum"
+
+[[refused]]
+name = "tokio"
+features = ["fs", "net", "process", "signal", "rt-multi-thread"]
+instead = "the host's interfaces through the kit traits"

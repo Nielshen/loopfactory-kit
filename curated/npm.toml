@@ -1,0 +1,115 @@
+# The curated npm packages a tenant app's frontend may depend on: the
+# direct dependencies of the kit's console template. Policy and reasons:
+# README.md in this directory. Nothing outside this list may be added.
+#
+# use = "runtime" ships to the browser; use = "dev" is build and test only.
+# Versions are pinned in the kit's templates (package.json and bun.lock)
+# and, on the platform, in its registry. The kit's own workspace packages
+# (@loopfactory/*) are always allowed and not listed.
+
+schema = 1
+
+[[package]]
+name = "react"
+use = "runtime"
+purpose = "the UI library"
+
+[[package]]
+name = "react-dom"
+use = "runtime"
+purpose = "the UI library"
+
+[[package]]
+name = "radix-ui"
+use = "runtime"
+purpose = "accessible primitives under the shadcn/ui components"
+
+[[package]]
+name = "class-variance-authority"
+use = "runtime"
+purpose = "class names for the shadcn/ui components"
+
+[[package]]
+name = "clsx"
+use = "runtime"
+purpose = "class names for the shadcn/ui components"
+
+[[package]]
+name = "tailwind-merge"
+use = "runtime"
+purpose = "class names for the shadcn/ui components"
+
+[[package]]
+name = "@uppy/core"
+use = "runtime"
+purpose = "resumable uploads"
+
+[[package]]
+name = "@uppy/aws-s3"
+use = "runtime"
+purpose = "resumable uploads to an S3-compatible store"
+
+[[package]]
+name = "vite"
+use = "dev"
+purpose = "the build"
+
+[[package]]
+name = "@vitejs/plugin-react"
+use = "dev"
+purpose = "the build"
+
+[[package]]
+name = "tailwindcss"
+use = "dev"
+purpose = "styles"
+
+[[package]]
+name = "@tailwindcss/vite"
+use = "dev"
+purpose = "styles"
+
+[[package]]
+name = "typescript"
+use = "dev"
+purpose = "types"
+
+[[package]]
+name = "@types/react"
+use = "dev"
+purpose = "types"
+
+[[package]]
+name = "@types/react-dom"
+use = "dev"
+purpose = "types"
+
+[[package]]
+name = "@types/bun"
+use = "dev"
+purpose = "types"
+
+[[package]]
+name = "@testing-library/react"
+use = "dev"
+purpose = "component tests"
+
+[[package]]
+name = "@testing-library/dom"
+use = "dev"
+purpose = "component tests"
+
+[[package]]
+name = "@testing-library/user-event"
+use = "dev"
+purpose = "component tests"
+
+[[package]]
+name = "@happy-dom/global-registrator"
+use = "dev"
+purpose = "a DOM for the tests"
+
+[[package]]
+name = "axe-core"
+use = "dev"
+purpose = "accessibility checks in the tests"

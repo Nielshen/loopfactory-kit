@@ -32,6 +32,7 @@ customer can do.
 | `packages/files` | customer files on any S3-compatible store: presigned uploads and downloads, tenant-scoped keys, quotas, metadata in Postgres |
 | `packages/manifest` | schema, parser and `lf-manifest check` for an app's `app.toml`: what it asks the platform for, denied by default |
 | `templates/` | templates and examples to copy |
+| `curated/` | the [curated list](curated/README.md): the only crates and npm packages a tenant app may depend on |
 | `codemods/` | one codemod per breaking change |
 | `site/` | the landing page: static `index.html`, a favicon and a copy of the tokens' CSS, no build step |
 

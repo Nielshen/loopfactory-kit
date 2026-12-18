@@ -5,6 +5,7 @@
 //! | `GET /api/hello` | a greeting from the config key `greeting` |
 //! | `GET /api/notes/{id}` | a note from the key-value bucket `notes` |
 //! | `PUT /api/notes/{id}` | stores `{"text": "..."}` in `notes` |
+//! | `POST /api/notes/{id}` | the same, only if the note is new: `201`, or `409` if it exists |
 //! | `POST /api/greet` | asks the app `greeter` on `greeter.greet` and returns its answer |
 //! | anything else | the embedded frontend, `index.html` for app routes |
 
@@ -46,7 +47,10 @@ async fn api<H: Host>(host: &H, req: Request) -> Response {
         (Method::Get, ["api", "hello"]) => hello(host.config()),
         (Method::Get, ["api", "notes", id]) => get_note(&host.kv(NOTES_BUCKET), id).await,
         (Method::Put, ["api", "notes", id]) => {
-            put_note(&host.kv(NOTES_BUCKET), id, &req.body).await
+            write_note(&host.kv(NOTES_BUCKET), id, &req.body, Write::Put).await
+        }
+        (Method::Post, ["api", "notes", id]) => {
+            write_note(&host.kv(NOTES_BUCKET), id, &req.body, Write::Create).await
         }
         (Method::Post, ["api", "greet"]) => greet(host.bus(), &req.body).await,
         (_, ["api", "hello"] | ["api", "notes", _] | ["api", "greet"]) => {
@@ -128,7 +132,14 @@ async fn get_note(kv: &impl Kv, id: &str) -> Response {
     }
 }
 
-async fn put_note(kv: &impl Kv, id: &str, body: &[u8]) -> Response {
+/// How a note is written: over whatever is there, or only if it is new.
+#[derive(Clone, Copy)]
+enum Write {
+    Put,
+    Create,
+}
+
+async fn write_note(kv: &impl Kv, id: &str, body: &[u8], write: Write) -> Response {
     if !valid_id(id) {
         return Response::error(
             400,
@@ -145,14 +156,21 @@ async fn put_note(kv: &impl Kv, id: &str, body: &[u8]) -> Response {
     let Ok(value) = serde_json::to_vec(&note) else {
         return Response::error(500, "internal", "internal error");
     };
-    match kv.put(&note_key(id), value).await {
+    let (written, status) = match write {
+        Write::Put => (kv.put(&note_key(id), value).await, 200),
+        Write::Create => (kv.create(&note_key(id), value).await.map(|_| ()), 201),
+    };
+    match written {
         Ok(()) => Response::json(
-            200,
+            status,
             &StoredNote {
                 id,
                 text: note.text,
             },
         ),
+        Err(KitError::RevisionMismatch(_)) if matches!(write, Write::Create) => {
+            Response::error(409, "exists", "a note with this id exists")
+        }
         Err(e) => unavailable("notes", &e),
     }
 }
@@ -196,6 +214,9 @@ fn unavailable(what: &str, error: &KitError) -> Response {
         KitError::Timeout => Response::error(504, "timeout", "a dependency did not answer in time"),
         KitError::NoResponders | KitError::Unavailable(_) => {
             Response::error(503, "unavailable", "a dependency is unavailable")
+        }
+        KitError::RevisionMismatch(_) => {
+            Response::error(409, "conflict", "changed meanwhile, try again")
         }
         KitError::Denied(_) => Response::error(500, "internal", "internal error"),
     }

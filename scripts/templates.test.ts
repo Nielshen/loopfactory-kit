@@ -31,6 +31,13 @@ test('the component templates share one Rust toolchain, the one CI pins', async 
   expect(await read('portal', 'rust-toolchain.toml')).toBe(await read('wasm-app', 'rust-toolchain.toml'));
 });
 
+test('the kit traits and fakes are the same in both component templates', async () => {
+  // A copy until the kit ships them as one crate; change both together.
+  for (const file of ['src/kit/mod.rs', 'src/kit/fake.rs']) {
+    expect(await read('portal', file)).toBe(await read('wasm-app', file));
+  }
+});
+
 test('the wasm-app code uses only what its app.toml names', async () => {
   const { manifest: app } = await manifest('wasm-app');
   const source = await read('wasm-app', 'src/app.rs');

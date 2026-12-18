@@ -188,6 +188,13 @@ check('PUT a note into KV', put.status === 200, `${put.status} ${await put.text(
 const got = await fetch(`${appUrl}/api/notes/${id}`);
 const note = (await got.json()) as { text?: string };
 check('GET the note back from KV', got.status === 200 && note.text === 'from the smoke test', JSON.stringify(note));
+const once = `smoke-once-${Date.now()}`;
+const create = () =>
+  fetch(`${appUrl}/api/notes/${once}`, { method: 'POST', body: JSON.stringify({ text: 'created once' }) });
+const first = await create();
+check('POST a new note creates it in KV', first.status === 201, `${first.status} ${await first.text()}`);
+const again = await create();
+check('POST the same note again is 409', again.status === 409, `${again.status} ${await again.text()}`);
 const missing = await fetch(`${appUrl}/api/notes/not-there-${Date.now()}`);
 check('a missing note is 404', missing.status === 404, `${missing.status}`);
 

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use wasm_app::app::{self, GREETER_SUBJECT, NOTES_BUCKET, valid_id};
 use wasm_app::assets::Asset;
 use wasm_app::kit::KitError;
-use wasm_app::kit::fake::{FakeBus, FakeHost, block_on};
+use wasm_app::kit::fake::{FakeBus, FakeHost, KvOp, block_on};
 use wasm_app::kit::http::{Method, Request, Response};
 
 const ASSETS: &[Asset] = &[
@@ -82,6 +82,22 @@ fn a_note_round_trips_through_the_bucket() {
 }
 
 #[test]
+fn post_creates_a_note_only_once() {
+    let host = host();
+    let post = |text: &str| {
+        Request::new(Method::Post, "/api/notes/once").with_body(json!({ "text": text }).to_string())
+    };
+    let first = call(&host, post("first"));
+    assert_eq!(first.status, 201);
+    assert_eq!(json_body(&first), json!({ "id": "once", "text": "first" }));
+    let second = call(&host, post("second"));
+    assert_eq!(second.status, 409);
+    assert_eq!(json_body(&second)["error"]["code"], "exists");
+    let res = call(&host, Request::new(Method::Get, "/api/notes/once"));
+    assert_eq!(json_body(&res)["text"], "first");
+}
+
+#[test]
 fn a_missing_note_is_404() {
     let res = call(&host(), Request::new(Method::Get, "/api/notes/nope"));
     assert_eq!(res.status, 404);
@@ -126,6 +142,66 @@ fn a_bucket_outside_the_grant_fails_without_details() {
 }
 
 #[test]
+fn bucket_errors_map_to_statuses_without_details() {
+    let cases: [(KitError, u16); 4] = [
+        (KitError::Timeout, 504),
+        (
+            KitError::Unavailable("nats://secret-host:4222 down".into()),
+            503,
+        ),
+        (KitError::RevisionMismatch(7), 409),
+        (KitError::Denied("bucket notes".into()), 500),
+    ];
+    for (error, status) in cases {
+        let host = host();
+        host.fail_next_kv(error.clone());
+        let put = Request::new(Method::Put, "/api/notes/a").with_body(r#"{"text":"t"}"#);
+        let res = call(&host, put);
+        assert_eq!(res.status, status, "{error}");
+        let body = String::from_utf8_lossy(&res.body);
+        assert!(
+            !body.contains("secret-host") && !body.contains("notes"),
+            "leaks: {body}"
+        );
+        assert_eq!(host.kv_value(NOTES_BUCKET, "note.a"), None);
+    }
+}
+
+#[test]
+fn routes_go_through_the_bucket_named_in_app_toml() {
+    let host = host();
+    let put = Request::new(Method::Put, "/api/notes/a").with_body(r#"{"text":"t"}"#);
+    assert_eq!(call(&host, put).status, 200);
+    assert_eq!(
+        call(&host, Request::new(Method::Get, "/api/notes/a")).status,
+        200
+    );
+    let calls: Vec<(String, String, KvOp)> = host
+        .kv_calls()
+        .into_iter()
+        .map(|c| (c.bucket, c.key, c.op))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (NOTES_BUCKET.into(), "note.a".into(), KvOp::Put),
+            (NOTES_BUCKET.into(), "note.a".into(), KvOp::Get),
+        ]
+    );
+}
+
+/// `axum` runs only handlers whose futures are `Send`; the kit's traits
+/// are shaped so that the app's are.
+#[test]
+fn the_handler_future_is_send() {
+    fn send<T: Send>(_: &T) {}
+    let host = host();
+    let future = app::handle(&host, ASSETS, Request::new(Method::Get, "/api/hello"));
+    send(&future);
+    assert_eq!(block_on(future).status, 200);
+}
+
+#[test]
 fn greet_asks_the_greeter_over_the_bus() {
     let bus = FakeBus::default().on(GREETER_SUBJECT, |body| {
         let request: Value = serde_json::from_slice(body).map_err(|_| KitError::Timeout)?;
@@ -146,10 +222,10 @@ fn greet_asks_the_greeter_over_the_bus() {
         json!({ "reply": { "greeting": "Hi Ada" } })
     );
 
-    let calls = host.bus.calls.borrow();
+    let calls = host.bus.calls();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, GREETER_SUBJECT);
-    assert_eq!(calls[0].2, Duration::from_secs(2));
+    assert_eq!(calls[0].subject, GREETER_SUBJECT);
+    assert_eq!(calls[0].timeout, Duration::from_secs(2));
 }
 
 #[test]
@@ -164,8 +240,7 @@ fn greet_maps_bus_errors() {
         (KitError::Denied("greeter.greet".into()), 500),
     ];
     for (error, status) in cases {
-        let reply = error.clone();
-        let host = host().bus(FakeBus::default().on(GREETER_SUBJECT, move |_| Err(reply.clone())));
+        let host = host().bus(FakeBus::default().fail(GREETER_SUBJECT, error.clone()));
         let res = call(
             &host,
             Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#),
@@ -184,7 +259,7 @@ fn greet_checks_its_input_and_the_reply() {
     let host = host().bus(FakeBus::default().on(GREETER_SUBJECT, |_| Ok(b"not json".to_vec())));
     let bad = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":""}"#);
     assert_eq!(call(&host, bad).status, 400);
-    assert!(host.bus.calls.borrow().is_empty());
+    assert!(host.bus.calls().is_empty());
     let ok = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#);
     assert_eq!(call(&host, ok).status, 502);
 }

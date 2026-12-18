@@ -9,7 +9,8 @@
 //! | `GET`, `HEAD` of a path without a file extension | `index.html`, the UI routes itself |
 //! | anything else | a JSON 404 or 405 |
 //!
-//! - `kit`: plain HTTP types; the routes are tested natively on them.
+//! - `kit`: plain HTTP types, on which the routes are tested natively, and
+//!   the kit traits with their fakes, which no route uses yet.
 //! - `host` (wasm32 only): the wasmCloud implementation, the only module
 //!   that sees WIT bindings.
 

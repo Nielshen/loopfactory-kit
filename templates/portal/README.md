@@ -15,7 +15,7 @@ data; `/api` is reserved for the console's API.
 | Path | What |
 |---|---|
 | `src/lib.rs` | the routes on plain types: files, the `index.html` fallback, `/api`, the security headers |
-| `src/kit/` | plain HTTP types |
+| `src/kit/` | plain HTTP types; the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README) |
 | `src/host.rs` | wasmCloud: `wasi:http/handler@0.3.2` (wasm32 only), the only module that sees the bindings |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time; standard library only |
 | `wit/` | the world, and its dependencies vendored unchanged |

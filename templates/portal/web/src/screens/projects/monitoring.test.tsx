@@ -236,12 +236,14 @@ describe('States of Monitoring (plan 3.2, 4.8)', () => {
     act(() => runtime.cache.invalidate('/api/v1/projects/shop/monitoring', true));
     expect(await screen.findByText(/^Monitoring ist gerade nicht erreichbar · Stand \d\d:\d\d$/)).toBeTruthy();
     expect(await lastValues()).toEqual(before);
-    await waitFor(() => expect(document.querySelector('[data-state="degraded"] .opacity-60')).toBeTruthy());
+    // On a boolean, never on an element: a failed expect on an element
+    // prints the whole happy-dom node, which took seconds per try (K6b).
+    await waitFor(() => expect(document.querySelector('[data-state="degraded"] .opacity-60') !== null).toBe(true));
     expect(within(screen.getByRole('region', { name: 'Alarme' })).getByText('Checkout langsam')).toBeTruthy();
     expect(await a11yViolations()).toEqual([]);
     monitoring.heal();
     act(() => runtime.cache.invalidate('/api/v1/projects/shop/monitoring', true));
-    await waitFor(() => expect(screen.queryByText(/^Monitoring ist gerade nicht erreichbar/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Monitoring ist gerade nicht erreichbar/) === null).toBe(true));
   }, 20_000);
 
   test('the pulse says insight is down: the line, the values stay readable', async () => {

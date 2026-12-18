@@ -11,13 +11,21 @@ const HOST_INTERFACES: &[&str] = &["wasmcloud:nats/", "wasmcloud:postgres/"];
 
 /// What marks host bindings, or code pulled in from elsewhere, in Rust
 /// code. Matched against the code without comments and without
-/// whitespace, so `generate! (` and `# [path` count too.
+/// whitespace, so `generate! (` and `# [path` count too. A macro is
+/// matched by its name and `!` alone: any of `(`, `[` or `{` may follow.
+/// In dense code `include!` is no part of `include_str!` or
+/// `include_bytes!`.
+///
+/// A lexical check cannot see what a macro expands to (a `macro_rules!`
+/// that builds `#[path]`, say). The backstop for that is the import
+/// snapshot below: whatever the code binds, the component's real imports
+/// must match `test/component.wit.snapshot`.
 const BINDING_MARKERS: &[&str] = &[
     "wasmcloud::",
     "wasmcloud:",
-    "generate!(",
+    "generate!",
     "wit_bindgen",
-    "include!(",
+    "include!",
     "#[path",
 ];
 
@@ -169,14 +177,48 @@ fn markers_in(code: &str) -> Vec<&'static str> {
         .copied()
         .filter(|marker| dense.contains(marker))
         .collect();
-    let path_in_cfg_attr = dense.split("cfg_attr(").skip(1).any(|rest| {
-        let attr = rest.split(']').next().unwrap_or_default();
-        attr.contains(",path=") || attr.contains("(path=")
+    let path_in_cfg_attr = dense.match_indices("cfg_attr(").any(|(at, open)| {
+        let args = outside_strings_until_close(dense.get(at + open.len()..).unwrap_or_default());
+        args.contains(",path=") || args.contains("(path=")
     });
     if path_in_cfg_attr {
         found.push(CFG_ATTR_PATH);
     }
     found
+}
+
+/// The text up to the `)` that closes an already open `(`, with string
+/// contents left out, so neither a `]` nor a `)` in a string ends it early.
+fn outside_strings_until_close(rest: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 1;
+    let mut in_string = false;
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        if in_string {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[test]
@@ -206,7 +248,7 @@ fn no_host_binding_outside_host_rs() {
 
     // And host.rs is where they are.
     let host = code_of(&fs::read_to_string(host).unwrap());
-    assert!(host.contains("generate!("));
+    assert!(host.contains("generate!"));
 }
 
 /// What `build.rs` writes for `src/assets.rs` to include: only the file
@@ -245,15 +287,32 @@ fn a_comment_marker_in_a_literal_hides_nothing() {
 #[test]
 fn includes_and_path_attributes_are_markers() {
     for (line, marker) in [
-        (r#"include!("elsewhere.rs");"#, "include!("),
-        (r#"include ! ( "elsewhere.rs" );"#, "include!("),
+        (r#"include!("elsewhere.rs");"#, "include!"),
+        (r#"include ! ( "elsewhere.rs" );"#, "include!"),
+        (r#"include!{"elsewhere.rs"}"#, "include!"),
+        (r#"include!["elsewhere.rs"];"#, "include!"),
+        (r#"include ! { "elsewhere.rs" }"#, "include!"),
+        ("wb::generate!{ world: \"app\" }", "generate!"),
+        ("wb::generate![world]", "generate!"),
         ("#[path = \"x.rs\"] mod a;", "#[path"),
         ("# [ path = \"x.rs\" ] mod a;", "#[path"),
         (
             "#[cfg_attr(target_arch = \"wasm32\", path = \"x.rs\")] mod a;",
             CFG_ATTR_PATH,
         ),
-        ("wit_bindgen :: generate ! ({})", "generate!("),
+        (
+            "#[cfg_attr(all(), doc = \"]\", path = \"x.rs\")] mod a;",
+            CFG_ATTR_PATH,
+        ),
+        (
+            "#[cfg_attr(all(), doc = \")\\\"]\", path = \"x.rs\")] mod a;",
+            CFG_ATTR_PATH,
+        ),
+        (
+            "#[cfg_attr(a, cfg_attr(b, path = \"x.rs\"))] mod a;",
+            CFG_ATTR_PATH,
+        ),
+        ("wit_bindgen :: generate ! ({})", "generate!"),
     ] {
         assert!(markers_in(&code_of(line)).contains(&marker), "{line}");
     }
@@ -262,9 +321,40 @@ fn includes_and_path_attributes_are_markers() {
         r#"include_bytes!("a"); include_str!("b");"#,
         "let path = a.path; if path == b {}",
         "#[cfg_attr(test, derive(Debug))] struct S { path: String }",
+        "#[cfg_attr(test, doc = \", path = x\")] struct S;",
     ] {
         assert_eq!(markers_in(&code_of(line)), Vec::<&str>::new(), "{line}");
     }
+}
+
+/// The test host (`ambient::fake`) reaches the crate's tests through a
+/// dev-dependency on the crate itself with `test-support`. Only resolver 2
+/// or 3 keeps that feature out of normal builds; resolver 1, the default of
+/// a virtual workspace without the key, would build the fake into the
+/// component. So the workspace this crate belongs to, here or in a product
+/// repo, sets it.
+#[test]
+fn the_workspace_resolver_keeps_the_test_host_out_of_builds() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = root
+        .ancestors()
+        .map(|dir| dir.join("Cargo.toml"))
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .find(|text| text.lines().any(|line| line.trim() == "[workspace]"))
+        .expect("no workspace Cargo.toml above the crate");
+    let in_workspace_table = workspace
+        .lines()
+        .skip_while(|line| line.trim() != "[workspace]")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['));
+    let resolver: Vec<String> = in_workspace_table
+        .filter_map(|line| line.trim().strip_prefix("resolver"))
+        .map(|rest| rest.trim().trim_start_matches('=').trim().to_string())
+        .collect();
+    assert!(
+        resolver == ["\"3\""] || resolver == ["\"2\""],
+        "the workspace must set resolver = \"3\" (or \"2\"), found {resolver:?}"
+    );
 }
 
 /// The package of every `import` line in WIT text.

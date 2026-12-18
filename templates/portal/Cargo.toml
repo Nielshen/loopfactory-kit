@@ -10,8 +10,13 @@ crate-type = ["cdylib", "rlib"]
 
 # Its own workspace: the template is copied out of the kit on its own. In a
 # product repo it becomes `apps/<name>`: drop this table and move the pins
-# and the lints to the repo's workspace.
+# and the lints to the repo's workspace. That workspace must set
+# `resolver = "3"` (or "2"): a virtual workspace without it falls back to
+# resolver 1, which merges the dev-dependency's `test-support` into normal
+# builds, and the test host would be compiled into the component.
+# `tests/seam.rs` checks it.
 [workspace]
+resolver = "3"
 members = ["crates/domain", "crates/api"]
 # Plain `cargo test` and `cargo clippy` cover every crate.
 default-members = [".", "crates/domain", "crates/api"]
@@ -36,7 +41,8 @@ serde_json.workspace = true
 tower-service.workspace = true
 
 # The crate's own tests see `ambient::fake` (the test host) through this
-# feature; the component and a native consumer never do.
+# feature; the component and a native consumer never do, as long as the
+# workspace's resolver is 2 or 3 (see `[workspace]`).
 [dev-dependencies]
 portal = { path = ".", features = ["test-support"] }
 

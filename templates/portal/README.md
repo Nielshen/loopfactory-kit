@@ -133,6 +133,10 @@ in CI. Clippy denies `unwrap_used`, `expect_used`, `panic` and
 The test host (`portal::ambient::fake`) exists only under `cfg(test)` and
 with the `test-support` feature, which the crate's own integration tests
 switch on through a dev-dependency on itself; the component never has it.
+That holds only under Cargo's resolver 2 or 3: a product repo's workspace
+must set `resolver = "3"` (or `"2"`), since a virtual workspace without
+it falls back to resolver 1 and builds the test host into the component.
+`tests/seam.rs` fails without it.
 
 The world imports only built-in WASI beside the export: the P3 clocks and
 `wasi:random/random`. The component's real imports also hold what Rust's

@@ -9,8 +9,27 @@ use std::path::{Path, PathBuf};
 /// import these, and only `src/host.rs` may bind them.
 const HOST_INTERFACES: &[&str] = &["wasmcloud:nats/", "wasmcloud:postgres/"];
 
-/// What marks host bindings in Rust code.
-const BINDING_MARKERS: &[&str] = &["wasmcloud::", "wasmcloud:", "generate!(", "wit_bindgen"];
+/// What marks host bindings, or code pulled in from elsewhere, in Rust
+/// code. Matched against the code without comments and without
+/// whitespace, so `generate! (` and `# [path` count too.
+const BINDING_MARKERS: &[&str] = &[
+    "wasmcloud::",
+    "wasmcloud:",
+    "generate!(",
+    "wit_bindgen",
+    "include!(",
+    "#[path",
+];
+
+/// What marks a `#[path]` hidden in a `cfg_attr`.
+const CFG_ATTR_PATH: &str = "cfg_attr(…path=";
+
+/// The one `include!` outside `src/host.rs`: the file list `build.rs`
+/// writes, which the test below checks too.
+const ASSETS_INCLUDE: (&str, &str) = (
+    "src/assets.rs",
+    r#"include!(concat!(env!("OUT_DIR"),"/assets.rs"));"#,
+);
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -26,16 +45,138 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The code of a file without its comments (line comments and doc
-/// comments; the portal writes no block comments).
+/// The code of a file without its comments: line, doc and (nested) block
+/// comments go; string, raw string and char literals stay, so a `//` in a
+/// string hides nothing and a marker in a string still counts.
 fn code_of(text: &str) -> String {
-    text.lines()
-        .map(|line| match line.find("//") {
-            Some(at) => line.get(..at).unwrap_or_default(),
-            None => line,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let chars: Vec<char> = text.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while let Some(c) = at(i) {
+        let next = at(i + 1);
+        if c == '/' && next == Some('/') {
+            while at(i).is_some_and(|c| c != '\n') {
+                i += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            let mut depth = 0;
+            while let Some(c) = at(i) {
+                if c == '/' && at(i + 1) == Some('*') {
+                    depth += 1;
+                    i += 2;
+                } else if c == '*' && at(i + 1) == Some('/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    if c == '\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            out.push(' ');
+        } else if let Some(end) = raw_string_end(&chars, i) {
+            out.extend(chars.get(i..end).unwrap_or_default());
+            i = end;
+        } else if c == '"' {
+            out.push(c);
+            i += 1;
+            while let Some(c) = at(i) {
+                out.push(c);
+                i += 1;
+                if c == '\\' {
+                    if let Some(escaped) = at(i) {
+                        out.push(escaped);
+                        i += 1;
+                    }
+                } else if c == '"' {
+                    break;
+                }
+            }
+        } else if c == '\'' && (next == Some('\\') || at(i + 2) == Some('\'')) {
+            // A char literal such as '"' or '\''; else a lifetime.
+            out.push(c);
+            i += 1;
+            if at(i) == Some('\\') {
+                out.push('\\');
+                i += 1;
+                if let Some(escaped) = at(i) {
+                    out.push(escaped);
+                    i += 1;
+                }
+            }
+            while let Some(c) = at(i) {
+                out.push(c);
+                i += 1;
+                if c == '\'' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Where the raw string starting at `start` ends (`r"…"`, `r#"…"#`, also
+/// after `b` or `c`), or `None` if none starts there.
+fn raw_string_end(chars: &[char], start: usize) -> Option<usize> {
+    let ident = |i: usize| {
+        chars
+            .get(i)
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    };
+    let mut i = start;
+    if start > 0 && ident(start - 1) {
+        return None;
+    }
+    if matches!(chars.get(i), Some('b' | 'c')) {
+        i += 1;
+    }
+    if chars.get(i) != Some(&'r') {
+        return None;
+    }
+    i += 1;
+    let mut hashes = 0;
+    while chars.get(i) == Some(&'#') {
+        hashes += 1;
+        i += 1;
+    }
+    if chars.get(i) != Some(&'"') {
+        return None;
+    }
+    i += 1;
+    while i < chars.len() {
+        if chars.get(i) == Some(&'"') && (1..=hashes).all(|k| chars.get(i + k) == Some(&'#')) {
+            return Some(i + 1 + hashes);
+        }
+        i += 1;
+    }
+    Some(chars.len())
+}
+
+/// The markers in `code`, ignoring whitespace.
+fn markers_in(code: &str) -> Vec<&'static str> {
+    let dense: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut found: Vec<&'static str> = BINDING_MARKERS
+        .iter()
+        .copied()
+        .filter(|marker| dense.contains(marker))
+        .collect();
+    let path_in_cfg_attr = dense.split("cfg_attr(").skip(1).any(|rest| {
+        let attr = rest.split(']').next().unwrap_or_default();
+        attr.contains(",path=") || attr.contains("(path=")
+    });
+    if path_in_cfg_attr {
+        found.push(CFG_ATTR_PATH);
+    }
+    found
 }
 
 #[test]
@@ -44,17 +185,21 @@ fn no_host_binding_outside_host_rs() {
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
     rust_files(&root.join("crates"), &mut files);
+    files.push(root.join("build.rs"));
     assert!(files.len() > 10, "found only {files:?}");
 
     let host = root.join("src/host.rs");
     assert!(files.contains(&host), "src/host.rs is missing");
     let mut offenders = Vec::new();
     for file in files.iter().filter(|f| **f != host) {
-        let code = code_of(&fs::read_to_string(file).unwrap());
-        for marker in BINDING_MARKERS {
-            if code.contains(marker) {
-                offenders.push(format!("{}: {marker}", file.display()));
-            }
+        let mut code = code_of(&fs::read_to_string(file).unwrap());
+        if file.ends_with(ASSETS_INCLUDE.0) {
+            let dense: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+            assert_eq!(dense.matches(ASSETS_INCLUDE.1).count(), 1, "{dense}");
+            code = dense.replace(ASSETS_INCLUDE.1, "");
+        }
+        for marker in markers_in(&code) {
+            offenders.push(format!("{}: {marker}", file.display()));
         }
     }
     assert_eq!(offenders, Vec::<String>::new());
@@ -64,10 +209,62 @@ fn no_host_binding_outside_host_rs() {
     assert!(host.contains("generate!("));
 }
 
+/// What `build.rs` writes for `src/assets.rs` to include: only the file
+/// list, with `include_bytes!` of the files, no binding and no other code.
+#[test]
+fn the_included_file_list_holds_no_binding() {
+    let generated = Path::new(env!("OUT_DIR")).join("assets.rs");
+    let code = code_of(&fs::read_to_string(generated).unwrap());
+    assert!(code.contains("pub static ASSETS: &[Asset]"), "{code}");
+    assert_eq!(markers_in(&code), Vec::<&str>::new());
+}
+
 #[test]
 fn the_comment_filter_keeps_code() {
     assert_eq!(code_of("let a = 1; // wasmcloud::x"), "let a = 1; ");
     assert_eq!(code_of("/// wit_bindgen\nuse x;"), "\nuse x;");
+    assert_eq!(code_of("a /* x /* y */ z */ b"), "a   b");
+}
+
+#[test]
+fn a_comment_marker_in_a_literal_hides_nothing() {
+    for line in [
+        r#"let u = "https://x"; wit_bindgen::generate!({});"#,
+        r##"let u = r#"a "// b"#; wit_bindgen::x();"##,
+        r#"let c = '"'; let s = "//"; wit_bindgen::x();"#,
+        r#"let q = '\''; fn f<'a>(x: &'a str) {} wit_bindgen::x();"#,
+        "let s = \"a\\\"//\"; wit_bindgen::x();",
+    ] {
+        assert!(
+            markers_in(&code_of(line)).contains(&"wit_bindgen"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn includes_and_path_attributes_are_markers() {
+    for (line, marker) in [
+        (r#"include!("elsewhere.rs");"#, "include!("),
+        (r#"include ! ( "elsewhere.rs" );"#, "include!("),
+        ("#[path = \"x.rs\"] mod a;", "#[path"),
+        ("# [ path = \"x.rs\" ] mod a;", "#[path"),
+        (
+            "#[cfg_attr(target_arch = \"wasm32\", path = \"x.rs\")] mod a;",
+            CFG_ATTR_PATH,
+        ),
+        ("wit_bindgen :: generate ! ({})", "generate!("),
+    ] {
+        assert!(markers_in(&code_of(line)).contains(&marker), "{line}");
+    }
+    // The builtin includes of data, and a variable named `path`, are fine.
+    for line in [
+        r#"include_bytes!("a"); include_str!("b");"#,
+        "let path = a.path; if path == b {}",
+        "#[cfg_attr(test, derive(Debug))] struct S { path: String }",
+    ] {
+        assert_eq!(markers_in(&code_of(line)), Vec::<&str>::new(), "{line}");
+    }
 }
 
 /// The package of every `import` line in WIT text.

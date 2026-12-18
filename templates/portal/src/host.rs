@@ -31,6 +31,7 @@ use bindings::wasi::http::types::{
 use bindings::wasi::random::random;
 use wit_bindgen::StreamResult;
 
+use crate::ambient::NoRandomness;
 use crate::assets::ASSETS;
 use crate::http::{BodyTooLarge, Malformed};
 use crate::kit::{Bus, Config, Entry, Host, KitError, Kv};
@@ -105,7 +106,9 @@ async fn read_body(request: WasiRequest, limit: usize) -> Option<Vec<u8>> {
             break None;
         }
         if buf.len() == buf.capacity() {
-            buf.reserve((limit + 1 - buf.len()).min(16 * 1024));
+            // Exact: `reserve` may double, and one read would then pull in
+            // up to twice the cap before the check above refuses it.
+            buf.reserve_exact((limit + 1 - buf.len()).min(16 * 1024));
         }
         let (status, read) = body.read(buf).await;
         buf = read;
@@ -165,19 +168,8 @@ impl Ambient for WasmCloud {
         monotonic_clock::now()
     }
 
-    fn fill_random(&self, buf: &mut [u8]) {
-        let mut filled = 0;
-        while filled < buf.len() {
-            let want = u64::try_from(buf.len() - filled).unwrap_or(u64::MAX);
-            let bytes = random::get_random_bytes(want);
-            if bytes.is_empty() {
-                break;
-            }
-            for (slot, byte) in buf.iter_mut().skip(filled).zip(bytes) {
-                *slot = byte;
-                filled += 1;
-            }
-        }
+    fn fill_random(&self, buf: &mut [u8]) -> Result<(), NoRandomness> {
+        crate::ambient::fill_from(buf, random::get_random_bytes)
     }
 
     fn log(&self, line: &str) {

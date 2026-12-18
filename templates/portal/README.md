@@ -60,8 +60,16 @@ component on port 8000; with Vite beside it, Vite sends `/api` there.
 **The request frame** (`src/http/mod.rs`) runs around the router for every
 request:
 
-1. It takes the Gateway's `X-Request-Id` when it is a UUID, else makes a
-   UUID v7, and draws a fresh style nonce.
+1. It makes its own request id, a UUID v7, and draws a fresh style
+   nonce, both from the host's secure randomness. If the host gives fewer
+   random bytes than asked for, the request fails closed: 500, the nil
+   UUID as its id, no nonce, and `cause` `random` in the log; never an id
+   or a nonce with predictable bytes. An inbound `X-Request-Id` is never
+   adopted, since a client can set it; when it is a UUID, the log line
+   carries it as `inboundRequestId` to join it with the Gateway's log.
+   Adopting it is safe only behind a Gateway that overwrites the header on
+   every edge request (Envoy: `preserve_external_request_id: false`), and
+   would need a setting saying so.
 2. It refuses a body above 64 KiB (413) and a path with `..`, an encoded
    `/` or `\`, a bad escape or a control character (400), before routing.
    axum gets the raw path; nothing is decoded twice.
@@ -69,14 +77,14 @@ request:
    the key, never the value.
 4. It calls the `Router` as a `tower_service::Service`.
 5. It writes every error as `{"error": {"code", "message", "fields",
-   "requestId"}}`, with the closed code list of `crates/api` plus `gone`.
+   "requestId"}}`, with the closed code list of `crates/api`.
 6. It sets the security headers, `Lf-Request-Id`, `Lf-Build` (from
    `LF_BUILD` at build time, `dev` without it), and `no-store` on errors
    and API answers.
 7. It writes one JSON log line: `ts`, `level`, `event`, `requestId`,
-   `method`, `route` (the template), `status`, `durationMs`, and an error's
-   `code` and `cause`. Never a cookie, a header, the query, the path or a
-   body.
+   `method`, `route` (the template), `status`, `durationMs`, an error's
+   `code` and `cause`, and `inboundRequestId` (see 1). Never a cookie, any
+   other header, the query, the path or a body.
 
 Content-hashed files under `/assets/` are cached for a year (`immutable`);
 a missing one is a 404, never `index.html`. `index.html` is never stored,
@@ -98,12 +106,33 @@ before the first paint; it is a file because no inline script is allowed.
 A portal that uploads files straight to an object store adds the store's
 origin to `connect-src` in `src/http/security.rs`.
 
+**Trusted Types, still unproven in a browser.** The CSP says
+`require-trusted-types-for 'script'; trusted-types default`: no script sink
+takes a plain string, and only a policy named `default` may be created. The
+portal creates none. Two script sinks sit in the bundle, both React DOM's:
+a `<script>` element rendered from JSX (`div.innerHTML = "<script>…"`) and
+`dangerouslySetInnerHTML`. Under the CSP either throws once reached.
+Until K11a's browser journey proves the following, a real UI must not rely
+on Trusted Types:
+
+- every screen of the journey renders and works in Chromium with this CSP
+  enforced, and the page sees no `securitypolicyviolation` event and no
+  Trusted Types `TypeError`, so neither React sink is ever reached;
+- `window.trustedTypes.defaultPolicy` is `null` after load and after the
+  journey: no first- or third-party script registers a `default` policy,
+  which would apply to every sink;
+- the same journey passes with `trusted-types 'none'`. Then the header
+  switches to `'none'`, unless a real policy is needed by then.
+
 Pinned as in `templates/wasm-app`: Rust 1.100.1 (`rust-toolchain.toml`,
 with the `wasm32-wasip2` target), `wit-bindgen` 0.60.0, `axum` 0.8.9
 without default features (plus `matched-path`), `tower-service` 0.3.3,
 `serde` 1.0.230, `serde_json` 1.0.157, `Cargo.lock` committed; wash 2.14.0
 in CI. Clippy denies `unwrap_used`, `expect_used`, `panic` and
 `indexing_slicing`; `clippy.toml` lets tests unwrap, expect and index.
+The test host (`portal::ambient::fake`) exists only under `cfg(test)` and
+with the `test-support` feature, which the crate's own integration tests
+switch on through a dev-dependency on itself; the component never has it.
 
 The world imports only built-in WASI beside the export: the P3 clocks and
 `wasi:random/random`. The component's real imports also hold what Rust's

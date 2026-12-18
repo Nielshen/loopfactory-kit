@@ -11,6 +11,7 @@ use common::{FIRST_NONCE, FIRST_REQUEST_ID, assert_error, get, host, request, se
 use portal::MAX_BODY_BYTES;
 use portal::ambient::fake::TestHost;
 use portal::http::BodyTooLarge;
+use portal::http::request_id::RequestId;
 use portal::http::security::{StyleNonce, content_security_policy};
 use portal::kit::fake::FakeHost;
 use portal::settings::BUILD;
@@ -55,10 +56,22 @@ fn the_header_snapshot_of_index_html() {
 
 #[test]
 fn the_csp_has_no_unsafe_source_and_no_wildcard() {
-    let csp = content_security_policy(&StyleNonce::generate(&*host()));
-    assert!(!csp.contains("unsafe"), "{csp}");
-    assert!(!csp.contains('*'), "{csp}");
-    assert!(!csp.contains("http:") && !csp.contains("https:"), "{csp}");
+    let nonce = StyleNonce::generate(&*host()).unwrap();
+    for csp in [
+        content_security_policy(Some(&nonce)),
+        content_security_policy(None),
+    ] {
+        assert!(!csp.contains("unsafe"), "{csp}");
+        assert!(!csp.contains('*'), "{csp}");
+        assert!(!csp.contains("http:") && !csp.contains("https:"), "{csp}");
+    }
+}
+
+#[test]
+fn the_csp_without_a_nonce_allows_only_own_styles() {
+    let csp = content_security_policy(None);
+    assert!(csp.contains("style-src 'self'; "), "{csp}");
+    assert!(!csp.contains("nonce"), "{csp}");
 }
 
 #[test]
@@ -120,32 +133,65 @@ fn each_response_gets_its_own_nonce_and_id() {
 }
 
 #[test]
-fn the_gateways_request_id_is_kept_when_it_is_a_uuid() {
-    let mut req = request(Method::GET, "/api/v1/session");
-    req.headers_mut().insert(
-        "x-request-id",
-        "0190A0B1-C2D3-4E4F-8A5B-6C7D8E9F0A1B".parse().unwrap(),
-    );
-    let res = send(req);
-    assert_eq!(
-        res.header("lf-request-id"),
-        Some("0190a0b1-c2d3-4e4f-8a5b-6c7d8e9f0a1b")
-    );
-    assert_eq!(
-        res.json()["error"]["requestId"],
-        "0190a0b1-c2d3-4e4f-8a5b-6c7d8e9f0a1b"
-    );
-
-    for bad in ["not-a-uuid", "0190a0b1-c2d3-4e4f-8a5b-6c7d8e9f0a1b\",\"x"] {
-        let mut req = request(Method::GET, "/");
+fn an_inbound_request_id_is_never_adopted() {
+    for inbound in [
+        "0190A0B1-C2D3-4E4F-8A5B-6C7D8E9F0A1B",
+        FIRST_REQUEST_ID,
+        "not-a-uuid",
+        "0190a0b1-c2d3-4e4f-8a5b-6c7d8e9f0a1b\",\"x",
+    ] {
+        let mut req = request(Method::GET, "/api/v1/session");
         req.headers_mut()
-            .insert("x-request-id", bad.parse().unwrap());
+            .insert("x-request-id", inbound.parse().unwrap());
+        let res = send(req);
         assert_eq!(
-            send(req).header("lf-request-id"),
+            res.header("lf-request-id"),
             Some(FIRST_REQUEST_ID),
-            "{bad}"
+            "{inbound}"
+        );
+        assert_eq!(
+            res.json()["error"]["requestId"],
+            FIRST_REQUEST_ID,
+            "{inbound}"
         );
     }
+    // A replayed id: the second request gets a new one all the same.
+    let host = host();
+    let first = send_to(&host, request(Method::GET, "/"));
+    let mut replay = request(Method::GET, "/");
+    replay
+        .headers_mut()
+        .insert("x-request-id", FIRST_REQUEST_ID.parse().unwrap());
+    let second = send_to(&host, replay);
+    assert_ne!(
+        first.header("lf-request-id"),
+        second.header("lf-request-id")
+    );
+}
+
+/// No secure randomness, or less than asked for: a 500 with the nil id and
+/// no nonce, never an id or a nonce with predictable bytes.
+#[test]
+fn without_randomness_the_request_fails_closed() {
+    // 0 bytes: no id; 12 bytes: the id, then only 2 of the nonce's 16.
+    for entropy in [0, 5, 12, 25] {
+        let host = Arc::new(TestHost::new(FakeHost::new()).with_entropy(entropy));
+        let res = send_to(&host, request(Method::GET, "/"));
+        assert_error(&res, 500, "internal");
+        assert_eq!(res.header("lf-request-id"), Some(RequestId::NONE));
+        let csp = res.header("content-security-policy").unwrap_or_default();
+        assert!(csp.contains("style-src 'self'; "), "{csp}");
+        assert!(!csp.contains("nonce"), "{csp}");
+        assert!(!res.text().contains("console"), "{entropy}: {}", res.text());
+        let lines = host.lines();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("\"cause\":\"random\""), "{}", lines[0]);
+    }
+    // 26 bytes are exactly enough: id and nonce.
+    let host = Arc::new(TestHost::new(FakeHost::new()).with_entropy(26));
+    let res = send_to(&host, request(Method::GET, "/"));
+    assert_eq!(res.status, 200);
+    assert_eq!(res.header("lf-request-id"), Some(FIRST_REQUEST_ID));
 }
 
 #[test]

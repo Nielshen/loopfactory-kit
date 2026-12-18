@@ -35,6 +35,14 @@ serde.workspace = true
 serde_json.workspace = true
 tower-service.workspace = true
 
+# The crate's own tests see `ambient::fake` (the test host) through this
+# feature; the component and a native consumer never do.
+[dev-dependencies]
+portal = { path = ".", features = ["test-support"] }
+
+[features]
+test-support = []
+
 # The WIT bindings, for the component only: native tests need none.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wit-bindgen.workspace = true

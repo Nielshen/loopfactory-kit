@@ -91,13 +91,34 @@ fn a_line_never_holds_a_cookie_a_header_the_query_or_the_raw_path() {
                     "status",
                     "durationMs",
                     "code",
-                    "cause"
+                    "cause",
+                    "inboundRequestId"
                 ]
                 .contains(&field.as_str()),
                 "{field}"
             );
         }
     }
+}
+
+#[test]
+fn an_inbound_request_id_is_logged_beside_the_own_one() {
+    let line: Value = serde_json::from_str(&line_of(
+        "/",
+        Method::GET,
+        &[("x-request-id", "0190A0B1-C2D3-4E4F-8A5B-6C7D8E9F0A1B")],
+    ))
+    .unwrap();
+    assert_eq!(line["requestId"], FIRST_REQUEST_ID);
+    assert_eq!(
+        line["inboundRequestId"],
+        "0190a0b1-c2d3-4e4f-8a5b-6c7d8e9f0a1b"
+    );
+
+    // Not a UUID: not logged, so no client text reaches the line.
+    let line = line_of("/", Method::GET, &[("x-request-id", "evil\",\"x")]);
+    assert!(!line.contains("inboundRequestId"), "{line}");
+    assert!(!line.contains("evil"), "{line}");
 }
 
 #[test]

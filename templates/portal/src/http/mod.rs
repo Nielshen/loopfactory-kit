@@ -3,7 +3,8 @@
 //! `crate::host` converts the WASI request into `axum::http` types and calls
 //! [`handle`]. The frame then, for every request:
 //!
-//! 1. takes the request id and a fresh style nonce;
+//! 1. makes the request id and a fresh style nonce, or answers 500 when
+//!    the host has no secure randomness (fail closed, never zeros);
 //! 2. refuses an oversized body (413) and a path that is malformed or
 //!    could step outside the files (400), before any routing;
 //! 3. parses the settings, or answers 500;
@@ -33,6 +34,7 @@ use self::error::ApiError;
 use self::request_id::RequestId;
 use self::security::StyleNonce;
 use self::static_files::{CACHE_NO_STORE, decode_path, is_api};
+use crate::ambient::NoRandomness;
 use crate::assets::Asset;
 use crate::kit::Host;
 use crate::log::{self, RequestOutcome};
@@ -60,13 +62,19 @@ pub async fn handle<H: Host + Ambient>(
     mut request: Request<Body>,
 ) -> Response<Body> {
     let started = host.monotonic_ns();
-    let request_id = RequestId::for_request(request.headers(), &*host);
-    let nonce = StyleNonce::generate(&*host);
+    let inbound_request_id = request_id::inbound(request.headers());
+    let (request_id, nonce) = match fresh_ids(&*host) {
+        Ok((request_id, nonce)) => (request_id, Some(nonce)),
+        Err(NoRandomness) => (RequestId::none(), None),
+    };
     let method = request.method().clone();
     let api = is_api(request.uri().path());
 
     let mut cause = None;
-    let mut response = if body_too_large(&request) {
+    let mut response = if nonce.is_none() {
+        cause = Some("random");
+        ApiError::internal().into_response()
+    } else if body_too_large(&request) {
         ApiError::too_large().into_response()
     } else if request.extensions().get::<Malformed>().is_some()
         || decode_path(request.uri().path()).is_none()
@@ -81,14 +89,16 @@ pub async fn handle<H: Host + Ambient>(
             Ok(settings) => {
                 let extensions = request.extensions_mut();
                 extensions.insert(request_id.clone());
-                extensions.insert(nonce.clone());
+                if let Some(nonce) = &nonce {
+                    extensions.insert(nonce.clone());
+                }
                 extensions.insert(settings);
                 router::call(router::router(Arc::clone(&host), assets), request).await
             }
         }
     };
 
-    let code = finish(&mut response, &request_id, &nonce, api);
+    let code = finish(&mut response, &request_id, nonce.as_ref(), api);
     if method == Method::HEAD {
         *response.body_mut() = Body::empty();
     }
@@ -100,6 +110,7 @@ pub async fn handle<H: Host + Ambient>(
         &*host,
         &RequestOutcome {
             request_id: request_id.as_str(),
+            inbound_request_id: inbound_request_id.as_deref(),
             method: &method,
             route,
             status: response.status().as_u16(),
@@ -109,6 +120,11 @@ pub async fn handle<H: Host + Ambient>(
         },
     );
     response
+}
+
+/// The request id and the style nonce, both from secure randomness.
+fn fresh_ids<H: Ambient + ?Sized>(host: &H) -> Result<(RequestId, StyleNonce), NoRandomness> {
+    Ok((RequestId::new_v7(host)?, StyleNonce::generate(host)?))
 }
 
 fn body_too_large(request: &Request<Body>) -> bool {
@@ -126,7 +142,7 @@ fn body_too_large(request: &Request<Body>) -> bool {
 fn finish(
     response: &mut Response<Body>,
     request_id: &RequestId,
-    nonce: &StyleNonce,
+    nonce: Option<&StyleNonce>,
     api: bool,
 ) -> Option<ErrorCode> {
     let status = response.status();

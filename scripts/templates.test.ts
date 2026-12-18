@@ -55,11 +55,21 @@ test('the wasm-app dev grants match app.toml', async () => {
   expect(wash).toContain('bucket-allow: notes');
 });
 
-test('the portal asks for nothing yet, and its world imports only built-in WASI', async () => {
+test('the portal asks for the platform capabilities, and its world imports only WASI and NATS request/reply', async () => {
   const { manifest: app } = await manifest('portal');
-  expect(app.capabilities).toBeUndefined();
+  expect(app.capabilities).toEqual({ platform: ['identity', 'delivery', 'insight'] });
   expect(app.call ?? []).toEqual([]);
   const imports = [...(await read('portal', 'wit/world.wit')).matchAll(/^\s*import ([^;]+);/gm)].map((m) => m[1]);
-  expect(imports.filter((name) => !name?.startsWith('wasi:'))).toEqual([]);
-  expect(await read('portal', '.wash/config.yaml')).not.toContain('plugins:');
+  expect(imports.filter((name) => !name?.startsWith('wasi:'))).toEqual(['wasmcloud:nats/core@0.1.4']);
+});
+
+test('the portal dev grant is the subjects of its platform capabilities', async () => {
+  const { manifest: app } = await manifest('portal');
+  const grant = (app.capabilities?.platform ?? []).map((name) => `lf.cap.${name}.v1.>`).join(',');
+  expect(await read('portal', '.wash/config.yaml')).toContain(`subject-allow: ${grant}\n`);
+});
+
+test('the component templates vendor the same wasmcloud:nats WIT', async () => {
+  const file = 'wit/deps/wasmcloud-nats-0.1.4/world.wit';
+  expect(await read('portal', file)).toBe(await read('wasm-app', file));
 });

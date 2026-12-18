@@ -35,6 +35,8 @@ impl Config for FakeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BusCall {
     pub subject: String,
+    /// `(name, value)`, in the order sent.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub timeout: Duration,
 }
@@ -78,14 +80,19 @@ impl FakeBus {
 }
 
 impl Bus for FakeBus {
-    async fn request(
+    async fn request_with_headers(
         &self,
         subject: &str,
+        headers: &[(&str, &str)],
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
         lock(&self.calls).push(BusCall {
             subject: subject.to_string(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .collect(),
             body: body.clone(),
             timeout,
         });
@@ -534,6 +541,33 @@ mod tests {
         );
         let subjects: Vec<String> = bus.calls().into_iter().map(|c| c.subject).collect();
         assert_eq!(subjects, ["slow", "echo", "nobody"]);
+    }
+
+    #[test]
+    fn the_bus_records_headers() {
+        let bus = FakeBus::default().on("echo", |body| Ok(body.to_vec()));
+        let second = Duration::from_secs(1);
+        let headers = [("Lf-Request-Id", "r1"), ("Lf-Session", "s1")];
+        assert_eq!(
+            block_on(bus.request_with_headers("echo", &headers, b"c".to_vec(), second)),
+            Ok(b"c".to_vec())
+        );
+        assert_eq!(
+            block_on(bus.request("echo", b"d".to_vec(), second)),
+            Ok(b"d".to_vec())
+        );
+        let headers: Vec<Vec<(String, String)>> =
+            bus.calls().into_iter().map(|c| c.headers).collect();
+        assert_eq!(
+            headers,
+            [
+                vec![
+                    ("Lf-Request-Id".to_string(), "r1".to_string()),
+                    ("Lf-Session".to_string(), "s1".to_string())
+                ],
+                vec![]
+            ]
+        );
     }
 
     #[test]

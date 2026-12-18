@@ -11,6 +11,7 @@
 //! | [`settings`] | the typed settings, parsed at the top of every request |
 //! | [`log`] | the one log function: a JSON line per request |
 //! | [`kit`] | the kit's traits (`Config`, `Bus`, `Kv`, `Host`) in the `Send` shape, and their fakes; a copy of `templates/wasm-app`'s kit, whose `kit::http` the portal does not use |
+//! | [`platform`] | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: wire types, nested timeouts, one error mapping |
 //! | [`ambient`] | what a request uses from its host beside the kit: clocks, secure randomness, the log sink |
 //! | [`assets`] | `web/dist`, embedded by `build.rs` |
 //! | `crates/api` | the wire types (`portal_api`) |
@@ -28,6 +29,7 @@ pub mod assets;
 pub mod http;
 pub mod kit;
 pub mod log;
+pub mod platform;
 pub mod settings;
 
 #[cfg(target_arch = "wasm32")]

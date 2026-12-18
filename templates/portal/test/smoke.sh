@@ -2,9 +2,10 @@
 # Builds the component and runs it under `wash dev`, then runs
 # test/smoke.ts, checks the component's size against its budget, and
 # compares its real imports and exports with test/component.wit.snapshot.
-# No cluster, no NATS, no credentials: the portal imports only built-in
-# WASI yet. Needs on PATH: wash, bun, cargo (rustup reads
-# rust-toolchain.toml). Uses 127.0.0.1:8000.
+# No cluster, no credentials: a local nats-server stands in for the
+# platform's, with no responder on the capability subjects yet. Needs on
+# PATH: wash, nats-server, bun, cargo (rustup reads rust-toolchain.toml).
+# Uses 127.0.0.1:4222 and :8000.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,6 +20,9 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+
+nats-server -a 127.0.0.1 -p 4222 >"$work/nats.log" 2>&1 &
+pids+=("$!")
 
 wash dev --non-interactive >"$work/wash.log" 2>&1 &
 pids+=("$!")

@@ -5,15 +5,20 @@ package loopfactory:portal;
 /// types, the kit traits and `Ambient`, so another host needs only another
 /// `host.rs`.
 ///
-/// It exports the WASI P3 handler, as `templates/wasm-app` does, so the
-/// imports the API will need (`wasi:config`, the async `wasmcloud:nats`)
-/// can be added without changing the handler. Today it imports only
-/// built-in WASI: the clocks and secure randomness, for request ids, the
-/// style nonce and the log line.
+/// It exports the WASI P3 handler, as `templates/wasm-app` does, and
+/// imports:
+///
+/// - the clocks and secure randomness (built-in WASI), for request ids,
+///   the style nonce, the log line and the handler's time budget;
+/// - `wasmcloud:nats/core`, request and reply only, for the kit's `Bus`:
+///   the platform capabilities `identity`, `delivery` and `insight`
+///   (`src/platform/`). The host checks every subject against the grant
+///   `app.toml` asks for; key-value and JetStream come with the chat.
 world app {
   import wasi:clocks/monotonic-clock@0.3.2;
   import wasi:clocks/system-clock@0.3.2;
   import wasi:random/random@0.3.2;
+  import wasmcloud:nats/core@0.1.4;
 
   export wasi:http/handler@0.3.2;
 }

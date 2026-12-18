@@ -3,7 +3,8 @@
 //! The app is written against these traits and plain types, never against
 //! a vendor's WIT. `crate::host` implements a trait once the component's
 //! world imports what it needs: in `templates/wasm-app` all of them, on
-//! `wasi:config` and `wasmcloud:nats`; in `templates/portal` none yet.
+//! `wasi:config` and `wasmcloud:nats`; in `templates/portal` the `Bus`, on
+//! `wasmcloud:nats/core`.
 //! `kit::fake` implements them in memory for tests. Another host needs only
 //! another implementation. This file and `fake.rs` are the same in both
 //! templates; a test in the kit compares them.
@@ -30,7 +31,8 @@ use std::time::Duration;
 /// logs only: it can carry host details and must not reach a client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KitError {
-    /// The host refused: the grant does not cover this subject or bucket.
+    /// The host refused: the grant does not cover this subject or bucket,
+    /// or a header cannot go on the wire.
     Denied(String),
     /// Nobody answered in time.
     Timeout,
@@ -68,11 +70,27 @@ pub trait Config: Send + Sync + 'static {
 }
 
 /// Request and reply over the message bus, to another app of the same
-/// tenant. The subject must be named under `[[call]]` in `app.toml`.
+/// tenant or to a platform capability. The subject must be named in
+/// `app.toml`: under `[[call]]`, or through `[capabilities] platform`.
 pub trait Bus: Send + Sync + 'static {
+    /// A request without headers.
     fn request(
         &self,
         subject: &str,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<Vec<u8>, KitError>> + Send {
+        self.request_with_headers(subject, &[], body, timeout)
+    }
+
+    /// A request that carries `headers` as `(name, value)` pairs, such as
+    /// a request id. A name is printable ASCII without `:`, a value has no
+    /// CR or LF; the host refuses anything else as `Denied`, before it
+    /// reaches the wire.
+    fn request_with_headers(
+        &self,
+        subject: &str,
+        headers: &[(&str, &str)],
         body: Vec<u8>,
         timeout: Duration,
     ) -> impl Future<Output = Result<Vec<u8>, KitError>> + Send;

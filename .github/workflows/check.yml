@@ -31,8 +31,7 @@ jobs:
       - run: bun run build
 
   # The component templates: Rust tests, the component build, and a smoke
-  # test of the component under `wash dev` (wasm-app also against a local
-  # nats-server).
+  # test of the component under `wash dev` against a local nats-server.
   component:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

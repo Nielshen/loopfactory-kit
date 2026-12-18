@@ -5,5 +5,15 @@ build:
   command: bun run --cwd web build && cargo build --target wasm32-wasip2 --release --locked
   component_path: target/wasm32-wasip2/release/portal.wasm
 
-# `wash dev` serves the portal on port 8000. It imports nothing yet, so it
-# needs no plugins and no grants; the API's NATS binding comes with the API.
+# `wash dev` serves the portal on port 8000, against a local nats-server
+# (`nats-server -a 127.0.0.1`), no credentials. The grant is the subjects
+# of the capabilities in app.toml; on the platform the host owns the
+# connection, the credentials and the grant, and the account's imports
+# pin each subject to the app. Nothing answers on them here: a capability
+# call fails as `no responders` until the fake capabilities run.
+dev:
+  plugins:
+    - id: wasmcloud-nats
+      config:
+        servers: nats://127.0.0.1:4222
+        subject-allow: lf.cap.identity.v1.>,lf.cap.delivery.v1.>,lf.cap.insight.v1.>

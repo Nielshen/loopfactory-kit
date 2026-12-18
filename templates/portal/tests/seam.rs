@@ -379,10 +379,20 @@ fn the_world_imports_only_wasi_and_listed_host_interfaces() {
     assert!(refused.is_empty(), "{refused:?}");
 }
 
+/// Imports of the world that no code calls yet. The linker drops an
+/// import nothing calls, so the built component, and with it the
+/// snapshot, does not have it. Each entry names the code that will call
+/// it, and leaves this list in the pull request that does: the test below
+/// fails as soon as the snapshot has it.
+const NOT_CALLED_YET: &[(&str, &str)] = &[(
+    "wasmcloud:nats/core@0.1.4",
+    "the platform clients in src/platform/, which no route calls before the read routes",
+)];
+
 /// `test/component.wit.snapshot` is what the built component really
 /// imports (`wash inspect`; `test/smoke.sh` fails when it differs). The
 /// same rule holds for it, and every explicit import of the world is in
-/// it.
+/// it, unless it is listed in `NOT_CALLED_YET`.
 #[test]
 fn the_committed_import_snapshot_holds_the_same_rule() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -392,8 +402,21 @@ fn the_committed_import_snapshot_holds_the_same_rule() {
     assert!(refused.is_empty(), "{refused:?}");
     assert!(snapshot.contains("export wasi:http/handler@0.3.2;"));
 
-    let world = fs::read_to_string(root.join("wit/world.wit")).unwrap();
-    for import in imports(&world) {
-        assert!(real.contains(&import), "{import} is not in the snapshot");
+    let world = imports(&fs::read_to_string(root.join("wit/world.wit")).unwrap());
+    for import in &world {
+        if NOT_CALLED_YET.iter().any(|(name, _)| name == import) {
+            assert!(
+                !real.contains(import),
+                "{import} is called now: remove it from NOT_CALLED_YET"
+            );
+        } else {
+            assert!(real.contains(import), "{import} is not in the snapshot");
+        }
+    }
+    for (name, _) in NOT_CALLED_YET {
+        assert!(
+            world.iter().any(|i| i == name),
+            "{name} is not in the world"
+        );
     }
 }

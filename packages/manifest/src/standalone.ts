@@ -102,6 +102,14 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
     }
   }
 
+  (caps.platform ?? []).forEach((capability, i) => {
+    warnings.push({
+      code: "platform-capability-not-available",
+      path: `capabilities.platform[${i}]`,
+      message: `the platform capability ${capability} exists only on the platform; the standalone target renders nothing for it and the app gets no responder`,
+    });
+  });
+
   (manifest.service ?? []).forEach((service, i) => {
     warnings.push({
       code: "service-not-rendered",

@@ -9,6 +9,7 @@ import type {
   NetworkV1,
   OutboundHost,
   ParseResult,
+  PlatformCapabilityV1,
   ServiceRuntimeV1,
   ServiceV1,
 } from "./types.ts";
@@ -20,7 +21,7 @@ export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const KNOWN_FIELDS = {
   root: ["schema", "network", "capabilities", "call", "service"],
   network: ["outbound", "public"],
-  capabilities: ["postgres", "blobstore", "keyvalue", "messaging"],
+  capabilities: ["postgres", "blobstore", "keyvalue", "messaging", "platform"],
   keyvalue: ["buckets"],
   messaging: ["streams"],
   call: ["app", "subject"],
@@ -28,6 +29,9 @@ export const KNOWN_FIELDS = {
 } as const;
 
 export const SERVICE_RUNTIMES: readonly ServiceRuntimeV1[] = ["wasm", "native", "bun"];
+
+/** The platform's own services an app may ask for; a closed list. */
+export const PLATFORM_CAPABILITIES: readonly PlatformCapabilityV1[] = ["identity", "delivery", "insight"];
 
 /** App, service, bucket and stream names: a short DNS label. */
 const NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -141,7 +145,26 @@ class Validator {
     if (keyvalue !== undefined) capabilities.keyvalue = typeof keyvalue === "boolean" ? keyvalue : { buckets: keyvalue };
     const messaging = this.option(value["messaging"], "capabilities.messaging", "streams");
     if (messaging !== undefined) capabilities.messaging = typeof messaging === "boolean" ? messaging : { streams: messaging };
+    const platform = this.platform(value["platform"]);
+    if (platform) capabilities.platform = platform;
     return capabilities;
+  }
+
+  /** Names from the closed list `PLATFORM_CAPABILITIES`, each at most once. */
+  private platform(value: unknown): PlatformCapabilityV1[] | undefined {
+    const known: PlatformCapabilityV1[] = [];
+    const names = this.strings(value, "capabilities.platform", (name, path) => {
+      const capability = PLATFORM_CAPABILITIES.find((c) => c === name);
+      if (capability) known.push(capability);
+      else {
+        this.error(
+          "platform-capability",
+          path,
+          `unknown platform capability ${JSON.stringify(name)}; expected one of ${PLATFORM_CAPABILITIES.join(", ")}`,
+        );
+      }
+    });
+    return names && known;
   }
 
   /** A capability given as `true`/`false` or as a table with one list of names. */

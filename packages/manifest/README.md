@@ -26,6 +26,7 @@ postgres = true                          # own role, through the pooler
 blobstore = true                         # own prefix, presigned URLs
 keyvalue = { buckets = ["sessions"] }    # or true
 messaging = true                         # or { streams = [...] }
+platform = ["identity", "insight"]       # the platform's own services
 
 [[call]]
 app = "billing"
@@ -44,6 +45,11 @@ runtime = "native"                       # wasm, native or bun
 - **Names** of apps, services, buckets and streams: lower-case letters,
   digits and `-`, starting with a letter, at most 32 characters.
 - **`[[call]]`:** one NATS subject, no `*` or `>`.
+- **`platform`:** services the platform itself offers the app, from a
+  closed list: `identity` (sign-in and sessions), `delivery` (projects,
+  environments and versions) and `insight` (metrics panels and alerts).
+  Another name or a name listed twice is refused. The platform grants
+  each one only if the tenant's allowance names it for the app.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only
   as an exception the platform owner registers.
 
@@ -100,6 +106,7 @@ const { podLabels, env, objects, warnings } = renderStandalone(parsed.manifest, 
 | `keyvalue`, `messaging` or `[[call]]` with `natsUrl` | `NATS_URL`; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default) |
 | `outbound` | nothing: each entry stays closed and becomes a warning |
 | `blobstore`, `[[service]]` | nothing, with a warning |
+| `platform` | nothing: each entry becomes a warning with code `platform-capability-not-available` |
 
 Connection strings only ever come from Secrets you reference; the result
 holds no secret value, and a `natsUrl` with credentials is refused. A
@@ -137,6 +144,12 @@ manifest never opens more on a plain cluster than it names. Each
 a CNI that filters by name (Cilium's `toFQDNs`, for instance). This
 choice is open for review; the platform's own renderer enforces the
 hosts by name.
+
+**Why `platform` renders nothing.** The platform capabilities are
+services the platform runs, scoped to the tenant and the app; a plain
+cluster has no responder for them. The standalone target does not open
+anything in their place, so an app that asks for one runs without it and
+should handle its absence.
 
 TOML is parsed with [smol-toml](https://github.com/squirrelchat/smol-toml)
 (TOML 1.0, no dependencies), integers kept apart from floats so

@@ -59,6 +59,7 @@ use portal_domain::reason::Reason;
 
 use super::super::error::ApiError;
 use super::super::query;
+use super::chat::PLATFORM_VIEW;
 use super::projects::{link, severity};
 use super::{RouteSpec, allows, answer, checked, failed, join, platform, respond};
 use crate::chat::{Act, ChatError, Jittered, Mention, OffenStore};
@@ -315,15 +316,21 @@ async fn read_source<H: Host + Ambient>(platform: &Platform<H>, kind: Kind) -> S
     }
 }
 
+/// The organisation's mentions `session` may see: none without
+/// `console.chat.read`, and one in the platform project's channel only
+/// with `console.platform.view`, whoever holds it.
 pub(super) async fn mentions_of<H: Host>(
     store: &OffenStore<H, impl crate::chat::Backoff>,
     session: &Session,
 ) -> Result<Vec<Mention>, ChatError> {
-    if permits(session, CHAT_READ) {
-        store.mentions(&session.organisation.id).await
-    } else {
-        Ok(Vec::new())
+    if !permits(session, CHAT_READ) {
+        return Ok(Vec::new());
     }
+    let mut mentions = store.mentions(&session.organisation.id).await?;
+    if !permits(session, PLATFORM_VIEW) {
+        mentions.retain(|mention| !mention.platform);
+    }
+    Ok(mentions)
 }
 
 /// A source's value; `None` when the session may not read it or the

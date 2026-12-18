@@ -5,7 +5,7 @@
 //! ```json
 //! { "channels": { "c-shop": 812 }, "offen": 41, "stream": 4411,
 //!   "refreshedMs": 1772442000000,
-//!   "delivery": { "down": false, "okMs": …, "rev": "…", "projects": [ { "id": "shop" } ] },
+//!   "delivery": { "down": false, "okMs": …, "rev": "…", "platformView": false, "projects": [ { "id": "shop" } ] },
 //!   "insight": { "down": false, "okMs": …, "alerts": "…", "tasks": "…" },
 //!   "people": { "u-mara": { "reads": 3, "counts": { "mine": 3, "others": 1,
 //!     "waiting": ["c-shop"], "basis": "…", "atMs": …, "untilMs": … } } } }
@@ -94,6 +94,11 @@ pub struct DeliveryFacts {
     /// The revision of `delivery.projects`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<String>,
+    /// [`rev`](Self::rev) was read by a session with
+    /// `console.platform.view`. Two views may share a revision, so a
+    /// refresh passes it as `ifRev` only from the same view.
+    #[serde(default)]
+    pub platform_view: bool,
     /// The projects, in `delivery`'s order: one channel each.
     #[serde(default)]
     pub projects: Vec<ProjectFact>,
@@ -243,6 +248,7 @@ impl PulseRecord {
                 }
                 delivery.projects = projects;
                 delivery.rev = Some(rev.clone());
+                delivery.platform_view = refresh.sees_platform;
                 delivery.down = false;
                 delivery.ok_ms = now_ms;
             }

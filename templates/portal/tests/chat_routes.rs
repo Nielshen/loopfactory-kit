@@ -521,6 +521,110 @@ fn a_mention_names_its_holder_as_the_channel_knows_them() {
     assert_eq!(row["projects"], json!([]), "a general channel has none");
 }
 
+fn mention_rows(page: &Value) -> Vec<Value> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["source"]["type"] == "mention")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_mention_in_the_platform_s_channel_reaches_only_the_platform_view() {
+    // In scenario `demo`, Mara is owner and platform-admin; Jonas does
+    // not see the platform project.
+    let host = ScenarioHost::new("demo");
+    let mara = "fx-demo-mara-000001";
+    let jonas = "fx-demo-jonas-00001";
+    let lea = "fx-demo-lea-0000001";
+    let platform = send_as(
+        &host,
+        mara,
+        "c-plattform",
+        Some("m-1"),
+        &json!({ "text": "Cluster-Wartung heute Nacht", "mentions": ["u-jonas", "u-lea"] }),
+    );
+    assert_eq!(platform.status, 201, "{}", platform.text());
+    let shop = send_as(
+        &host,
+        mara,
+        "c-shop",
+        Some("m-2"),
+        &json!({ "text": "Gutscheine?", "mentions": ["u-jonas"] }),
+    );
+    assert_eq!(shop.status, 201, "{}", shop.text());
+
+    for session in [jonas, lea] {
+        let page = send_on(&host, get_as(Some(session), "/api/v1/offen", &[])).json();
+        let rows = mention_rows(&page);
+        assert!(
+            rows.iter()
+                .all(|r| r["title"] != "Cluster-Wartung heute Nacht"),
+            "{session}: {page}"
+        );
+    }
+    let jonas_rows =
+        mention_rows(&send_on(&host, get_as(Some(jonas), "/api/v1/offen", &[])).json());
+    assert_eq!(jonas_rows.len(), 1, "the shop's mention stays");
+    assert_eq!(jonas_rows[0]["title"], "Gutscheine?");
+    // Its item cannot be acted on either.
+    let item = item_id(Kind::Mention, &["c-plattform", "m-1", "u-jonas"]);
+    let act = send_on(
+        &host,
+        write_as(
+            Method::POST,
+            Some(jonas),
+            &format!("/api/v1/offen/{item}/actions"),
+            Some("k-1"),
+            &json!({ "action": "done" }),
+        ),
+    );
+    assert_error(&act, 404, "not-found");
+    // The platform view sees it, held by others.
+    let own = mention_rows(&send_on(&host, get_as(Some(mara), "/api/v1/offen", &[])).json());
+    assert!(
+        own.iter()
+            .any(|r| r["title"] == "Cluster-Wartung heute Nacht"),
+        "{own:?}"
+    );
+}
+
+#[test]
+fn a_flood_of_mentions_pushes_out_its_own_and_never_another_s() {
+    let host = ScenarioHost::new("default");
+    host.roles(JONAS, &["entwickler"]);
+    let real = send_as(
+        &host,
+        OWNER,
+        "plattform",
+        Some("m-real"),
+        &json!({ "text": "@Jonas schau mal", "mentions": [format!("u-{JONAS}")] }),
+    );
+    assert_eq!(real.status, 201);
+    // 16 sends of 20 made-up ids: more than the record holds, within the
+    // send rate.
+    for round in 0..16 {
+        let mentions: Vec<String> = (0..20).map(|i| format!("u-fake-{round}-{i}")).collect();
+        let flood = send_as(
+            &host,
+            JONAS,
+            "plattform",
+            Some(&format!("j-{round}")),
+            &json!({ "text": "spam", "mentions": mentions }),
+        );
+        assert_eq!(flood.status, 201, "{}", flood.text());
+    }
+    let page = send_on(&host, get_as(Some(JONAS), "/api/v1/offen", &[])).json();
+    let mine: Vec<Value> = mention_rows(&page)
+        .into_iter()
+        .filter(|r| r["mine"] == true)
+        .collect();
+    assert_eq!(mine.len(), 1, "{page}");
+    assert_eq!(mine[0]["title"], "@Jonas schau mal");
+}
+
 // ---------------------------------------------------------------------------
 // No direct messages
 

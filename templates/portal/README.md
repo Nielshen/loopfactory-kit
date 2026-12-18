@@ -351,7 +351,10 @@ docs hold the rules; in short:
   timestamp in the record, by exactly one request; no memory and no
   background task.
 - **A mention** (`mentions` in the send's body, at most 20 user ids)
-  puts the message in each mentioned user's Offen.
+  puts the message in each mentioned user's Offen. One in the platform
+  project's channel is seen only with `console.platform.view`; a full
+  record drops the oldest settled mention, else the oldest of the author
+  with the most open ones.
 
 ## The platform clients
 

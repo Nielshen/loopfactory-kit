@@ -66,7 +66,7 @@ use super::offen::{CHAT_READ, idempotency_key, invalid, require};
 use super::{RouteSpec, allows, answer, checked, failed, join, platform, respond};
 use crate::chat::{ChatError, ChatStore, Draft, Jittered, Mention, OffenStore, Sent};
 use crate::kit::{Host, KitError};
-use crate::platform::delivery::ProjectRequest;
+use crate::platform::delivery::{ProjectKind, ProjectRequest};
 use crate::platform::identity::Session;
 use crate::platform::wire::{
     DELIVERY_PROJECT, DELIVERY_PROJECTS, ErrorCode as WireCode, IDENTITY_SESSION_GET, Read,
@@ -329,7 +329,7 @@ async fn post<H: Host + Ambient>(
     let key = idempotency_key(&parts.headers)?;
     let request: SendMessageRequest = json_body(body, "not a message").await?;
     let platform = platform(host, parts);
-    let (session, projects) = admitted(
+    let (session, channel) = admitted(
         &platform,
         place,
         CHAT_SEND.needs,
@@ -363,7 +363,7 @@ async fn post<H: Host + Ambient>(
             return Err(ApiError::new(ErrorCode::Conflict, "conflict").with_cause("chat.aged-out"));
         }
     };
-    record_mentions(host, &store, org, &message, &projects, now).await?;
+    record_mentions(host, &store, org, &message, &channel, now).await?;
     let mut response = answer(&message, None);
     *response.status_mut() = status;
     Ok(response)
@@ -449,15 +449,23 @@ fn no_channel() -> ApiError {
     ApiError::new(ErrorCode::NotFound, "not found").with_cause("chat.channel")
 }
 
-/// The checked session of a route on one channel, and the channel's
-/// projects: joins `delivery.project` with the session for a project
-/// channel. The session decides first, then `actions`, then the channel.
+/// A channel a route may use: its projects, and whether it is the
+/// platform project's.
+#[derive(Debug, Default)]
+struct Admitted {
+    projects: Vec<ProjectId>,
+    platform: bool,
+}
+
+/// The checked session of a route on one channel, and the channel:
+/// joins `delivery.project` with the session for a project channel. The
+/// session decides first, then `actions`, then the channel.
 async fn admitted<H: Host + Ambient>(
     platform: &Platform<H>,
     place: Option<Place<'_>>,
     needs: &[&crate::platform::wire::OpSpec],
     actions: &[&'static str],
-) -> Result<(Session, Vec<ProjectId>), ApiError> {
+) -> Result<(Session, Admitted), ApiError> {
     let project = async {
         match place {
             Some(Place::Project(project)) => Some(
@@ -477,9 +485,14 @@ async fn admitted<H: Host + Ambient>(
         require(&session, action)?;
     }
     match (place, project) {
-        (Some(Place::General(_)), _) => Ok((session, Vec::new())),
-        (Some(Place::Project(id)), Some(Ok(_))) if allows(&session, &DELIVERY_PROJECT) => {
-            Ok((session, vec![ProjectId::from(id)]))
+        (Some(Place::General(_)), _) => Ok((session, Admitted::default())),
+        (Some(Place::Project(id)), Some(Ok(read))) if allows(&session, &DELIVERY_PROJECT) => {
+            let platform = matches!(
+                read,
+                Read::Fresh { value, .. } if value.kind == ProjectKind::Platform
+            );
+            let projects = vec![ProjectId::from(id)];
+            Ok((session, Admitted { projects, platform }))
         }
         (
             Some(Place::Project(_)),
@@ -505,14 +518,14 @@ fn me(session: &Session) -> api::Actor {
 
 /// Puts `message` in the Offen of each user it mentions, each named as
 /// the channel's newest messages name them (by their id when none does),
-/// with the channel's projects. A mention recorded before changes
+/// with the channel's projects and its platform mark. A mention recorded before changes
 /// nothing, so a retried send repeats this safely.
 async fn record_mentions<H: Host + Ambient>(
     host: &Arc<H>,
     store: &ChatStore<H, Jittered<'_, H>>,
     org: &str,
     message: &api::Message,
-    projects: &[ProjectId],
+    channel: &Admitted,
     now: u64,
 ) -> Result<(), ApiError> {
     let MessageBody::Text { text, mentions } = &message.body else {
@@ -548,7 +561,8 @@ async fn record_mentions<H: Host + Ambient>(
             from: message.author.clone(),
             title: text.clone(),
             at_ms: unix_ms(message.at.as_str()).unwrap_or(now),
-            projects: projects.to_vec(),
+            projects: channel.projects.clone(),
+            platform: channel.platform,
             settled: None,
         };
         offen

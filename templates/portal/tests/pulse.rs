@@ -521,6 +521,51 @@ fn the_platform_s_own_project_is_only_for_the_platform_view() {
 }
 
 #[test]
+fn a_refresh_passes_if_rev_only_from_the_view_that_read_it() {
+    // In scenario `demo`, Mara has `console.platform.view` and Jonas not.
+    let host = ScenarioHost::new("demo");
+    let mara = "fx-demo-mara-000001";
+    let jonas = "fx-demo-jonas-00001";
+    let pulse_of = |session: &str| {
+        let answer = send_on(&host, get_as(Some(session), "/api/v1/pulse", &[]));
+        let value = ok(&answer);
+        let projects: Vec<Value> = host
+            .calls()
+            .into_iter()
+            .filter(|call| call.op() == "delivery.projects")
+            .map(|call| call.body)
+            .collect();
+        host.forget();
+        host.advance(REFRESH_MS);
+        (value, projects)
+    };
+    let ids = |pulse: &Value| -> Vec<String> {
+        pulse["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (theirs, asked) = pulse_of(jonas);
+    assert_eq!(asked, [json!({})]);
+    assert!(!ids(&theirs).contains(&"c-plattform".to_owned()));
+    let (admin, asked) = pulse_of(mara);
+    assert_eq!(asked, [json!({})], "another view's revision is not hers");
+    assert!(ids(&admin).contains(&"c-plattform".to_owned()), "{admin}");
+    let (_, asked) = pulse_of(mara);
+    assert_eq!(asked, [json!({ "ifRev": "fx-demo-projects-full-1" })]);
+    let (theirs, asked) = pulse_of(jonas);
+    assert_eq!(asked, [json!({})]);
+    assert!(!ids(&theirs).contains(&"c-plattform".to_owned()));
+    let (admin, _) = pulse_of(mara);
+    assert!(
+        ids(&admin).contains(&"c-plattform".to_owned()),
+        "kept for her view"
+    );
+}
+
+#[test]
 fn without_a_session_the_pulse_reads_nothing() {
     let host = ScenarioHost::new("default");
     assert_error(

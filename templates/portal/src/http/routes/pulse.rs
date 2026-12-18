@@ -196,7 +196,7 @@ async fn pulse<H: Host + Ambient>(host: &Arc<H>, parts: &Parts) -> Result<Respon
 // The refresh
 
 /// Reads what the refresh stores, joined: `delivery.projects` with the
-/// record's revision as `ifRev`, `insight.alerts` and `insight.tasks`
+/// record's revision as `ifRev` when the same view read it, `insight.alerts` and `insight.tasks`
 /// whole, since the counts may need them. A source the session may not
 /// read is not called.
 async fn refresh<H: Host + Ambient>(
@@ -204,10 +204,12 @@ async fn refresh<H: Host + Ambient>(
     session: &Session,
     record: &PulseRecord,
 ) -> (Refresh, InsightRead) {
+    let sees_platform = permits(session, PLATFORM_VIEW);
     let projects = async {
         if allows(session, &DELIVERY_PROJECTS) {
+            let same_view = record.delivery.platform_view == sees_platform;
             let request = ReadRequest {
-                if_rev: record.delivery.rev.clone(),
+                if_rev: record.delivery.rev.clone().filter(|_| same_view),
             };
             Some(platform.projects(&request).await)
         } else {
@@ -229,7 +231,7 @@ async fn refresh<H: Host + Ambient>(
                     .collect()
             }),
         },
-        sees_platform: permits(session, PLATFORM_VIEW),
+        sees_platform,
         alerts: revision(read.0.as_ref(), record.insight.alerts.as_deref()),
         tasks: revision(read.1.as_ref(), record.insight.tasks.as_deref()),
     };

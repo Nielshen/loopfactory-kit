@@ -138,6 +138,7 @@ fn mention(holder: &str, message: &str) -> Mention {
         title: "Gutscheine auch für Firmenkunden?".into(),
         at_ms: FIXTURE_NOW_MS - 60_000,
         projects: vec!["shop".into()],
+        platform: false,
         settled: None,
     }
 }

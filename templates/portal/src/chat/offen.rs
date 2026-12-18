@@ -4,7 +4,7 @@
 //! | Key | Record |
 //! |---|---|
 //! | `offen.<org>.<user>` | `{ "v": 1, "next": 7, "actions": [ { "id": "a6", "key": "<Idempotency-Key>", "item": "alert-…", "action": "done", "choice"?: "ja", "atMs": …, "sinceMs": …, "undone": false } ] }`: the user's [`Ledger`], the newest 500 actions |
-//! | `mentions.<org>` | `{ "v": 1, "items": [ { "channel", "message", "holder", "from", "title", "atMs", "projects", "settled"?: "a6" } ] }`: at most [`MENTIONS_MAX`] mentions, the oldest settled ones leaving first; `settled` is the holder's action that settled it, so that others see it leave "Bei anderen" |
+//! | `mentions.<org>` | `{ "v": 1, "items": [ { "channel", "message", "holder", "from", "title", "atMs", "projects", "platform", "settled"?: "a6" } ] }`: at most [`MENTIONS_MAX`] mentions, the oldest settled one leaving first, and when none is settled the oldest open one of the author with the most open ones, so that one author's flood never pushes out the others' mentions; `platform` marks a mention in the platform project's channel, which only `console.platform.view` sees; `settled` is the holder's action that settled it, so that others see it leave "Bei anderen" |
 //!
 //! Every write is a compare-and-set ([`ChatStore`]'s), and every action,
 //! Rückgängig and new mention raises `offen` in the organisation's pulse
@@ -73,6 +73,10 @@ pub struct Mention {
     /// The projects of the channel.
     #[serde(default)]
     pub projects: Vec<ProjectId>,
+    /// The channel is the platform project's: only a session with
+    /// `console.platform.view` sees the mention, its holder too.
+    #[serde(default)]
+    pub platform: bool,
     /// The holder's action that settled it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled: Option<String>,
@@ -102,6 +106,33 @@ impl Mention {
             settled: self.settled.is_some(),
         }
     }
+}
+
+/// The mention that leaves a full record: the oldest settled one, else
+/// the oldest open one of the author with the most open ones (the first
+/// such author on a tie), so that a flood of mentions from one author
+/// pushes out its own and never another's.
+fn leaving(items: &[Mention]) -> usize {
+    if let Some(settled) = items.iter().position(|known| known.settled.is_some()) {
+        return settled;
+    }
+    let mut open: Vec<(&str, usize)> = Vec::new();
+    for known in items {
+        let from = known.from.id.as_str();
+        match open.iter_mut().find(|(author, _)| *author == from) {
+            Some((_, count)) => *count += 1,
+            None => open.push((from, 1)),
+        }
+    }
+    let most = open.iter().map(|(_, count)| *count).max().unwrap_or(0);
+    open.iter()
+        .find(|(_, count)| *count == most)
+        .and_then(|(author, _)| {
+            items
+                .iter()
+                .position(|known| known.from.id.as_str() == *author)
+        })
+        .unwrap_or(0)
 }
 
 /// The record under `mentions.<org>`.
@@ -319,12 +350,8 @@ impl<H: Host, B: Backoff> OffenStore<H, B> {
                 if added {
                     record.items.push(mention.clone());
                     while record.items.len() > MENTIONS_MAX {
-                        let oldest = record
-                            .items
-                            .iter()
-                            .position(|known| known.settled.is_some())
-                            .unwrap_or(0);
-                        record.items.remove(oldest);
+                        let leaving = leaving(&record.items);
+                        record.items.remove(leaving);
                     }
                 }
                 Ok(added)

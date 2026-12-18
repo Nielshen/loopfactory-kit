@@ -1,0 +1,84 @@
+//! The security headers every response carries, and the style nonce.
+//!
+//! The content security policy allows no inline script and no inline
+//! style. Radix UI's scroll lock injects one `<style>` element whose text
+//! depends on the scrollbar width, so no hash fits: it gets a nonce, fresh
+//! per response. The frame writes the nonce into this header and the
+//! static files write it into `index.html`'s
+//! `<meta name="lf-style-nonce">`, which `web/public/theme.js` hands to
+//! Radix (`react-style-singleton` reads `__webpack_nonce__` through
+//! `get-nonce`). `index.html` is therefore never cached.
+
+use std::fmt::Write as _;
+
+use axum::http::header::CONTENT_SECURITY_POLICY;
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
+
+use crate::Ambient;
+
+/// What `index.html` holds where the nonce goes.
+pub const NONCE_PLACEHOLDER: &str = "__LF_STYLE_NONCE__";
+
+/// The fixed headers, beside the content security policy.
+pub const FIXED_HEADERS: [(&str, &str); 6] = [
+    ("cross-origin-opener-policy", "same-origin"),
+    ("cross-origin-resource-policy", "same-origin"),
+    (
+        "permissions-policy",
+        "geolocation=(), camera=(), microphone=(), payment=(), usb=()",
+    ),
+    ("referrer-policy", "strict-origin-when-cross-origin"),
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+];
+
+/// A fresh nonce for the one injected `<style>`: 128 random bits as 32
+/// hexadecimal digits, valid in a CSP `nonce-source`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyleNonce(String);
+
+impl StyleNonce {
+    /// A new nonce from the host's secure randomness.
+    pub fn generate<H: Ambient + ?Sized>(host: &H) -> Self {
+        let mut bytes = [0u8; 16];
+        host.fill_random(&mut bytes);
+        let mut hex = String::with_capacity(32);
+        for byte in bytes {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        Self(hex)
+    }
+
+    /// The nonce as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The content security policy of a response. Everything from the
+/// portal's own origin only; images also as `data:` URLs, which Vite
+/// inlines for small files; Trusted Types required for script sinks. A
+/// portal that uploads straight to an object store adds the store's
+/// origin to `connect-src` here.
+pub fn content_security_policy(nonce: &StyleNonce) -> String {
+    format!(
+        "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{}'; \
+         img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
+         base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; \
+         require-trusted-types-for 'script'; trusted-types default",
+        nonce.as_str()
+    )
+}
+
+/// Sets every security header, replacing what a handler set.
+pub fn apply(headers: &mut HeaderMap, nonce: &StyleNonce) {
+    if let Ok(csp) = HeaderValue::from_str(&content_security_policy(nonce)) {
+        headers.insert(CONTENT_SECURITY_POLICY, csp);
+    }
+    for (name, value) in FIXED_HEADERS {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+}

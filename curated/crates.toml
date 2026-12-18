@@ -42,8 +42,15 @@ default-features = false
 note = "no feature that needs hyper or tokio (http1, http2, ws, tokio)"
 
 [[crate]]
+name = "tower-service"
+purpose = "the Service trait, to call the axum Router from the component's request frame"
+version = "=0.3.3"
+note = "added 2026-12-18 by the K2 spike: host.rs keeps the wit-bindgen P3 export and the frame calls the Router through this trait; already a dependency of axum"
+
+[[crate]]
 name = "wstd-axum"
 purpose = "axum on wasi:http"
+note = "not usable with the P3 template at wit-bindgen 0.60: a handler under it cannot await a wit-bindgen async import (K2 spike, 2026-12-18)"
 
 [[crate]]
 name = "sea-query"

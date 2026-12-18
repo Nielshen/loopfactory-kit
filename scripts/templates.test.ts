@@ -55,10 +55,11 @@ test('the wasm-app dev grants match app.toml', async () => {
   expect(wash).toContain('bucket-allow: notes');
 });
 
-test('the portal asks for nothing yet, and its world imports nothing', async () => {
+test('the portal asks for nothing yet, and its world imports only built-in WASI', async () => {
   const { manifest: app } = await manifest('portal');
   expect(app.capabilities).toBeUndefined();
   expect(app.call ?? []).toEqual([]);
-  expect(await read('portal', 'wit/world.wit')).not.toMatch(/^\s*import /m);
+  const imports = [...(await read('portal', 'wit/world.wit')).matchAll(/^\s*import ([^;]+);/gm)].map((m) => m[1]);
+  expect(imports.filter((name) => !name?.startsWith('wasi:'))).toEqual([]);
   expect(await read('portal', '.wash/config.yaml')).not.toContain('plugins:');
 });

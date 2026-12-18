@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Builds the component and runs it under `wash dev`, then runs
-# test/smoke.ts. No cluster, no NATS, no credentials: the portal imports
-# nothing yet. Needs on PATH: wash, bun, cargo (rustup reads
+# test/smoke.ts, checks the component's size against its budget, and
+# compares its real imports and exports with test/component.wit.snapshot.
+# No cluster, no NATS, no credentials: the portal imports only built-in
+# WASI yet. Needs on PATH: wash, bun, cargo (rustup reads
 # rust-toolchain.toml). Uses 127.0.0.1:8000.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+component=target/wasm32-wasip2/release/portal.wasm
+budget=$((4 * 1024 * 1024))
 
 work="$(mktemp -d)"
 pids=()
@@ -23,3 +28,18 @@ if ! bun test/smoke.ts http://127.0.0.1:8000; then
   tail -n 40 "$work/wash.log" >&2
   exit 1
 fi
+
+size=$(wc -c <"$component" | tr -d ' ')
+echo "component: ${size} bytes (budget ${budget})"
+if [ "$size" -gt "$budget" ]; then
+  echo "the component is over its size budget" >&2
+  exit 1
+fi
+
+# A new import is reviewed like a new grant: update the snapshot with
+#   wash inspect target/wasm32-wasip2/release/portal.wasm > test/component.wit.snapshot
+if ! wash inspect "$component" 2>/dev/null | diff -u test/component.wit.snapshot -; then
+  echo "the component's imports or exports changed: review and update test/component.wit.snapshot" >&2
+  exit 1
+fi
+echo "smoke: the component's WIT matches the snapshot"

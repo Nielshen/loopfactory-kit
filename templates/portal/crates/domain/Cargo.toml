@@ -1,0 +1,12 @@
+[package]
+name = "portal-domain"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Pure rules and types: no I/O, no kit, no axum, no dependency of the app.
+[dependencies]
+
+[lints]
+workspace = true

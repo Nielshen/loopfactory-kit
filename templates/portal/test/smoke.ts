@@ -31,12 +31,51 @@ async function waitForApp(): Promise<void> {
 
 await waitForApp();
 
+const nonceOf = (csp: string) => csp.match(/'nonce-([0-9a-f]{32})'/)?.[1];
+
 const index = await fetch(`${appUrl}/`);
 const html = await index.text();
 check('GET / serves the console', index.status === 200 && html.includes('<div id="root">'), `${index.status}`);
-check('GET / is revalidated', index.headers.get('cache-control') === 'no-cache', `${index.headers.get('cache-control')}`);
+check('GET / is never stored', index.headers.get('cache-control') === 'no-store', `${index.headers.get('cache-control')}`);
 const csp = index.headers.get('content-security-policy') ?? '';
-check('GET / has a CSP', csp.includes("default-src 'self'") && csp.includes("frame-ancestors 'none'"), csp);
+check(
+  'GET / has the strict CSP',
+  csp.startsWith("default-src 'none'; script-src 'self'; ") &&
+    csp.includes("frame-ancestors 'none'") &&
+    csp.includes("require-trusted-types-for 'script'") &&
+    !csp.includes('unsafe'),
+  csp,
+);
+const nonce = nonceOf(csp);
+check(
+  'the style nonce is in the CSP and in index.html',
+  nonce !== undefined && html.includes(`<meta name="lf-style-nonce" content="${nonce}"`),
+  `${nonce}`,
+);
+const again = await fetch(`${appUrl}/`);
+await again.text();
+check(
+  'every response gets a fresh nonce',
+  nonceOf(again.headers.get('content-security-policy') ?? '') !== nonce,
+);
+for (const [name, value] of [
+  ['cross-origin-opener-policy', 'same-origin'],
+  ['cross-origin-resource-policy', 'same-origin'],
+  ['x-frame-options', 'DENY'],
+  ['x-content-type-options', 'nosniff'],
+]) {
+  check(`GET / has ${name}`, index.headers.get(name) === value, `${index.headers.get(name)}`);
+}
+const requestId = index.headers.get('lf-request-id') ?? '';
+check(
+  'a request id, a UUID v7 from the host clock and randomness',
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId),
+  requestId,
+);
+check('the build id', (index.headers.get('lf-build') ?? '') !== '');
+
+const theme = await fetch(`${appUrl}/theme.js`);
+check('theme.js is served as a script', theme.status === 200 && (theme.headers.get('content-type') ?? '').startsWith('text/javascript'));
 
 const script = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
 const asset = script ? await fetch(`${appUrl}${script}`) : undefined;
@@ -54,21 +93,28 @@ check('a UI route gets index.html', route.status === 200 && (await route.text())
 const stale = await fetch(`${appUrl}/assets/index-gone.js`);
 check('a missing hashed asset is 404', stale.status === 404, `${stale.status}`);
 
+type Envelope = { error?: { code?: string; requestId?: string } } | null;
 const api = await fetch(`${appUrl}/api/v1/session`);
-const apiBody = (await api.json().catch(() => null)) as { error?: { code?: string } } | null;
+const apiBody = (await api.json().catch(() => null)) as Envelope;
 check(
-  '/api is reserved: a JSON 404',
-  api.status === 404 && apiBody?.error?.code === 'not-found' && api.headers.get('cache-control') === 'no-store',
+  '/api without a route: the error envelope, with the request id',
+  api.status === 404 &&
+    apiBody?.error?.code === 'not-found' &&
+    apiBody.error.requestId === api.headers.get('lf-request-id') &&
+    api.headers.get('cache-control') === 'no-store',
   `${api.status} ${JSON.stringify(apiBody)}`,
 );
 
 const post = await fetch(`${appUrl}/`, { method: 'POST' });
-check('files refuse POST', post.status === 405, `${post.status}`);
+check('files refuse POST', post.status === 405 && post.headers.get('allow') === 'GET, HEAD', `${post.status}`);
 
 const big = await fetch(`${appUrl}/api/v1/chat`, { method: 'POST', body: 'x'.repeat(70 * 1024) });
+const bigBody = (await big.json().catch(() => null)) as Envelope;
 check(
   'an oversized body is refused, with the CSP',
-  big.status === 413 && (big.headers.get('content-security-policy') ?? '') === csp,
+  big.status === 413 &&
+    bigBody?.error?.code === 'invalid' &&
+    (big.headers.get('content-security-policy') ?? '').startsWith("default-src 'none'"),
   `${big.status}`,
 );
 

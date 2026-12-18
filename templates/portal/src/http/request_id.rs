@@ -1,0 +1,116 @@
+//! The request id: the Gateway's when it has the expected form, else a new
+//! UUID v7. It goes on the response (`Lf-Request-Id`), into the error
+//! envelope, into the log line, and later onto every bus call.
+
+use std::fmt::Write as _;
+
+use axum::http::HeaderMap;
+
+use crate::Ambient;
+
+/// The header the Gateway sets.
+pub const UPSTREAM_HEADER: &str = "x-request-id";
+/// The header the portal answers with.
+pub const RESPONSE_HEADER: &str = "lf-request-id";
+
+/// A request's id: a UUID in canonical lower-case form, safe in a header
+/// and a log line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestId(String);
+
+impl RequestId {
+    /// The Gateway's id if it is a UUID, else a new UUID v7.
+    pub fn for_request<H: Ambient + ?Sized>(headers: &HeaderMap, host: &H) -> Self {
+        headers
+            .get(UPSTREAM_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| is_uuid(value))
+            .map_or_else(
+                || Self::new_v7(host),
+                |value| Self(value.to_ascii_lowercase()),
+            )
+    }
+
+    /// A new UUID v7: the wall clock's milliseconds, then random bits.
+    pub fn new_v7<H: Ambient + ?Sized>(host: &H) -> Self {
+        let mut random = [0u8; 10];
+        host.fill_random(&mut random);
+        Self(uuid_v7(host.now_unix_ms(), random))
+    }
+
+    /// The id as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// RFC 9562's layout: 48 bits of Unix milliseconds, the version 7, 12
+/// random bits, the variant `10`, 62 random bits.
+fn uuid_v7(unix_ms: u64, random: [u8; 10]) -> String {
+    let [_, _, m0, m1, m2, m3, m4, m5] = unix_ms.to_be_bytes();
+    let [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9] = random;
+    let bytes = [
+        m0,
+        m1,
+        m2,
+        m3,
+        m4,
+        m5,
+        0x70 | (r0 & 0x0f),
+        r1,
+        0x80 | (r2 & 0x3f),
+        r3,
+        r4,
+        r5,
+        r6,
+        r7,
+        r8,
+        r9,
+    ];
+    let mut out = String::with_capacity(36);
+    for (i, byte) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// `8-4-4-4-12` hexadecimal digits, any case.
+pub fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_v7_id_has_the_time_version_and_variant() {
+        let id = uuid_v7(0x0190_a0b1_c2d3, [0xff; 10]);
+        assert_eq!(id, "0190a0b1-c2d3-7fff-bfff-ffffffffffff");
+        let id = uuid_v7(0x0190_a0b1_c2d3, [0; 10]);
+        assert_eq!(id, "0190a0b1-c2d3-7000-8000-000000000000");
+        assert!(is_uuid(&id));
+    }
+
+    #[test]
+    fn only_uuids_pass() {
+        assert!(is_uuid("0190A0B1-C2D3-7E4F-8A5B-6C7D8E9F0A1B"));
+        for bad in [
+            "",
+            "0190a0b1c2d37e4f8a5b6c7d8e9f0a1b",
+            "0190a0b1-c2d3-7e4f-8a5b-6c7d8e9f0a1",
+            "0190a0b1-c2d3-7e4f-8a5b-6c7d8e9f0a1bb",
+            "0190a0b1-c2d3-7e4f-8a5b-6c7d8e9f0a1g",
+            "0190a0b1-c2d3-7e4f-8a5b\n6c7d8e9f0a1b",
+        ] {
+            assert!(!is_uuid(bad), "{bad:?}");
+        }
+    }
+}

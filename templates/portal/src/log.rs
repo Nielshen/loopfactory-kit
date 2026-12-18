@@ -2,10 +2,12 @@
 //! allow-listed fields only.
 //!
 //! A line holds `ts`, `level`, `event`, `requestId`, `method`, `route` (the
-//! template, never the raw path), `status`, `durationMs`, and for an error
-//! its `code` and `cause`. It never holds a cookie, a header, the query, a
-//! body, a config value or a host's error text: the types below have no
-//! field that could carry one, and `cause` is a `&'static str`.
+//! template, never the raw path), `status`, `durationMs`, for an error its
+//! `code` and `cause`, and `inboundRequestId` when the request came with an
+//! `X-Request-Id` in UUID form (checked, so no client text gets in). It
+//! never holds a cookie, any other header, the query, a body, a config
+//! value or a host's error text: the types below have no field that could
+//! carry one, and `cause` is a `&'static str`.
 
 use axum::http::Method;
 use portal_api::ErrorCode;
@@ -18,6 +20,9 @@ use crate::Ambient;
 pub struct RequestOutcome<'a> {
     /// The request's id.
     pub request_id: &'a str,
+    /// The inbound `X-Request-Id`, if it was a UUID: client-supplied, so
+    /// only for joining with the Gateway's log.
+    pub inbound_request_id: Option<&'a str>,
     /// The request's method; any other than the standard ones is `other`.
     pub method: &'a Method,
     /// The matched route's template, or `fallback`.
@@ -39,6 +44,8 @@ struct Line<'a> {
     level: &'static str,
     event: &'static str,
     request_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inbound_request_id: Option<&'a str>,
     method: &'static str,
     route: &'a str,
     status: u16,
@@ -60,6 +67,7 @@ pub fn request<H: Ambient + ?Sized>(host: &H, outcome: &RequestOutcome<'_>) {
         },
         event: "request",
         request_id: outcome.request_id,
+        inbound_request_id: outcome.inbound_request_id,
         method: method_name(outcome.method),
         route: outcome.route,
         status: outcome.status,

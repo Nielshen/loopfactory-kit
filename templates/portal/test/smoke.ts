@@ -118,6 +118,48 @@ check(
   `${big.status}`,
 );
 
+/**
+ * The same body streamed, without `Content-Length` (Bun sends it chunked):
+ * the component stops reading at the cap and answers 413 all the same.
+ */
+function streamedBody(bytes: number): ReadableStream<Uint8Array> {
+  const chunk = new Uint8Array(8 * 1024).fill(0x78);
+  let sent = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent >= bytes) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(chunk);
+      sent += chunk.length;
+    },
+  });
+}
+let streamedStatus = 'no answer';
+let streamedBodyJson: Envelope = null;
+let streamedCsp = '';
+try {
+  const streamed = await fetch(`${appUrl}/api/v1/chat`, {
+    method: 'POST',
+    body: streamedBody(70 * 1024),
+    duplex: 'half',
+  } as RequestInit);
+  streamedStatus = `${streamed.status}`;
+  streamedCsp = streamed.headers.get('content-security-policy') ?? '';
+  streamedBodyJson = (await streamed.json().catch(() => null)) as Envelope;
+} catch (error) {
+  streamedStatus = `error: ${error}`;
+}
+check(
+  'an oversized streamed body without Content-Length is refused, with the envelope',
+  streamedStatus === '413' &&
+    streamedBodyJson?.error?.code === 'invalid' &&
+    typeof streamedBodyJson.error.requestId === 'string' &&
+    streamedCsp.startsWith("default-src 'none'"),
+  `${streamedStatus} ${JSON.stringify(streamedBodyJson)}`,
+);
+
 if (failures > 0) {
   console.error(`${failures} smoke check(s) failed`);
   process.exit(1);

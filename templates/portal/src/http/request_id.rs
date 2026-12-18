@@ -1,15 +1,27 @@
-//! The request id: the Gateway's when it has the expected form, else a new
-//! UUID v7. It goes on the response (`Lf-Request-Id`), into the error
-//! envelope, into the log line, and later onto every bus call.
+//! The request id: always a new UUID v7 of the portal's own. It goes on the
+//! response (`Lf-Request-Id`), into the error envelope, into the log line,
+//! and later onto every bus call.
+//!
+//! An inbound `X-Request-Id` is never adopted: a client can set it, so it
+//! could pick or replay another request's id and blur the log. When it is
+//! a UUID, the log line carries it as `inboundRequestId`, next to the
+//! portal's own, to join the line with the Gateway's access log. Adopting
+//! it would be safe only behind a Gateway that overwrites the header on
+//! every edge request (Envoy: `preserve_external_request_id: false`); that
+//! needs a setting saying so, and none exists.
+//!
+//! Without secure randomness there is no id: the frame answers 500 with
+//! [`RequestId::NONE`].
 
 use std::fmt::Write as _;
 
 use axum::http::HeaderMap;
 
 use crate::Ambient;
+use crate::ambient::NoRandomness;
 
-/// The header the Gateway sets.
-pub const UPSTREAM_HEADER: &str = "x-request-id";
+/// The header a client or the Gateway may set; logged, never adopted.
+pub const INBOUND_HEADER: &str = "x-request-id";
 /// The header the portal answers with.
 pub const RESPONSE_HEADER: &str = "lf-request-id";
 
@@ -19,29 +31,36 @@ pub const RESPONSE_HEADER: &str = "lf-request-id";
 pub struct RequestId(String);
 
 impl RequestId {
-    /// The Gateway's id if it is a UUID, else a new UUID v7.
-    pub fn for_request<H: Ambient + ?Sized>(headers: &HeaderMap, host: &H) -> Self {
-        headers
-            .get(UPSTREAM_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| is_uuid(value))
-            .map_or_else(
-                || Self::new_v7(host),
-                |value| Self(value.to_ascii_lowercase()),
-            )
-    }
+    /// The nil UUID: the id of a request the host had no randomness for.
+    /// Never a real request's id, so it cannot be mistaken for one.
+    pub const NONE: &'static str = "00000000-0000-0000-0000-000000000000";
 
     /// A new UUID v7: the wall clock's milliseconds, then random bits.
-    pub fn new_v7<H: Ambient + ?Sized>(host: &H) -> Self {
+    pub fn new_v7<H: Ambient + ?Sized>(host: &H) -> Result<Self, NoRandomness> {
         let mut random = [0u8; 10];
-        host.fill_random(&mut random);
-        Self(uuid_v7(host.now_unix_ms(), random))
+        host.fill_random(&mut random)?;
+        Ok(Self(uuid_v7(host.now_unix_ms(), random)))
+    }
+
+    /// The id of a request that could not get one: [`Self::NONE`].
+    pub fn none() -> Self {
+        Self(Self::NONE.to_string())
     }
 
     /// The id as text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The inbound `X-Request-Id` in lower case, if it is a UUID; for the log
+/// only.
+pub fn inbound(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(INBOUND_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| is_uuid(value))
+        .map(str::to_ascii_lowercase)
 }
 
 /// RFC 9562's layout: 48 bits of Unix milliseconds, the version 7, 12

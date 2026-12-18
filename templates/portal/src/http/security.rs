@@ -15,6 +15,7 @@ use axum::http::header::CONTENT_SECURITY_POLICY;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::Ambient;
+use crate::ambient::NoRandomness;
 
 /// What `index.html` holds where the nonce goes.
 pub const NONCE_PLACEHOLDER: &str = "__LF_STYLE_NONCE__";
@@ -38,15 +39,15 @@ pub const FIXED_HEADERS: [(&str, &str); 6] = [
 pub struct StyleNonce(String);
 
 impl StyleNonce {
-    /// A new nonce from the host's secure randomness.
-    pub fn generate<H: Ambient + ?Sized>(host: &H) -> Self {
+    /// A new nonce from the host's secure randomness, or none at all.
+    pub fn generate<H: Ambient + ?Sized>(host: &H) -> Result<Self, NoRandomness> {
         let mut bytes = [0u8; 16];
-        host.fill_random(&mut bytes);
+        host.fill_random(&mut bytes)?;
         let mut hex = String::with_capacity(32);
         for byte in bytes {
             let _ = write!(hex, "{byte:02x}");
         }
-        Self(hex)
+        Ok(Self(hex))
     }
 
     /// The nonce as text.
@@ -59,19 +60,20 @@ impl StyleNonce {
 /// portal's own origin only; images also as `data:` URLs, which Vite
 /// inlines for small files; Trusted Types required for script sinks. A
 /// portal that uploads straight to an object store adds the store's
-/// origin to `connect-src` here.
-pub fn content_security_policy(nonce: &StyleNonce) -> String {
+/// origin to `connect-src` here. Without a nonce (the host had no
+/// randomness, and the answer is an error) `style-src` is `'self'` only.
+pub fn content_security_policy(nonce: Option<&StyleNonce>) -> String {
+    let nonce = nonce.map_or_else(String::new, |nonce| format!(" 'nonce-{}'", nonce.as_str()));
     format!(
-        "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{}'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'{nonce}; \
          img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
          base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; \
-         require-trusted-types-for 'script'; trusted-types default",
-        nonce.as_str()
+         require-trusted-types-for 'script'; trusted-types default"
     )
 }
 
 /// Sets every security header, replacing what a handler set.
-pub fn apply(headers: &mut HeaderMap, nonce: &StyleNonce) {
+pub fn apply(headers: &mut HeaderMap, nonce: Option<&StyleNonce>) {
     if let Ok(csp) = HeaderValue::from_str(&content_security_policy(nonce)) {
         headers.insert(CONTENT_SECURITY_POLICY, csp);
     }

@@ -43,18 +43,17 @@ test('AC-1: the sign-in lands on the path asked for, holds one HttpOnly __Host- 
     expect(entry, 'no token in storage').not.toMatch(/token|bearer/i);
   }
 
-  // Sign out as the console's client does (api/cache.ts `logout`), then the
-  // provider's end-session page. The console offers no sign-out of its
-  // own yet: a journey through the account menu waits for one.
-  const out = await page.evaluate(async () => {
-    const response = await fetch('/auth/logout', { method: 'POST', headers: { 'x-lf-csrf': '1', 'content-type': 'application/json', accept: 'application/json' }, credentials: 'same-origin' });
-    return { status: response.status, body: (await response.json()) as { endSessionUrl?: string } };
-  });
-  expect(out.status).toBe(200);
-  expect(out.body.endSessionUrl).toBe(`${login}/logout`);
-  expect((await context.cookies(app.origin)).filter((c) => c.domain === app.hostname)).toEqual([]);
-  await page.goto(out.body.endSessionUrl ?? '');
+  // Sign out through the account menu: the console posts /auth/logout and
+  // goes on to the provider's end-session page.
+  await page.getByRole('button', { name: /^Konto: / }).click();
+  await expect(page.getByRole('menuitem', { name: 'Abmelden' })).toBeVisible();
+  const loggedOut = page.waitForResponse((response) => new URL(response.url()).pathname === '/auth/logout' && response.request().method() === 'POST');
+  await page.getByRole('menuitem', { name: 'Abmelden' }).click();
+  const out = await loggedOut;
+  expect(out.status()).toBe(200);
+  await page.waitForURL(`${login}/logout`);
   await expect(page.getByRole('heading', { level: 1, name: 'Abgemeldet' })).toBeVisible();
+  expect((await context.cookies(app.origin)).filter((c) => c.domain === app.hostname)).toEqual([]);
   // The handle is dead at identity, not only gone from the browser.
   const after = await page.request.get(`${app.origin}/api/v1/session`, {
     headers: { 'sec-fetch-site': 'same-origin', cookie: `${session?.name}=${handle}` },

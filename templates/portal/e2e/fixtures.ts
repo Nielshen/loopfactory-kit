@@ -63,19 +63,10 @@ async function freshState(): Promise<void> {
 /**
  * Faults the journeys found in screens that another task owns, let through
  * until it fixes them; each one stays visible as `excused` in
- * artifacts/verify/summary.json. Remove an entry with its fix.
+ * artifacts/verify/summary.json. Remove an entry with its fix. Empty: the
+ * Label in Name findings of K11 are fixed in the shell and the screens.
  */
-const KNOWN: { kind: FindingKind; pattern: RegExp; why: string }[] = [
-  {
-    // axe's label-content-name-mismatch, WCAG 2.5.3 Label in Name: the
-    // visible text is not part of the accessible name, so a speech user
-    // who says what they see is not understood.
-    kind: 'axe',
-    // Only on the elements named below: a new one still fails.
-    pattern: /: label-content-name-mismatch \(serious\) at (?:(?:#radix-_r_\w+_|\.max-sm\\:rounded-full|\.jump|a\[aria-label="Offen in allen Projekten: \d+"\])(?:, |$))+$/,
-    why: 'Label in Name (WCAG 2.5.3): the account button shows initials, "Gehe zu" shows other text, "Kanal wählen" shows the channel, Offen in the phone bar and in a channel shows a count; to be fixed in the shell and the screens, then removed here',
-  },
-];
+const KNOWN: { kind: FindingKind; pattern: RegExp; why: string }[] = [];
 
 export { expect };
 export type { Finding, FindingKind } from './guard.ts';

@@ -211,15 +211,17 @@ export const de = {
       notSent: (why: string) => `Nicht gesendet · ${why}`,
       resend: 'Erneut senden',
       discard: 'Verwerfen',
+      reply: 'Antworten',
+      replyTo: (name: string) => `an ${name} im Thread`,
     },
     sidebar: {
       waiting: 'wartet auf dich',
       waitingTitle: 'Wartet auf dich',
       find: 'Kanal suchen',
       general: 'Kanäle',
-      pick: 'Kanal wählen',
+      pick: (now: string) => `${now}: Kanal wählen`,
       channel: 'Kanal',
-      offenAll: (n: number) => `Offen in allen Projekten: ${n}`,
+      offenAll: (n: number) => `Offen ${n} in allen Projekten`,
     },
     start: {
       title: 'Chat',
@@ -293,7 +295,8 @@ export const de = {
     skip: 'Zum Inhalt springen',
   },
   account: {
-    label: (name: string) => `Konto: ${name}`,
+    // The initials the button shows, outside brackets: axe's Label in Name check skips a bracketed part.
+    label: (name: string, initials: string) => `Konto: ${name}, Kürzel ${initials}`,
     signedIn: 'Angemeldet als',
     organisation: 'Organisation',
     role: 'Rolle',
@@ -302,5 +305,9 @@ export const de = {
     keyboard: 'Tastatur',
     singleKeys: 'Einzeltasten-Kürzel',
     allKeys: 'Alle Tastenkürzel',
+    signOut: 'Abmelden',
+    signOutFailed: (why: string) => `Nicht abgemeldet · ${why}`,
+    signOutAgain: 'Erneut abmelden',
+    dismiss: 'Ausblenden',
   },
 } as const;

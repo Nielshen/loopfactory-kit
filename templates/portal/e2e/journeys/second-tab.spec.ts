@@ -23,9 +23,10 @@ test('Journey: a second tab sees a colleague’s message within the poll interva
   await reader.evaluate(() => window.scrollTo(0, 0));
   await expect.poll(() => reader.evaluate(() => window.scrollY)).toBe(0);
 
-  // The colleague, in a browser of their own.
+  // The colleague, in a browser of their own, under the same guard.
   const colleague = await browser.newContext({ ...(baseURL === undefined ? {} : { baseURL }), ignoreHTTPSErrors: true });
   try {
+    await guard.watch(colleague);
     const theirs = await colleague.newPage();
     await signIn(theirs, { scenario: 'demo', account: /^Jonas Falk/ });
     const text = unique('Neu von Jonas');
@@ -44,12 +45,7 @@ test('Journey: a second tab sees a colleague’s message within the poll interva
       const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
       return hit === null || el.contains(hit) ? null : (hit.closest('[aria-label]')?.getAttribute('aria-label') ?? hit.tagName);
     });
-    if (width(testInfo) === 'phone') {
-      // Known defect, found here: on a phone the pill sits under the fixed
-      // bottom bar (Schnellnavigation, z-30), which takes the tap. A fix in
-      // screens/chat/channel.tsx turns this red: then drop the test.fail.
-      test.fail(true, 'the pill sits under the phone bar; to be fixed in screens/chat/channel.tsx');
-    }
+    // On a phone the fixed bottom bar (Schnellnavigation) took it once.
     expect(covered, 'what covers the pill').toBeNull();
     await (width(testInfo) === 'phone' ? pill.tap() : pill.click());
     await expect(said(reader, 'plattform', text)).toBeInViewport();

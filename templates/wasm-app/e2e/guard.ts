@@ -15,7 +15,8 @@ import { test as base, expect, type BrowserContext, type Page } from '@playwrigh
  *   a hosted login page.
  *
  * The guard watches the whole browser context, so a second tab is guarded
- * too. A test that expects findings takes them with `guard.take()`; one
+ * too; a browser context of the test's own, such as a colleague's, is
+ * guarded after `guard.watch(context)`. A test that expects findings takes them with `guard.take()`; one
  * that expects a console error, such as the 401 before a sign-in, names it
  * with `guard.allow()`. What `allow` lets through is not lost: it is
  * attached to the test as `excused.json` and lands in the summary.
@@ -39,7 +40,15 @@ export class Guard {
   /** The findings `allow` let through, each with its reason. */
   readonly excused: (Finding & { why: string })[] = [];
 
-  constructor(private readonly page: Page) {}
+  constructor(
+    private readonly page: Page,
+    private readonly allowedOrigin: (url: string) => boolean = () => false,
+  ) {}
+
+  /** Guards `context` too: a browser context the test made itself. */
+  async watch(context: BrowserContext): Promise<void> {
+    await watch(context, this, this.allowedOrigin);
+  }
 
   record(finding: Finding): void {
     const allowed = this.allowed.find((a) => a.kind === finding.kind && a.pattern.test(finding.detail));
@@ -118,9 +127,9 @@ export const test = base.extend<{ guard: Guard; allowedOrigins: string[] }>({
     async ({ page, context, baseURL, browser, allowedOrigins }, use, testInfo) => {
       const app = new URL(baseURL ?? 'http://127.0.0.1:8000').origin;
       const origins = new Set([app, app.replace(/^http/, 'ws'), ...allowedOrigins.map((o) => new URL(o).origin)]);
-      const guard = new Guard(page);
+      const guard = new Guard(page, (url) => origins.has(new URL(url).origin));
       testInfo.annotations.push({ type: 'browser', description: `${browser.browserType().name()} ${browser.version()}` });
-      await watch(context, guard, (url) => origins.has(new URL(url).origin));
+      await guard.watch(context);
 
       await use(guard);
 

@@ -85,6 +85,8 @@ export const deLazy = {
     placeholder: 'Projekt, Kanal oder Tab',
     close: 'Schließen',
     closeTitle: 'Schließen (Esc)',
+    // Holds the "Esc" the button shows, outside brackets (WCAG 2.5.3 Label in Name).
+    closeName: 'Schließen mit Esc',
     esc: 'Esc',
     targets: 'Ziele',
     nothing: (query: string) => `Nichts gefunden für „${query}“.`,

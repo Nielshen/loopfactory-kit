@@ -241,7 +241,8 @@ export function Palette({ session, onChoose, onClose }: PaletteProps) {
         <button
           type="button"
           onClick={onClose}
-          aria-label={t('palette.close')}
+          // The name holds what the button shows, "Esc" (WCAG 2.5.3 Label in Name).
+          aria-label={t('palette.closeName')}
           title={t('palette.closeTitle')}
           className="key-cap cursor-pointer border-0 max-sm:size-10 max-sm:rounded-full max-sm:bg-transparent max-sm:shadow-none"
         >

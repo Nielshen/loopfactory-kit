@@ -120,7 +120,8 @@ describe('Channel', () => {
   test('a message that reached the component without an answer is not stored twice when sent again', async () => {
     const user = userEvent.setup();
     const keys: string[] = [];
-    const reads: string[] = [];
+    // The reads that got their answer: a read sent is not yet a read shown.
+    const answered: string[] = [];
     // The answers to the sends are lost, and the line is down for the reads.
     let loseAnswers = false;
     let lineDown = false;
@@ -131,8 +132,10 @@ describe('Channel', () => {
           // The reload after a write without an answer fails too, until the
           // line is back: it must not show the message before the retry.
           if (lineDown && init.method === 'GET') throw new TypeError('network down');
-          if (init.method === 'GET') reads.push(url);
-          return fetch(url, init);
+          if (init.method !== 'GET') return fetch(url, init);
+          const response = await fetch(url, init);
+          answered.push(url);
+          return response;
         }
         keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '');
         const response = await fetch(url, init);
@@ -158,10 +161,13 @@ describe('Channel', () => {
     await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/) === null).toBe(true));
     // The line is back: the channel read from the component shows it once.
     lineDown = false;
-    const before = reads.length;
+    const before = answered.length;
     act(() => runtime.cache.invalidate('/api/v1/chat/channels/lager/messages'));
-    await waitFor(() => expect(reads.length).toBeGreaterThan(before));
-    await waitFor(() => expect(screen.queryAllByText('Einmal, bitte.').length).toBe(1));
+    await waitFor(() => expect(answered.length).toBeGreaterThan(before));
+    // Rendered from that read, not from the outbox: the row has its time,
+    // not "gesendet", which only the outbox says.
+    const rows = () => screen.queryAllByText('Einmal, bitte.').map((text) => text.closest('li')?.textContent ?? '');
+    await waitFor(() => expect(rows().length === 1 && !rows()[0]?.includes('gesendet')).toBe(true));
   }, 20_000);
 
   test('an unknown channel says so', async () => {
@@ -283,6 +289,22 @@ describe('Channel, sending', () => {
     await waitFor(() => expect(held.bodies).toHaveLength(1));
     expect(held.bodies[0]).toEqual({ text: 'rj – passt.', replyTo: expect.any(String) });
     expect(await screen.findByText('rj – passt.')).toBeTruthy();
+  });
+
+  test('Antworten, by mouse or touch, answers a message in its thread as r does', async () => {
+    const user = userEvent.setup();
+    const held = heldSends();
+    held.release();
+    renderConsole('/chat/mara-b2b', { wrap: held.wrap });
+    await screen.findByText('Wo ist das Limit für Freigaben definiert?');
+    const row = document.getElementById('msg-m-mara-b2b-5') as HTMLElement;
+    // The name starts with what it shows, and says whom it answers.
+    await user.click(within(row).getByRole('button', { name: 'Antworten an Lea Kranz im Thread' }));
+    const field = await screen.findByRole('textbox', { name: 'Antwort an Lea Kranz im Thread' });
+    expect(document.activeElement).toBe(field);
+    await user.type(field, 'Per Klick.{Enter}');
+    await waitFor(() => expect(held.bodies).toHaveLength(1));
+    expect(held.bodies[0]).toEqual({ text: 'Per Klick.', replyTo: 'm-mara-b2b-5' });
   });
 });
 

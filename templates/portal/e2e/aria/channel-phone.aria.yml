@@ -6,11 +6,11 @@
     - /url: /
     - text: ""
   - button "Gehe zu …"
-  - 'button "Konto: Mara Lindqvist"': ML
+  - 'button "Konto: Mara Lindqvist, Kürzel ML"': ML
 - main:
   - status
-  - button "Kanal wählen": "# lager"
-  - 'link "Offen in allen Projekten: 3"':
+  - 'button "# lager: Kanal wählen"': "# lager"
+  - link "Offen 3 in allen Projekten":
     - /url: /chat/offen
     - text: Offen 3
   - region "# lager":

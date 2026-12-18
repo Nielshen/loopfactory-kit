@@ -27,6 +27,16 @@ test('AC-11: messages and thread replies in a project channel and #plattform; an
   testInfo.annotations.push({ type: 'second tab', description: `the message showed after ${Date.now() - sentAt} ms` });
   await other.close();
 
+  // A thread reply by touch or mouse: Antworten on the message does what r does.
+  await press(said(page, 'plattform', seen).getByRole('button', { name: 'Antworten an Mara Lindqvist im Thread' }));
+  const reply = page.getByRole('textbox', { name: /^Antwort an Mara Lindqvist/ });
+  await expect(reply).toBeFocused();
+  const tapped = unique('Per Tipp');
+  await reply.fill(tapped);
+  await reply.press('Enter');
+  await expect(said(page, 'plattform', tapped)).toContainText('↪ Antwort an Mara Lindqvist');
+  await expect(said(page, 'plattform', seen)).toContainText('1 Antwort');
+
   // A send whose answers are lost: the component stores it, the browser
   // never hears back, on the client's own retries too; and the line is
   // down for the channel's reads, or the reload after the failed send

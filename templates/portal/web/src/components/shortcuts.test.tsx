@@ -49,7 +49,7 @@ describe('The shortcut overview', () => {
   test('opens from the account menu too', async () => {
     const user = userEvent.setup();
     renderConsole('/chat');
-    await user.click(await screen.findByRole('button', { name: 'Konto: Mara Lindqvist' }));
+    await user.click(await screen.findByRole('button', { name: 'Konto: Mara Lindqvist, Kürzel ML' }));
     await user.click(await screen.findByRole('menuitem', { name: /Alle Tastenkürzel/ }));
     expect(await overview()).toBeTruthy();
   });
@@ -70,7 +70,7 @@ describe('Single keys', () => {
   test('switch off in the account menu, remembered; ⌘K still works', async () => {
     const user = userEvent.setup();
     const view = renderConsole('/chat');
-    await user.click(await screen.findByRole('button', { name: 'Konto: Mara Lindqvist' }));
+    await user.click(await screen.findByRole('button', { name: 'Konto: Mara Lindqvist, Kürzel ML' }));
     const toggle = await screen.findByRole('menuitemcheckbox', { name: 'Einzeltasten-Kürzel' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     await user.click(toggle);

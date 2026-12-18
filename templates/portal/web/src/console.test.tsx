@@ -187,7 +187,7 @@ describe('The shell', () => {
         '  - link "Projekte" [current=page]',
         '  - button "Gehe zu …"',
         '  - button "Verwaltung" [expanded=false]',
-        '  - button "Konto: Mara Lindqvist" [expanded=false]',
+        '  - button "Konto: Mara Lindqvist, Kürzel ML" [expanded=false]',
         '- screen',
       ].join('\n'),
     );

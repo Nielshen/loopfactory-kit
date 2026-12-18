@@ -5,6 +5,7 @@ import type { Session } from '@/api/gen';
 import { BottomBar } from '@/components/bottom-bar';
 import { Nav, useMineCount } from '@/components/nav';
 import { ShortcutsProvider, useShortcut } from '@/components/shortcuts';
+import { SignOutLine } from '@/components/sign-out';
 import { ExpiredDialog } from '@/components/state/expired';
 import { NewBuildLine } from '@/components/state/new-build';
 import { OfflineLine } from '@/components/state/offline';
@@ -218,6 +219,7 @@ function StatusLines() {
     <div role="status">
       <OfflineLine />
       <NewBuildLine />
+      <SignOutLine />
     </div>
   );
 }

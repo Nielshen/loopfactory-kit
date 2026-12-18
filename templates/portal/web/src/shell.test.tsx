@@ -15,7 +15,7 @@ const topLinks = async () => {
 };
 
 /** Waits until the session is there, so a missing element means hidden, not still loading. */
-const signedIn = async (name: string) => screen.findByRole('button', { name: `Konto: ${name}` });
+const signedIn = async (name: string) => screen.findByRole('button', { name: new RegExp(`^Konto: ${name}, Kürzel `) });
 
 const as = (user: DemoUser) => ({ overrides: demoAccount(user) });
 
@@ -108,7 +108,7 @@ describe('The session in another tab', () => {
 
     window.dispatchEvent(new Event('focus'));
     await waitFor(() => expect(reads.filter((url) => url === '/api/v1/session')).toHaveLength(2));
-    expect(screen.getByRole('button', { name: 'Konto: Mara Lindqvist' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Konto: Mara Lindqvist, Kürzel ML' })).toBeTruthy();
 
     user = 'lea';
     window.dispatchEvent(new Event('focus'));
@@ -125,6 +125,7 @@ describe('Roles, from the session', () => {
     expect(await screen.findByText('Nur lesen: deine Rolle schreibt nicht in Kanäle.')).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /Nachricht an/ })).toBeNull();
     expect(await screen.findByText('Wo ist das Limit für Freigaben definiert?')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /^Antworten/ })).toHaveLength(0);
   });
 
   test('a customer gets no platform: the component leaves it out of the projects', async () => {

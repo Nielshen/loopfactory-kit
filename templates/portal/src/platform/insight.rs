@@ -201,6 +201,10 @@ impl Check for Alerts {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the variants serialise to the protocol's task kinds, `secret-rotation-due` and the others"
+)]
 pub enum TaskKind {
     SecretRotationDue,
     SecretRotationOverdue,
@@ -229,7 +233,7 @@ impl Check for Task {
     fn check(&self) -> Result<(), Problem> {
         self.link
             .as_ref()
-            .map_or(Ok(()), |link| link.check())
+            .map_or(Ok(()), Check::check)
             .map_err(|p| Problem(format!("link.{}", p.0)))
     }
 }

@@ -258,7 +258,7 @@ impl Check for Notice {
     fn check(&self) -> Result<(), Problem> {
         self.link
             .as_ref()
-            .map_or(Ok(()), |link| link.check())
+            .map_or(Ok(()), Check::check)
             .map_err(|p| Problem(format!("link.{}", p.0)))
     }
 }

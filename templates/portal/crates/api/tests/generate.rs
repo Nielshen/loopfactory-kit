@@ -22,6 +22,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -94,8 +95,8 @@ fn read_tree(dir: &Path) -> BTreeMap<String, String> {
             let entry = entry.unwrap();
             assert!(
                 entry.file_type().unwrap().is_file(),
-                "{:?} is not a file",
-                entry.path()
+                "{} is not a file",
+                entry.path().display()
             );
             let name = entry.file_name().into_string().unwrap();
             (name, fs::read_to_string(entry.path()).unwrap())
@@ -112,7 +113,9 @@ fn fresh() -> BTreeMap<String, String> {
         std::process::id(),
         RUN.fetch_add(1, Ordering::Relaxed)
     ));
-    let _ = fs::remove_dir_all(&dir);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).unwrap();
+    }
     fs::create_dir_all(&dir).unwrap();
     let cfg = Config::new().with_out_dir(&dir);
     export_all!(&cfg);
@@ -128,13 +131,11 @@ fn fresh() -> BTreeMap<String, String> {
             (name, format!("{HEADER}{body}"))
         })
         .collect();
-    let index = tree
-        .keys()
-        .map(|name| {
-            let ty = name.strip_suffix(".ts").unwrap();
-            format!("export type {{ {ty} }} from \"./{ty}\";\n")
-        })
-        .collect::<String>();
+    let index = tree.keys().fold(String::new(), |mut index, name| {
+        let ty = name.strip_suffix(".ts").unwrap();
+        writeln!(index, "export type {{ {ty} }} from \"./{ty}\";").unwrap();
+        index
+    });
     tree.insert("index.ts".into(), format!("{HEADER}{index}"));
     tree
 }
@@ -144,7 +145,9 @@ fn the_committed_typescript_matches_the_types() {
     let fresh = fresh();
     let committed = read_tree(&gen_dir());
     if writing() {
-        let _ = fs::remove_dir_all(gen_dir());
+        if gen_dir().exists() {
+            fs::remove_dir_all(gen_dir()).unwrap();
+        }
         fs::create_dir_all(gen_dir()).unwrap();
         for (name, text) in &fresh {
             fs::write(gen_dir().join(name), text).unwrap();
@@ -353,7 +356,7 @@ fn unions_are_internally_tagged() {
 fn sources() -> BTreeMap<String, String> {
     read_tree(&crate_dir().join("src"))
         .into_iter()
-        .filter(|(name, _)| name.ends_with(".rs"))
+        .filter(|(name, _)| Path::new(name).extension().is_some_and(|ext| ext == "rs"))
         .collect()
 }
 

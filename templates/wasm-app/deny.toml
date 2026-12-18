@@ -1,0 +1,69 @@
+# The product's own lists are marked; the rest is the harness's.
+
+[graph]
+targets = [
+  "wasm32-wasip2",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+]
+
+[advisories]
+# product: the git mirror of the RustSec advisory database, for offline runs
+# db-urls = ["https://git.mirror.example/rustsec/advisory-db"]
+yanked = "deny"
+unmaintained = "workspace"
+unsound = "all"
+maximum-db-staleness = "P7D"
+ignore = []
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "allow"
+private = { ignore = true }
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = false
+# product: crates it never takes, { crate = "name", reason = "..." }
+deny = []
+# product: accepted duplicates, { crate = "name@version", reason = "..." }
+skip = [
+  { crate = "syn@2.0.119", reason = "serde_derive 1.0.230 is on syn 3; wit-bindgen's macros are still on syn 2. Proc macros: build time only, never in the component" },
+]
+
+[bans.build]
+executables = "deny"
+interpreted = "deny"
+# product: the crates whose build script may run, e.g. { crate = "proc-macro2" }.
+# Empty means none; an absent list would allow every build script. Proc macros
+# are not listed here: executables and interpreted cover them.
+allow-build-scripts = [
+  { crate = "anyhow" },
+  { crate = "prettyplease" },
+  { crate = "proc-macro2" },
+  { crate = "quote" },
+  { crate = "serde" },
+  { crate = "serde_core" },
+  { crate = "serde_json" },
+  { crate = "wit-bindgen" },
+  { crate = "wit-bindgen-rust" },
+  { crate = "wit-bindgen-rust-macro" },
+  { crate = "zmij" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

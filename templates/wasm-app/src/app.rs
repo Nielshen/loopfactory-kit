@@ -53,7 +53,7 @@ async fn api<H: Host>(host: &H, req: Request) -> Response {
             write_note(&host.kv(NOTES_BUCKET), id, &req.body, Write::Create).await
         }
         (Method::Post, ["api", "greet"]) => greet(host.bus(), &req.body).await,
-        (_, ["api", "hello"] | ["api", "notes", _] | ["api", "greet"]) => {
+        (_, ["api", "hello" | "greet"] | ["api", "notes", _]) => {
             Response::error(405, "method", "method not allowed")
         }
         _ => Response::error(404, "not-found", "no such route"),
@@ -114,19 +114,20 @@ async fn get_note(kv: &impl Kv, id: &str) -> Response {
         );
     }
     match kv.get(&note_key(id)).await {
-        Ok(Some(bytes)) => match serde_json::from_slice::<Note>(&bytes) {
-            Ok(note) => Response::json(
-                200,
-                &StoredNote {
-                    id,
-                    text: note.text,
-                },
-            ),
-            Err(_) => {
-                eprintln!("notes: stored value of {id} is not a note");
+        Ok(Some(bytes)) => {
+            if let Ok(note) = serde_json::from_slice::<Note>(&bytes) {
+                Response::json(
+                    200,
+                    &StoredNote {
+                        id,
+                        text: note.text,
+                    },
+                )
+            } else {
+                log(&format!("notes: stored value of {id} is not a note"));
                 Response::error(500, "internal", "internal error")
             }
-        },
+        }
         Ok(None) => Response::error(404, "not-found", "no such note"),
         Err(e) => unavailable("notes", &e),
     }
@@ -196,20 +197,30 @@ async fn greet(bus: &impl Bus, body: &[u8]) -> Response {
         return Response::error(500, "internal", "internal error");
     };
     match bus.request(GREETER_SUBJECT, payload, GREET_TIMEOUT).await {
-        Ok(reply) => match serde_json::from_slice::<serde_json::Value>(&reply) {
-            Ok(reply) => Response::json(200, &GreetResponse { reply }),
-            Err(_) => {
-                eprintln!("greet: the greeter answered with something other than JSON");
+        Ok(reply) => {
+            if let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&reply) {
+                Response::json(200, &GreetResponse { reply })
+            } else {
+                log("greet: the greeter answered with something other than JSON");
                 Response::error(502, "upstream", "the greeter answered badly")
             }
-        },
+        }
         Err(e) => unavailable("greet", &e),
     }
 }
 
+/// The one log function: a line on stderr, which is the host's log.
+#[expect(
+    clippy::print_stderr,
+    reason = "the app's one log function: a component's stderr is the host's log"
+)]
+fn log(line: &str) {
+    eprintln!("{line}");
+}
+
 /// Logs the details and answers without them.
 fn unavailable(what: &str, error: &KitError) -> Response {
-    eprintln!("{what}: {error}");
+    log(&format!("{what}: {error}"));
     match error {
         KitError::Timeout => Response::error(504, "timeout", "a dependency did not answer in time"),
         KitError::NoResponders | KitError::Unavailable(_) => {

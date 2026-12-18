@@ -1,7 +1,7 @@
 //! Sign-in and sign-out: the component carries ids between the browser's
-//! cookies and the `identity` capability, which does the OpenID Connect
-//! flow (state, nonce, PKCE, the `redirect_uri` from platform config) and
-//! is the authority on the session.
+//! cookies and the `identity` capability, which runs the OIDC flow with
+//! the provider (state, nonce, PKCE, the `redirect_uri` from platform
+//! config) and is the authority on the session.
 //!
 //! | Route | Does | Answers |
 //! |---|---|---|

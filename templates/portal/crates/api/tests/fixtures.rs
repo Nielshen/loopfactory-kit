@@ -82,35 +82,35 @@ const FIXTURES: &[(&str, Check)] = &[
     ("glance.json", |n| drop(round_trip::<Glance>(n))),
     ("offen.json", |n| drop(round_trip::<OffenPage>(n))),
     ("offen.action.request.json", |n| {
-        valid(round_trip::<OffenActionRequest>(n), n)
+        valid(round_trip::<OffenActionRequest>(n), n);
     }),
     ("offen.action.json", |n| {
-        drop(round_trip::<OffenActionAccepted>(n))
+        drop(round_trip::<OffenActionAccepted>(n));
     }),
     ("chat.channels.json", |n| drop(round_trip::<ChannelList>(n))),
     ("chat.messages.json", |n| drop(round_trip::<MessagePage>(n))),
     ("chat.send.request.json", |n| {
-        valid(round_trip::<SendMessageRequest>(n), n)
+        valid(round_trip::<SendMessageRequest>(n), n);
     }),
     ("chat.send.json", |n| drop(round_trip::<Message>(n))),
     ("chat.read.request.json", |n| {
-        valid(round_trip::<ReadCursorRequest>(n), n)
+        valid(round_trip::<ReadCursorRequest>(n), n);
     }),
     ("chat.read.json", |n| drop(round_trip::<ReadCursor>(n))),
     ("projects.json", |n| drop(round_trip::<ProjectList>(n))),
     ("project.json", |n| drop(round_trip::<Project>(n))),
     ("monitoring.json", |n| drop(round_trip::<Monitoring>(n))),
     ("deployments.json", |n| {
-        drop(round_trip::<DeploymentPage>(n))
+        drop(round_trip::<DeploymentPage>(n));
     }),
     ("intents.create.request.json", |n| {
-        valid(round_trip::<IntentCreateRequest>(n), n)
+        valid(round_trip::<IntentCreateRequest>(n), n);
     }),
     ("intents.create.json", |n| {
-        drop(round_trip::<IntentCreated>(n))
+        drop(round_trip::<IntentCreated>(n));
     }),
     ("intents.status.json", |n| {
-        drop(round_trip::<IntentStatus>(n))
+        drop(round_trip::<IntentStatus>(n));
     }),
     ("error.json", |n| drop(round_trip::<ErrorEnvelope>(n))),
     ("auth.logout.json", |n| drop(round_trip::<LogoutAnswer>(n))),
@@ -330,23 +330,23 @@ fn parses<T: DeserializeOwned>(at: &str, value: &Value) -> T {
 #[test]
 fn capability_values_the_component_passes_on_parse_as_api_types() {
     for (at, value) in values("insight/monitoring.json") {
-        let _: Monitoring = parses(&at, &value);
+        parses::<Monitoring>(&at, &value);
     }
     for (at, value) in values("insight/alerts.json") {
-        let _: Vec<Alert> = parses(&at, &value["items"]);
+        parses::<Vec<Alert>>(&at, &value["items"]);
     }
     for (at, value) in values("delivery/deployments.json") {
-        let _: DeploymentPage = parses(&at, &value);
+        parses::<DeploymentPage>(&at, &value);
     }
     for (at, value) in values("delivery/projects.json") {
         for project in value["items"].as_array().unwrap() {
-            let _: Vec<Environment> = parses(&at, &project["environments"]);
-            let _: Health = parses(&at, &project["health"]);
-            let _: ProjectKind = parses(&at, &project["kind"]);
+            parses::<Vec<Environment>>(&at, &project["environments"]);
+            parses::<Health>(&at, &project["health"]);
+            parses::<ProjectKind>(&at, &project["kind"]);
         }
     }
     for (at, value) in values("identity/session.get.json") {
-        let _: Vec<Role> = parses(&at, &value["roles"]);
+        parses::<Vec<Role>>(&at, &value["roles"]);
     }
 }
 
@@ -355,7 +355,7 @@ fn every_task_kind_of_insight_is_an_api_task_kind() {
     let mut seen = 0;
     for (at, value) in values("insight/tasks.json") {
         for task in value["items"].as_array().unwrap() {
-            let _: TaskKind = parses(&at, &task["kind"]);
+            parses::<TaskKind>(&at, &task["kind"]);
             seen += 1;
         }
     }

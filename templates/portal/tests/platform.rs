@@ -763,8 +763,7 @@ fn every_malformed_exchange_is_refused_for_its_reason() {
             let path = problem.split_once(": ").map_or("", |(path, _)| path);
             let expected: Vec<&str> = exchange["expectProblems"]
                 .as_array()
-                .map(|list| list.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+                .map_or_default(|list| list.iter().filter_map(Value::as_str).collect());
             if REFUSED_BY_SHAPE.iter().any(|(id, _)| *id == spec.id()) {
                 assert_eq!(path, "", "{}: {problem}", spec.id());
             } else {
@@ -890,7 +889,7 @@ fn a_call_with_too_little_time_left_is_not_sent() {
     let host = Arc::new(ScenarioHost::new("default"));
     let budget = Budget::handler(0);
     host.clock
-        .advance(HANDLER_BUDGET - MIN_CALL + Duration::from_nanos(1));
+        .advance(HANDLER_BUDGET.checked_sub(MIN_CALL).unwrap() + Duration::from_nanos(1));
     let platform = Platform::new(Arc::clone(&host), caller(Some(ANYONE)), budget);
     assert_eq!(
         block_on(platform.notices(&ReadRequest::default())),

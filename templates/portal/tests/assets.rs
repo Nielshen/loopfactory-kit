@@ -178,11 +178,11 @@ fn head_names_the_encoding_without_a_body() {
     assert_eq!(res.status, 200);
     assert_eq!(res.header("content-encoding"), Some("gzip"));
     assert_eq!(res.header("vary"), Some("accept-encoding"));
-    assert!(res.body.is_empty());
+    assert!(res.body.is_empty(), "{:?}", res.body);
 
     let res = send(Method::HEAD, "/assets/app-abc123.js", None);
     assert_eq!(res.header("content-encoding"), None);
-    assert!(res.body.is_empty());
+    assert!(res.body.is_empty(), "{:?}", res.body);
 }
 
 #[test]
@@ -278,7 +278,9 @@ fn the_embedded_files_are_each_once_compressed_and_identical() {
     for asset in ASSETS {
         assert!(paths.insert(asset.path), "{} twice", asset.path);
         assert!(
-            !asset.path.ends_with(".map") && !asset.path.ends_with(".map.gz"),
+            Path::new(asset.path.strip_suffix(".gz").unwrap_or(asset.path))
+                .extension()
+                .is_none_or(|ext| ext != "map"),
             "{} is a source map",
             asset.path
         );

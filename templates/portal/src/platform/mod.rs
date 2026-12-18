@@ -1,5 +1,5 @@
 //! The platform capabilities `identity`, `delivery` and `insight`, as
-//! clients on the kit's [`Bus`](crate::kit::Bus).
+//! clients on the kit's [`Bus`].
 //!
 //! A handler builds one [`Platform`] per request from the host, the
 //! [`Caller`] and a [`Budget`], and calls it through the traits
@@ -97,13 +97,13 @@ impl Budget {
     }
 
     /// What is left at `now_ns`; zero once it is spent.
-    pub fn remaining(&self, now_ns: u64) -> Duration {
+    pub fn remaining(self, now_ns: u64) -> Duration {
         Duration::from_nanos(self.deadline_ns.saturating_sub(now_ns))
     }
 
     /// The timeout of a call sent at `now_ns`: [`REPLY_WITHIN`], or what is
     /// left if that is less; `None` when less than [`MIN_CALL`] is left.
-    pub fn call_timeout(&self, now_ns: u64) -> Option<Duration> {
+    pub fn call_timeout(self, now_ns: u64) -> Option<Duration> {
         let left = self.remaining(now_ns);
         (left >= MIN_CALL).then(|| left.min(REPLY_WITHIN))
     }
@@ -147,8 +147,11 @@ pub enum PlatformError {
     Malformed(String),
     /// The capability's error envelope.
     Refused {
+        /// The envelope's code.
         code: ErrorCode,
+        /// The envelope's message: for the log, never for the browser.
         message: String,
+        /// When to try again, if the capability said.
         retry_after_ms: Option<u32>,
     },
 }
@@ -168,7 +171,9 @@ impl PlatformError {
     pub fn status(&self) -> u16 {
         match self {
             Self::Malformed(_) => 502,
-            other => other.code().status(),
+            Self::Timeout | Self::Unavailable(_) | Self::Denied(_) | Self::Refused { .. } => {
+                self.code().status()
+            }
         }
     }
 
@@ -220,6 +225,7 @@ pub struct Platform<H> {
 }
 
 impl<H: Host + Clock> Platform<H> {
+    /// The clients for one request of `caller`, within `budget`.
     pub fn new(host: Arc<H>, caller: Caller, budget: Budget) -> Self {
         Self {
             host,

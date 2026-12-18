@@ -4,6 +4,12 @@
 //! environment, intent), the check is the protocol's, so that a value the
 //! portal accepts is one the capability accepts.
 
+#![expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
+
 use std::collections::BTreeMap;
 
 use garde::Error;
@@ -81,8 +87,8 @@ pub(crate) fn id(value: &str, _: &()) -> garde::Result {
     Ok(())
 }
 
-/// Whether `value` is an id by [`id`]'s rule: for an id that comes in a
-/// path segment, such as a project's.
+/// Whether `value` is an id, 1 to 128 of `A-Z a-z 0-9 . _ : -`: for an id
+/// that comes in a path segment, such as a project's.
 pub fn is_id(value: &str) -> bool {
     id(value, &()).is_ok()
 }

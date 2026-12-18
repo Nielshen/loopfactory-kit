@@ -23,6 +23,10 @@
 //!   compiles it.
 
 #![forbid(unsafe_code)]
+#![expect(
+    missing_docs,
+    reason = "wire types: a field or variant is named after its JSON key and has a comment where its name and type do not say it all; ts-rs copies each comment into the generated TypeScript"
+)]
 
 mod auth;
 mod chat;

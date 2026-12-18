@@ -140,7 +140,7 @@ pub struct Monitoring {
 }
 
 /// The named panels; there is no free query. The names are the
-/// protocol's, which are snake_case.
+/// protocol's, which are `snake_case`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]

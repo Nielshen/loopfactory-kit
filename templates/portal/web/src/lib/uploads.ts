@@ -242,6 +242,11 @@ export function lazyEngine(load: () => Promise<TransferEngine>): TransferEngine 
       const w = waiting.get(id);
       if (w === undefined) return engine?.retry(id);
       if (!w.failed) return;
+      if (engine !== null) {
+        // Loaded since, for another send: this one goes now.
+        waiting.delete(id);
+        return engine.send(id, w.file, w.key, w.events);
+      }
       w.failed = false;
       flush();
     },

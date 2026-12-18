@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FetchLike } from '@/dev/fixture-fetch';
 import { a11yViolations, fakeClock, renderConsole, scenario } from '../../../test/render';
@@ -292,6 +292,31 @@ describe('Channel, reading', () => {
       };
     renderConsole('/chat/mara-b2b', { wrap: watch });
     await waitFor(() => expect(reads).toContain('/api/v1/chat/channels/mara-b2b/read {"seq":"120"}'));
+  });
+
+  test('a channel opened in a hidden tab is marked read when the tab comes to the front', async () => {
+    const reads: string[] = [];
+    const watch =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        if (init.method === 'PUT') reads.push(url);
+        return fetch(url, init);
+      };
+    const visibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    let state: DocumentVisibilityState = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    try {
+      renderConsole('/chat/mara-b2b', { wrap: watch });
+      await screen.findByText('Wo ist das Limit für Freigaben definiert?');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(reads).toEqual([]);
+      state = 'visible';
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      await waitFor(() => expect(reads).toEqual(['/api/v1/chat/channels/mara-b2b/read']));
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+      if (visibility === undefined) Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    }
   });
 
   test('a poll brings a new message without moving anything: below the viewport, a pill says so', async () => {

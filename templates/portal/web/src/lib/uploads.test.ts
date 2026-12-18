@@ -255,6 +255,24 @@ describe('the engine loaded on the first upload', () => {
     expect(log.at(-1)).toBe('done a');
   });
 
+  test('a send that failed to load goes on its retry after another send loaded the engine', async () => {
+    const { calls, engine } = recording();
+    let fail = true;
+    const log: string[] = [];
+    const lazy = lazyEngine(async () => {
+      if (fail) throw new Error('chunk gone');
+      return engine;
+    });
+    lazy.send('a', file, 'k-a', events(log, 'a'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fail = false;
+    lazy.send('b', file, 'k-b', events(log, 'b'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    lazy.retry('a');
+    expect(calls).toEqual(['send b k-b', 'send a k-a']);
+    expect(log).toEqual(['failed a Error: chunk gone', 'done b', 'done a']);
+  });
+
   test('a destroy while it loads destroys what loads', async () => {
     const { calls, engine } = recording();
     const lazy = lazyEngine(async () => engine);

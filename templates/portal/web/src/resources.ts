@@ -5,7 +5,7 @@
  * `enabled: false` reads nothing (a feature the session lacks) and stays
  * `loading`.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { keyOf, type Snapshot } from '@/api/cache';
 import { actionKey, type Result } from '@/api/client';
 import type * as A from '@/api/gen';
@@ -91,7 +91,20 @@ export function useOffenAction(): (item: A.BallItem, action: A.OffenAction, choi
 /** Mine first, then others', each oldest first, then by id: the component's order. */
 function offenOrder(a: A.BallItem, b: A.BallItem): number {
   if (a.mine !== b.mine) return a.mine ? -1 : 1;
-  return a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  // As instants: RFC 3339 texts of one instant can differ ("…:00Z", "…:00.000Z").
+  const byTime = (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0);
+  return byTime !== 0 ? byTime : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** Whether the page is visible; changes with `visibilitychange`. */
+function useVisible(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      document.addEventListener('visibilitychange', listener);
+      return () => document.removeEventListener('visibilitychange', listener);
+    },
+    () => document.visibilityState !== 'hidden',
+  );
 }
 
 /**
@@ -131,13 +144,15 @@ export function useChannelSync(channel: A.Channel, page: A.MessagePage | undefin
     if (key !== null) cache.invalidate(key.url);
   }, [cache, channel.id, lastSeq, shown, loaded]);
   const readSeq = channel.readSeq;
+  // Read when it can be seen: a tab that comes back to the front sets the mark then.
+  const visible = useVisible();
   useEffect(() => {
     if (shown === undefined || (readSeq !== undefined && compareSeq(shown, readSeq) <= 0)) return;
-    if (document.visibilityState === 'hidden') return;
+    if (!visible) return;
     void client.request('chat.read', { params: { id: channel.id }, body: { seq: shown } }).then((result) => {
       if (result.ok) cache.invalidate('/api/v1/chat/channels');
     });
-  }, [client, cache, channel.id, shown, readSeq]);
+  }, [client, cache, channel.id, shown, readSeq, visible]);
 }
 
 /** Sends a message to a channel and reloads the channel's messages. */

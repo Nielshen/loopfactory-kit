@@ -20,6 +20,8 @@ export function OpenHere({ items, projectId, projects }: { items: readonly BallI
   const actions = useItemActions(keeper);
   const { mine, others } = split(items, projectId);
   // `r` here is the channel's: it answers the item's message in this channel.
+  // `j` and `k` are the channel's too, for its messages; the strip's rows are
+  // reached by Tab through their buttons, and e, i, 1 … 9 act on the row in focus.
   useTriageKeys(strip, [...mine, ...others], actions, { reply: false });
   if (mine.length + others.length === 0 && !actions.said) return null;
   const label = mine.length > 0 ? `${mine.length} offen hier` : `${others.length} bei anderen`;
@@ -135,9 +137,13 @@ export function Channel({
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [replyTo, setReplyTo] = useState<string | undefined>(undefined);
+  // `r` on an Offen item: once the page is there, answer in the thread of the item's message.
+  const loaded = list !== undefined;
   useEffect(() => {
-    if (reply && highlight !== undefined && !readOnly) setReplyTo(highlight);
-  }, [reply, highlight, readOnly]);
+    if (!reply || highlight === undefined || readOnly || !loaded) return;
+    setReplyTo(list?.find((m) => m.id === highlight)?.replyTo ?? highlight);
+    // Only when the place changes or the page first arrives (`loaded`), not on every poll.
+  }, [reply, highlight, readOnly, loaded]);
   const { fresh, clear } = useFresh(list, me, end);
 
   // The first message after the read mark of the visit's start; fixed once the page is there.

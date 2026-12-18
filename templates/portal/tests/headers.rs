@@ -86,7 +86,7 @@ fn every_response_carries_the_frame_headers() {
         get("/assets/index-abc123.js"),
         get("/favicon.svg"),
         get("/missing.js"),
-        get("/api/v1/session"),
+        get("/api/v1/unrouted"),
         get("/%2e%2e/secret"),
         send(request(Method::POST, "/")),
         send(with_length(oversized, MAX_BODY_BYTES + 1)),
@@ -142,7 +142,7 @@ fn an_inbound_request_id_is_never_adopted() {
         "not-a-uuid",
         "0190a0b1-c2d3-4e4f-8a5b-6c7d8e9f0a1b\",\"x",
     ] {
-        let mut req = request(Method::GET, "/api/v1/session");
+        let mut req = request(Method::GET, "/api/v1/unrouted");
         req.headers_mut()
             .insert("x-request-id", inbound.parse().unwrap());
         let res = send(req);
@@ -198,7 +198,7 @@ fn without_randomness_the_request_fails_closed() {
 
 #[test]
 fn an_error_is_the_envelope_with_the_request_id() {
-    let res = send(from_own_page(request(Method::GET, "/api/v1/session")));
+    let res = send(from_own_page(request(Method::GET, "/api/v1/unrouted")));
     assert_error(&res, 404, "not-found");
     assert_eq!(
         res.json(),

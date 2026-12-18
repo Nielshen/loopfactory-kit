@@ -18,6 +18,9 @@
 
 pub mod csrf;
 pub mod error;
+pub mod etag;
+pub mod page;
+pub mod query;
 pub mod request_id;
 pub mod router;
 pub mod routes;
@@ -41,7 +44,7 @@ use self::static_files::{CACHE_NO_STORE, decode_path, is_api};
 use crate::ambient::NoRandomness;
 use crate::assets::Asset;
 use crate::kit::Host;
-use crate::log::{self, RequestOutcome};
+use crate::log::{self, Op, RequestOutcome};
 use crate::settings::{BUILD, Settings};
 use crate::{Ambient, MAX_BODY_BYTES};
 
@@ -102,7 +105,7 @@ pub async fn handle<H: Host + Ambient>(
         }
     };
 
-    let (code, refused_because) = finish(&mut response, &request_id, nonce.as_ref(), api);
+    let (code, refused_because, op) = finish(&mut response, &request_id, nonce.as_ref(), api);
     cause = cause.or(refused_because);
     if method == Method::HEAD {
         *response.body_mut() = Body::empty();
@@ -122,6 +125,7 @@ pub async fn handle<H: Host + Ambient>(
             duration_ms: host.monotonic_ns().saturating_sub(started) / 1_000_000,
             code,
             cause,
+            op,
         },
     );
     response
@@ -143,13 +147,14 @@ fn body_too_large(request: &Request<Body>) -> bool {
 }
 
 /// Writes the error envelope and the frame's headers; returns the error
-/// code of an error response and the cause its handler named.
+/// code of an error response, the cause its handler named and the
+/// capability op that failed.
 fn finish(
     response: &mut Response<Body>,
     request_id: &RequestId,
     nonce: Option<&StyleNonce>,
     api: bool,
-) -> (Option<ErrorCode>, Option<&'static str>) {
+) -> (Option<ErrorCode>, Option<&'static str>, Option<Op>) {
     let status = response.status();
     let error = match response.extensions_mut().remove::<ApiError>() {
         Some(error) => Some(error),
@@ -179,5 +184,7 @@ fn finish(
     if error.is_some() || (api && !headers.contains_key(CACHE_CONTROL)) {
         headers.insert(CACHE_CONTROL, HeaderValue::from_static(CACHE_NO_STORE));
     }
-    error.map_or((None, None), |error| (Some(error.code()), error.cause()))
+    error.map_or((None, None, None), |error| {
+        (Some(error.code()), error.cause(), error.op())
+    })
 }

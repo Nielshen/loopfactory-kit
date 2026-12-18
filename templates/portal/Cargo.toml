@@ -24,6 +24,7 @@ default-members = [".", "crates/domain", "crates/api"]
 # Crates only from the curated list (curated/README.md), pinned exactly.
 [workspace.dependencies]
 portal-api = { path = "crates/api" }
+portal-domain = { path = "crates/domain" }
 # No default features: they pull in hyper and tokio. `matched-path` names
 # the route template in the log line.
 axum = { version = "=0.8.9", default-features = false, features = ["matched-path"] }
@@ -45,8 +46,10 @@ wit-bindgen = { version = "=0.60.0", features = ["async-spawn"] }
 
 [dependencies]
 portal-api.workspace = true
+portal-domain.workspace = true
 axum.workspace = true
 flate2.workspace = true
+garde.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tower-service.workspace = true

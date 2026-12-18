@@ -29,10 +29,11 @@ pub const PROTOCOL: &str = "v1";
 /// How long a caller waits for one reply: `replyWithinMs`.
 pub const REPLY_WITHIN_MS: u64 = 2500;
 
-/// A paged op's `limit` when the request has none.
-pub const PAGE_DEFAULT_LIMIT: u32 = 50;
+/// A paged op's `limit` when the request has none. From the one source
+/// the browser's API uses too, `portal_domain::page`.
+pub const PAGE_DEFAULT_LIMIT: u32 = portal_domain::page::DEFAULT_LIMIT;
 /// The largest `limit` a paged op takes.
-pub const PAGE_MAX_LIMIT: u32 = 100;
+pub const PAGE_MAX_LIMIT: u32 = portal_domain::page::MAX_LIMIT;
 
 /// The session handle from the cookie; never in a subject, a log or a URL.
 pub const HEADER_SESSION: &str = "Lf-Session";

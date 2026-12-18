@@ -39,7 +39,7 @@ fn a_request_logs_one_line_with_fixed_fields() {
 #[test]
 fn an_error_logs_its_code() {
     let line: Value = serde_json::from_str(&line_of(
-        "/api/v1/session",
+        "/api/v1/unrouted",
         Method::GET,
         &[("sec-fetch-site", "same-origin")],
     ))
@@ -110,6 +110,7 @@ fn a_line_never_holds_a_cookie_a_header_the_query_or_the_raw_path() {
                     "durationMs",
                     "code",
                     "cause",
+                    "op",
                     "inboundRequestId"
                 ]
                 .contains(&field.as_str()),

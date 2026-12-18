@@ -3,17 +3,52 @@
 //!
 //! A line holds `ts`, `level`, `event`, `requestId`, `method`, `route` (the
 //! template, never the raw path), `status`, `durationMs`, for an error its
-//! `code` and `cause`, and `inboundRequestId` when the request came with an
-//! `X-Request-Id` in UUID form (checked, so no client text gets in). It
-//! never holds a cookie, any other header, the query, a body, a config
-//! value or a host's error text: the types below have no field that could
-//! carry one, and `cause` is a `&'static str`.
+//! `code`, `cause` and, when a capability call failed, its `op`, and
+//! `inboundRequestId` when the request came with an `X-Request-Id` in UUID
+//! form (checked, so no client text gets in). It never holds a cookie, any
+//! other header, the query, a body, a config value or a host's or a
+//! capability's error text: the types below have no field that could
+//! carry one, `cause` is a `&'static str`, and `op` is made of the op
+//! table's own names.
+
+use std::fmt;
 
 use axum::http::Method;
 use portal_api::ErrorCode;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::Ambient;
+use crate::platform::wire::OpSpec;
+
+/// A capability op, such as `delivery.projects`, from the op table: its
+/// two names are `&'static str`, so nothing else can be written here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Op {
+    capability: &'static str,
+    op: &'static str,
+}
+
+impl Op {
+    /// The op of `spec`.
+    pub fn of(spec: &OpSpec) -> Self {
+        Self {
+            capability: spec.cap.as_str(),
+            op: spec.op,
+        }
+    }
+}
+
+impl fmt::Display for Op {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.capability, self.op)
+    }
+}
+
+impl Serialize for Op {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
 
 /// What the request frame knows when it answers.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +70,8 @@ pub struct RequestOutcome<'a> {
     pub code: Option<ErrorCode>,
     /// Why, for the log only: a fixed name such as `settings.origin`.
     pub cause: Option<&'static str>,
+    /// The capability op that failed, if one did.
+    pub op: Option<Op>,
 }
 
 #[derive(Serialize)]
@@ -54,6 +91,8 @@ struct Line<'a> {
     code: Option<ErrorCode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op: Option<Op>,
 }
 
 /// Writes the line of one request: `error` for a 5xx, else `info`.
@@ -74,6 +113,7 @@ pub fn request<H: Ambient + ?Sized>(host: &H, outcome: &RequestOutcome<'_>) {
         duration_ms: outcome.duration_ms,
         code: outcome.code,
         cause: outcome.cause,
+        op: outcome.op,
     };
     // Serialising these fields cannot fail; if it ever did, the line is
     // lost, not the response.

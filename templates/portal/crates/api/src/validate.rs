@@ -10,10 +10,9 @@ use garde::Error;
 
 use crate::ids::{ChoiceId, Cursor, MessageId, Seq};
 
-/// A page's size when the request names none.
-pub const DEFAULT_LIMIT: u32 = 50;
-/// The largest page a request may ask for.
-pub const MAX_LIMIT: u32 = 100;
+/// The page limits, from their one source in `portal-domain`, which the
+/// component's capability clients use too.
+pub use portal_domain::page::{DEFAULT_LIMIT, MAX_LIMIT};
 
 /// The longest message, in characters.
 pub(crate) const TEXT_MAX: usize = 4000;
@@ -47,6 +46,12 @@ pub(crate) fn cursor(value: &Option<Cursor>, _: &()) -> garde::Result {
     Ok(())
 }
 
+/// Whether `value` is a cursor the API takes back: for a capability's
+/// `nextCursor` before the portal hands it to the browser.
+pub fn is_cursor(value: &str) -> bool {
+    cursor(&Some(Cursor::from(value)), &()).is_ok()
+}
+
 /// A sequence: decimal digits without a leading zero, at most `u64::MAX`
 /// (a stream sequence).
 pub(crate) fn seq(value: &Seq, _: &()) -> garde::Result {
@@ -74,6 +79,12 @@ pub(crate) fn id(value: &str, _: &()) -> garde::Result {
         ));
     }
     Ok(())
+}
+
+/// Whether `value` is an id by [`id`]'s rule: for an id that comes in a
+/// path segment, such as a project's.
+pub fn is_id(value: &str) -> bool {
+    id(value, &()).is_ok()
 }
 
 /// [`id`] for a message, when present.

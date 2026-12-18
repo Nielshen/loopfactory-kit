@@ -4,12 +4,14 @@
 
 use std::collections::BTreeMap;
 
-use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use portal_api::{ErrorBody, ErrorCode, ErrorEnvelope};
 
+use crate::log::Op;
 use crate::platform::PlatformError;
-use crate::platform::wire::ErrorCode as WireCode;
+use crate::platform::wire::{ErrorCode as WireCode, OpSpec};
 
 /// An error a handler answers with. Its message is a constant, so no
 /// host, upstream or database text can reach a client.
@@ -20,6 +22,8 @@ pub struct ApiError {
     message: &'static str,
     fields: Option<BTreeMap<String, String>>,
     cause: Option<&'static str>,
+    op: Option<Op>,
+    retry_after_s: Option<u32>,
 }
 
 impl ApiError {
@@ -32,6 +36,8 @@ impl ApiError {
             message,
             fields: None,
             cause: None,
+            op: None,
+            retry_after_s: None,
         }
     }
 
@@ -46,6 +52,25 @@ impl ApiError {
     /// The log line's `cause`, if the handler named one.
     pub fn cause(&self) -> Option<&'static str> {
         self.cause
+    }
+
+    /// The same error with the capability op that failed, for the log
+    /// line's `op`. Never sent to the client.
+    #[must_use]
+    pub fn with_op(mut self, spec: &OpSpec) -> Self {
+        self.op = Some(Op::of(spec));
+        self
+    }
+
+    /// The log line's `op`, if a capability call failed.
+    pub fn op(&self) -> Option<Op> {
+        self.op
+    }
+
+    /// When the client may retry, in whole seconds: the `Retry-After`
+    /// header.
+    pub fn retry_after_s(&self) -> Option<u32> {
+        self.retry_after_s
     }
 
     /// The same error with a more precise status, such as 405 for
@@ -137,8 +162,10 @@ fn message_of(code: ErrorCode) -> &'static str {
 
 /// A failed capability call as the browser sees it: the code and status
 /// of [`PlatformError::code`] and [`PlatformError::status`], which hold
-/// the one mapping, and the portal's own message. The capability's
-/// message stays in the log.
+/// the one mapping, the portal's own message, and a refusal's
+/// `retryAfterMs` as `Retry-After`, rounded up to whole seconds. The log
+/// line gets the kind of failure as its `cause`; the capability's and the
+/// host's text reach neither.
 impl From<&PlatformError> for ApiError {
     fn from(error: &PlatformError) -> Self {
         let code = match error.code() {
@@ -155,7 +182,28 @@ impl From<&PlatformError> for ApiError {
         };
         let status =
             StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        Self::new(code, message_of(code)).with_status(status)
+        let mut api = Self::new(code, message_of(code))
+            .with_status(status)
+            .with_cause(platform_cause(error));
+        if let PlatformError::Refused {
+            retry_after_ms: Some(ms),
+            ..
+        } = error
+        {
+            api.retry_after_s = Some(ms.div_ceil(1000).max(1));
+        }
+        api
+    }
+}
+
+/// The log line's `cause` for a failed capability call: the kind only.
+fn platform_cause(error: &PlatformError) -> &'static str {
+    match error {
+        PlatformError::Timeout => "platform.timeout",
+        PlatformError::Unavailable(_) => "platform.unavailable",
+        PlatformError::Denied(_) => "platform.denied",
+        PlatformError::Malformed(_) => "platform.malformed",
+        PlatformError::Refused { .. } => "platform.refused",
     }
 }
 
@@ -170,6 +218,11 @@ impl From<PlatformError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut response = self.status.into_response();
+        if let Some(seconds) = self.retry_after_s {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds));
+        }
         response.extensions_mut().insert(self);
         response
     }

@@ -3,6 +3,8 @@
 
 #![allow(dead_code, reason = "each test binary uses only part of it")]
 
+pub mod scenario;
+
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};

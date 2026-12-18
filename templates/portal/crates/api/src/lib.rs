@@ -59,4 +59,4 @@ pub use projects::{
 };
 pub use pulse::{ChannelPulse, OffenCounts, Pulse, PulseQuery, PulseRevs, SectionState, Sections};
 pub use session::{Organisation, PollHints, Session, User};
-pub use validate::{DEFAULT_LIMIT, MAX_LIMIT};
+pub use validate::{DEFAULT_LIMIT, MAX_LIMIT, is_cursor, is_id};

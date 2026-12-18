@@ -26,6 +26,7 @@ use crate::kit::Host;
 pub fn router<H: Host + Ambient>(host: Arc<H>, assets: &'static [Asset]) -> Router {
     Router::new()
         .merge(routes::auth::routes::<H>())
+        .merge(routes::read::<H>())
         .fallback(
             move |request: Request<Body>| async move { static_files::serve(assets, &request) },
         )

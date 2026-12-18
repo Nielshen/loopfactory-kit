@@ -1,0 +1,41 @@
+- link "Zum Inhalt springen":
+  - /url: "#inhalt"
+- status
+- navigation "Hauptnavigation":
+  - 'link "loopfactory: zum Start"':
+    - /url: /
+    - text: ""
+  - button "Gehe zu …"
+  - 'button "Konto: Mara Lindqvist"': ML
+- main:
+  - status
+  - button "Kanal wählen": "# lager"
+  - 'link "Offen in allen Projekten: 3"':
+    - /url: /chat/offen
+    - text: Offen 3
+  - region "# lager":
+    - heading "# lager" [level=1]
+    - link "Lager ↗":
+      - /url: /projekte/lager
+    - status
+    - 'log "Verlauf von #lager"':
+      - list "Nachrichten":
+        - listitem:
+          - paragraph: Noch keine Nachrichten.
+          - paragraph: Schreib die erste unten.
+    - text: "Nachricht an #lager"
+    - 'textbox "Nachricht an #lager"'
+    - button "Senden"
+- navigation "Schnellnavigation":
+  - list:
+    - listitem:
+      - link "Offen 3 bei dir":
+        - /url: /chat/offen
+    - listitem:
+      - link "Projekte":
+        - /url: /projekte
+    - listitem:
+      - link "Chat":
+        - /url: /chat/c-lager
+    - listitem:
+      - button "Mehr"

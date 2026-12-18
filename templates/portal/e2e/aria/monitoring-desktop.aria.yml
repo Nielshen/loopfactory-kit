@@ -1,0 +1,77 @@
+- link "Zum Inhalt springen":
+  - /url: "#inhalt"
+- status
+- navigation "Hauptnavigation":
+  - 'link "loopfactory: zum Start"':
+    - /url: /
+    - text: ""
+  - link "Chat 3":
+    - /url: /chat
+  - link "Projekte":
+    - /url: /projekte
+  - button "Gehe zu …"
+  - 'button "Konto: Mara Lindqvist"': ML
+- main:
+  - status
+  - link "Zurück zu Projekte":
+    - /url: /projekte
+  - heading "Shop" [level=1]
+  - text: auffällig
+  - link "Website ↗ (öffnet shop.nordwerk.test)":
+    - /url: https://shop.nordwerk.test
+  - link "# shop ↗":
+    - /url: /chat/c-shop
+  - link "2 offen →":
+    - /url: /chat/c-shop
+  - navigation "Projekt":
+    - link "Überblick":
+      - /url: /projekte/shop
+    - link "Monitoring":
+      - /url: /projekte/shop/monitoring
+  - heading "Kennzahlen" [level=2]
+  - group "Zeitraum":
+    - button "1 h" [pressed]
+    - button /\d+ h/
+    - button "7 T"
+  - group "Umgebung":
+    - button "dev"
+    - button "prod" [pressed]
+  - status
+  - list "Kennzahlen":
+    - listitem:
+      - figure "Anfragen":
+        - heading "Anfragen" [level=3]
+        - strong: /\d+,\d+\/s/
+        - 'img /Anfragen in prod, letzte Stunde: zuletzt \d+,\d+\/s, höchstens \d+\/s, mindestens \d+\/s/'
+        - group: Werte als Tabelle
+    - listitem:
+      - figure "Fehlerquote":
+        - heading "Fehlerquote" [level=3]
+        - strong: /\d+,\d+ %/
+        - 'img /Fehlerquote in prod, letzte Stunde: zuletzt \d+,\d+ %, höchstens \d+,\d+ %, mindestens \d+,\d+ %/'
+        - group: Werte als Tabelle
+    - listitem:
+      - figure "Antwortzeit p95":
+        - heading "Antwortzeit p95" [level=3]
+        - text: /Alarm seit \d+:\d+/
+        - strong: /\d+ ms/
+        - 'img /Antwortzeit p95 in prod, letzte Stunde: zuletzt \d+ ms, höchstens \d+ ms, mindestens \d+ ms/'
+        - group: Werte als Tabelle
+    - listitem:
+      - figure "Speicher":
+        - heading "Speicher" [level=3]
+        - strong: /\d+,\d+ GiB/
+        - 'img /Speicher in prod, letzte Stunde: zuletzt \d+,\d+ GiB, höchstens \d+,\d+ GiB, mindestens \d+,\d+ GiB/'
+        - group: Werte als Tabelle
+  - region "Alarme":
+    - heading "Alarme" [level=2]
+    - list:
+      - listitem:
+        - text: Warnung
+        - strong: Checkout langsam
+        - text: /p95 über \d+ ms seit \d+ Minuten\. prod seit/
+        - time: /\d+:\d+/
+        - 'link "Kennzahl: Antwortzeit p95"':
+          - /url: /projekte/shop/monitoring?env=prod#panel-http_p95
+        - link "Letzter Deploy in prod":
+          - /url: /projekte/shop#deploy-fx-d-02

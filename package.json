@@ -8,7 +8,7 @@
     "templates/*/web"
   ],
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p templates/portal/web/tsconfig.json && tsc -p templates/wasm-app/web/tsconfig.json && tsc -p templates/wasm-app/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p templates/portal/web/tsconfig.json && tsc -p templates/wasm-app/web/tsconfig.json && tsc -p templates/wasm-app/tsconfig.json && tsc -p templates/portal/tsconfig.json",
     "lint": "oxlint --deny-warnings packages codemods scripts templates",
     "test": "bun test ./packages ./scripts ./codemods ./templates/portal/scripts && bun run --cwd templates/portal/web test && bun run --cwd templates/wasm-app/web test",
     "build": "bun run --cwd templates/portal/web build && bun run --cwd templates/portal/web build:demo && bun run --cwd templates/wasm-app/web build",

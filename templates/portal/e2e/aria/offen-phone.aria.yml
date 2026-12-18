@@ -1,0 +1,81 @@
+- link "Zum Inhalt springen":
+  - /url: "#inhalt"
+- status
+- navigation "Hauptnavigation":
+  - 'link "loopfactory: zum Start"':
+    - /url: /
+    - text: ""
+  - button "Gehe zu …"
+  - 'button "Konto: Mara Lindqvist"': ML
+- main:
+  - status
+  - button "Kanal wählen": Offen
+  - region "Auf einen Blick":
+    - heading "Auf einen Blick" [level=2]
+    - text: Heute 0 Deploys, alle grün
+    - list:
+      - listitem:
+        - region "Apps ↗":
+          - heading "Apps ↗" [level=3]:
+            - link "Apps ↗":
+              - /url: /projekte
+          - text: 1 Störung
+          - 'img "B2B-Portal: gestört"'
+          - text: B2B-Portal
+          - 'img "Shop: auffällig"'
+          - text: Shop
+          - 'img "Lager: gesund"'
+          - text: Lager
+      - listitem:
+        - region "Alarme ↗":
+          - heading "Alarme ↗" [level=3]:
+            - link "Alarme ↗":
+              - /url: /projekte/b2b/monitoring?env=prod#alert-fx-a-2
+          - text: "2 offen B2B-Portal: Fehlerquote erhöht"
+      - listitem:
+        - region "Aufgaben":
+          - heading "Aufgaben" [level=3]
+          - text: 1 offen keine überfällig
+  - region "Offen":
+    - heading "Offen" [level=1]
+    - text: alle Projekte
+    - status
+    - heading "Bei mir 3" [level=2]
+    - list "Bei mir 3":
+      - listitem:
+        - img "Alarm"
+        - text: Alarm
+        - strong: Fehlerquote erhöht
+        - text: /feuert seit \d+:\d+ · prod · ✓ Ausblenden, bis der Alarm wieder feuert/
+        - button "✓ Ausblenden, bis der Alarm wieder feuert"
+        - button "Ignorieren"
+      - listitem:
+        - img "Alarm"
+        - text: Alarm
+        - strong: Checkout langsam
+        - text: /feuert seit \d+:\d+ · prod · ✓ Ausblenden, bis der Alarm wieder feuert/
+        - button "✓ Ausblenden, bis der Alarm wieder feuert"
+        - button "Ignorieren"
+      - listitem:
+        - img "Aufgabe"
+        - text: Aufgabe
+        - strong: API-Schlüssel des Zahlungsanbieters erneuern
+        - text: fällig 7.3. · ✓ Erledigt, die Aufgabe kehrt zurück, falls die Prüfung rot bleibt
+        - button "✓ Erledigt, die Aufgabe kehrt zurück, falls die Prüfung rot bleibt"
+        - link "Zahlungsanbieter ↗":
+          - /url: https://dashboard.payments.example/keys
+    - heading "Bei anderen · 0" [level=2]
+    - paragraph: Bei anderen ist nichts offen.
+- navigation "Schnellnavigation":
+  - list:
+    - listitem:
+      - link "Offen 3 bei dir":
+        - /url: /chat/offen
+    - listitem:
+      - link "Projekte":
+        - /url: /projekte
+    - listitem:
+      - link "Chat":
+        - /url: /chat
+    - listitem:
+      - button "Mehr"

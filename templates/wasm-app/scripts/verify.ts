@@ -12,8 +12,9 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { JSONReport, JSONReportSuite } from '@playwright/test/reporter';
+import type { JSONReport } from '@playwright/test/reporter';
 import type { Subprocess } from 'bun';
+import { type Journey, journeys } from '../e2e/harness.ts';
 import { type MiniNats, playPlatform, waitForApp } from '../test/platform.ts';
 
 const root = join(import.meta.dir, '..');
@@ -26,19 +27,6 @@ interface Step {
   ok: boolean;
   ms: number;
   detail?: string;
-}
-
-interface Journey {
-  title: string;
-  project: string;
-  ok: boolean;
-  status: string;
-  ms: number;
-  browser: string | null;
-  /** What the guard found and the test did not expect: empty when green. */
-  findings: unknown;
-  /** For a planted fault, what the guard found: the proof it turns red. */
-  planted?: unknown;
 }
 
 const steps: Step[] = [];
@@ -63,38 +51,6 @@ async function run(command: string[], env: Record<string, string> = {}): Promise
   const child = Bun.spawn(command, { cwd: root, env: { ...process.env, ...env }, stdout: 'inherit', stderr: 'inherit' });
   const code = await child.exited;
   if (code !== 0) throw new Error(`${command.join(' ')} exited with ${code}`);
-}
-
-/** The journeys of the Playwright JSON report, flattened. */
-function journeys(report: JSONReport): Journey[] {
-  const all: Journey[] = [];
-  const walk = (suite: JSONReportSuite): void => {
-    for (const spec of suite.specs) {
-      for (const result of spec.tests) {
-        const last = result.results.at(-1);
-        const attached = (name: string): unknown => {
-          const body = last?.attachments.find((a) => a.name === name)?.body;
-          return body === undefined ? undefined : (JSON.parse(Buffer.from(body, 'base64').toString('utf8')) as unknown);
-        };
-        const planted = attached('planted.json');
-        const browser = result.annotations.find((a) => a.type === 'browser')?.description;
-        all.push({
-          title: spec.title,
-          project: result.projectName,
-          // Per project: `spec.ok` is false for all projects if one failed.
-          ok: result.status === 'expected' || result.status === 'flaky',
-          status: last?.status ?? 'not run',
-          ms: last?.duration ?? 0,
-          browser: browser ?? null,
-          findings: attached('findings.json') ?? null,
-          ...(planted === undefined ? {} : { planted }),
-        });
-      }
-    }
-    for (const child of suite.suites ?? []) walk(child);
-  };
-  for (const suite of report.suites) walk(suite);
-  return all;
 }
 
 const started = new Date();

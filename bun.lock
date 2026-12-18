@@ -58,8 +58,10 @@
     "templates/portal": {
       "name": "portal",
       "devDependencies": {
+        "@axe-core/playwright": "4.14.1",
         "@loopfactory/console-protocol": "workspace:*",
         "@loopfactory/manifest": "workspace:*",
+        "@playwright/test": "1.66.0",
       },
     },
     "templates/portal/web": {

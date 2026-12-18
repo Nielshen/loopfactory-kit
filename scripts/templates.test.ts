@@ -50,6 +50,13 @@ test('the kit traits and fakes are the same in both component templates', async 
   }
 });
 
+test('the browser journeys share their guard and harness in both component templates', async () => {
+  // Copied, not shared: each template is copied into a product repo alone.
+  for (const file of ['e2e/guard.ts', 'e2e/harness.ts']) {
+    expect(await read('portal', file)).toBe(await read('wasm-app', file));
+  }
+});
+
 test('the wasm-app code uses only what its app.toml names', async () => {
   const { manifest: app } = await manifest('wasm-app');
   const source = await read('wasm-app', 'src/app.rs');

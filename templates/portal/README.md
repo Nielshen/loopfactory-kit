@@ -47,6 +47,7 @@ capabilities it calls are in `src/platform/`.
 | `tests/snapshots/` | the `insta` snapshots of `tests/`, committed |
 | `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` (see "The gates" below) |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
+| `e2e/` | the browser journeys, one per acceptance criterion and extra journey (see "The browser journeys"), their ARIA snapshots and the planted faults |
 | `test/smoke.sh`, `test/smoke.ts` | the component under `wash dev` against a local nats-server and the fake capabilities (sign-in, session, projects, a chat message sent and polled, injected faults), the size budgets, no fake in the build (`test/no-fake.ts`), and its real WIT against `test/component.wit.snapshot`; logs in `artifacts/smoke/` |
 | `package.json`, `scripts/dev.ts`, `scripts/verify.ts`, `scripts/platform.ts` | `bun run dev`, `dev:ui` and `verify` (see "Run"); `platform.ts` plays the platform's part of a local run: the chat's stream and bucket, and the fake capabilities |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
@@ -86,9 +87,47 @@ component in seconds; sessions survive it. Ctrl-C stops only what the
 script started.
 
 `bun run verify` runs levels 1 to 4 (`cargo nextest run`), 5 (`bun run
---cwd web test`) and 6 (`test/smoke.sh`) and writes each level's result
+--cwd web test`) and 6 (`test/smoke.sh --journeys`: the smoke test, then
+the browser journeys on the same stack) and writes each level's result
 and wall time to `artifacts/verify/summary.json`; `--levels 5,6` picks.
-The browser journeys join level 6 later (K11).
+
+### The browser journeys
+
+`e2e/` holds one Playwright spec per acceptance criterion of the console
+plan that a browser can check (AC-1, AC-3, AC-7, AC-11, AC-12; the test
+titles start with the id) and one per extra journey of its section 6.3:
+keyboard-only triage without a pointer event, the return from the login
+to a deep link, a second tab with a colleague's message, a new build
+while a tab is open, 200 % zoom and reduced motion. Each runs at 390 px
+and 1280 px, in the light and the dark theme, in Chromium, against the
+component under `wash dev` with the fake capabilities
+(`e2e/platform.setup.ts` starts them; every page's clock starts at the
+fixtures' time). The summary names each criterion with pass or fail,
+and as proven only when none of its journeys needed an axe finding or a
+CSP report excused: AC-3, AC-7, AC-11 and AC-12 pass but are not proven
+while `KNOWN` lets the Label-in-Name findings through.
+
+A journey fails on its own assertions and on the guard (`e2e/guard.ts`,
+the same file as in `templates/wasm-app`): an axe violation of WCAG 2.2 A
+or AA, a CSP report, a console error, or a request to another origin than
+the console's and the login page's. `e2e/aria/` holds the ARIA snapshot
+of each screen at each width; a change to a screen's accessibility tree
+shows as a diff there (`bun x --bun playwright test -c
+e2e/playwright.config.ts --update-snapshots` writes it). `e2e/planted/`
+proves the guard: an inline script in `index.html` turns AC-3 red, the
+send button without its label turns AC-11 red.
+
+The journeys run one at a time: they share one organisation's Offen and
+chat in the one NATS. Each starts with no Offen action and no send
+counted (`e2e/fixtures.ts` purges those keys of `chat-state`). Findings
+in screens another task owns are let through by name in `KNOWN` in
+`e2e/fixtures.ts`, and show in the summary as `excused`; a known defect
+is a `test.fail` that turns red once it is fixed.
+
+Against a stack that already runs: `APP_URL=http://127.0.0.1:8000 bun x
+--bun playwright test -c e2e/playwright.config.ts` (needs nats-server on
+4222 and `wash dev`; `LOGIN_ORIGIN` reuses a running fake). Chromium: as
+in `templates/wasm-app/README.md`.
 
 ### The fake capabilities
 
@@ -592,8 +631,8 @@ mock module, and decodes every scenario through the guards.
   run `bun install` in `web/` before `cargo test`.
 - Do the same in the template's own `package.json` (`console-protocol`
   and `manifest`, dev only) and run `bun install` at the copy's root too:
-  `bun run dev`, `bun run verify`, `test/smoke.sh` and `test/no-fake.ts`
-  import the fake capabilities and the manifest parser from there. Without
+  `bun run dev`, `bun run verify`, `test/smoke.sh`, `test/no-fake.ts` and
+  `e2e/` import the fake capabilities and the manifest parser from there. Without
   that install they fail with "Cannot find package"; `test/copied.sh`
   covers only the Rust tests.
 - Restyle by overriding token variables after the import in `src/index.css`;

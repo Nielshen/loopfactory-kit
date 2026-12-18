@@ -3,10 +3,15 @@ import type { BallItem, Channel as ChannelData, Message, Project, Session } from
 import { compareSeq } from '@/api/pulse';
 import { Icon } from '@/components/icons';
 import { useShortcut } from '@/components/shortcuts';
+import { Degraded } from '@/components/state/degraded';
+import { Empty } from '@/components/state/empty';
+import { ErrorState } from '@/components/state/error';
+import { Forbidden } from '@/components/state/forbidden';
+import { Loading, SkeletonRows } from '@/components/state/skeleton';
+import { Stale } from '@/components/state/stale';
 import { split } from '@/lib/open';
-import { allows, useChannelSync, useMessages } from '@/resources';
+import { allows, useChannelSync, useMessages, useRetry } from '@/resources';
 import { to } from '@/router';
-import { de } from '@/text/de';
 import { Composer, useOutbox } from './composer';
 import { MineRow, OtherRow, useItemActions, useTriageKeys } from './items';
 import { MessageItem, OutgoingItem } from './messages';
@@ -126,6 +131,7 @@ export function Channel({
   prefill: string;
 }) {
   const messages = useMessages(channel.id);
+  const retry = useRetry();
   useChannelSync(channel, messages.data);
   const project = projects.find((p) => p.id === channel.project);
   const readOnly = !allows(session, 'console.chat.send');
@@ -194,41 +200,55 @@ export function Channel({
             {project.name} ↗
           </a>
         )}
+        <Stale snapshot={messages} section="chat" />
       </header>
       {channel.project !== undefined && items !== undefined && <OpenHere items={items} projectId={channel.project} projects={projects} />}
-      {list === undefined ? (
-        <p className={messages.error === null ? 'm-0 p-4 text-muted-foreground' : 'm-0 p-4 text-bad'}>
-          {messages.error === null ? 'Lädt …' : de.errors[messages.error.code]}
-        </p>
+      {list === undefined && messages.state === 'forbidden' ? (
+        <Forbidden what={`#${channel.name}`} compact />
+      ) : list === undefined && messages.state === 'error' && messages.error !== null ? (
+        <ErrorState what="Der Verlauf" error={messages.error} onRetry={() => retry('chat.messages', { params: { id: channel.id } })} compact />
       ) : (
-        // Rendered with its content, so a screen reader hears what comes after, not the page as it loads.
-        <div ref={log} role="log" aria-label={`Verlauf von #${channel.name}`} className="flex-1">
-          <ol aria-label="Nachrichten" className="m-0 flex list-none flex-col gap-[18px] p-4">
-            {list.length === 0 && pending.length === 0 && <li className="text-muted-foreground">Noch keine Nachrichten.</li>}
-            {list.flatMap((m) => {
-              const item = <MessageItem key={m.id} message={m} highlighted={m.id === highlight} projectId={channel.project} parent={byId(m.replyTo)} />;
-              if (m.id !== firstUnread) return [item];
-              return [
-                <li key="unread" id="ungelesen" className="flex items-center gap-2 text-xs font-bold text-bad">
-                  <span aria-hidden="true" className="h-px flex-1 bg-bad/40" />
-                  Neu
-                  <span aria-hidden="true" className="h-px flex-1 bg-bad/40" />
-                </li>,
-                item,
-              ];
-            })}
-            {pending.map((entry) => (
-              <OutgoingItem
-                key={entry.key}
-                entry={entry}
-                author={author}
-                parent={byId(entry.replyTo)}
-                onRetry={() => outbox.retry(entry.key)}
-                onDiscard={() => outbox.discard(entry.key)}
-              />
-            ))}
-          </ol>
-        </div>
+        // Mounted while it loads and after, so that a skeleton once shown stays its 300 ms.
+        <Loading loading={list === undefined} label="Der Verlauf" skeleton={<SkeletonRows rows={4} className="p-2" />} className="flex-1">
+          {list !== undefined && (
+            <Degraded snapshot={messages} section="chat" source="Der Chat" className="flex-1">
+              {/* Rendered with its content, so a screen reader hears what comes after, not the page as it loads. */}
+              <div ref={log} role="log" aria-label={`Verlauf von #${channel.name}`} className="flex-1">
+                <ol aria-label="Nachrichten" className="m-0 flex list-none flex-col gap-[18px] p-4">
+                  {list.length === 0 && pending.length === 0 && (
+                    <li>
+                      <Empty kind="unused" title="Noch keine Nachrichten.">
+                        {readOnly ? undefined : 'Schreib die erste unten.'}
+                      </Empty>
+                    </li>
+                  )}
+                  {list.flatMap((m) => {
+                    const item = <MessageItem key={m.id} message={m} highlighted={m.id === highlight} projectId={channel.project} parent={byId(m.replyTo)} />;
+                    if (m.id !== firstUnread) return [item];
+                    return [
+                      <li key="unread" id="ungelesen" className="flex items-center gap-2 text-xs font-bold text-bad">
+                        <span aria-hidden="true" className="h-px flex-1 bg-bad/40" />
+                        Neu
+                        <span aria-hidden="true" className="h-px flex-1 bg-bad/40" />
+                      </li>,
+                      item,
+                    ];
+                  })}
+                  {pending.map((entry) => (
+                    <OutgoingItem
+                      key={entry.key}
+                      entry={entry}
+                      author={author}
+                      parent={byId(entry.replyTo)}
+                      onRetry={() => outbox.retry(entry.key)}
+                      onDiscard={() => outbox.discard(entry.key)}
+                    />
+                  ))}
+                </ol>
+              </div>
+            </Degraded>
+          )}
+        </Loading>
       )}
       <div ref={end} />
       {/* Of no height, so it moves nothing when it comes (CLS). */}

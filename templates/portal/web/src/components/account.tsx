@@ -1,6 +1,8 @@
 import type { Session } from '@/api/gen';
+import { setNotify, useNotifySettings } from '@/lib/notify';
 import { roleLine } from '@/lib/roles';
 import { THEME_CHOICES, useTheme, type ThemeChoice } from '@/lib/theme';
+import { de } from '@/text/de';
 import { Avatar } from './people';
 import { useShortcutSettings } from './shortcuts';
 import {
@@ -15,7 +17,33 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 
-/** The signed-in person: name, login, organisation and roles; the theme and the shortcuts. */
+/**
+ * Browser notifications for new items with me: the only place that asks
+ * the browser for them (plan 3.6). Absent where the browser has none.
+ */
+function NotifyItems() {
+  const notify = useNotifySettings();
+  if (!notify.supported) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>{de.notify.title}</DropdownMenuLabel>
+      <DropdownMenuCheckboxItem
+        checked={notify.on}
+        disabled={notify.blocked}
+        onCheckedChange={(on) => void setNotify(on === true)}
+        aria-describedby="lf-notify-hint"
+      >
+        {notify.blocked ? de.notify.blocked : de.notify.browser}
+      </DropdownMenuCheckboxItem>
+      <p id="lf-notify-hint" className="m-0 px-2.5 pb-1.5 pl-[34px] text-xs text-muted-foreground">
+        {de.notify.hint}
+      </p>
+    </>
+  );
+}
+
+/** The signed-in person: name, login, organisation and roles; the theme, the shortcuts and the notifications. */
 export function AccountMenu({ session }: { session: Session }) {
   const [theme, setTheme] = useTheme();
   const shortcuts = useShortcutSettings();
@@ -65,6 +93,7 @@ export function AccountMenu({ session }: { session: Session }) {
             ?
           </kbd>
         </DropdownMenuItem>
+        <NotifyItems />
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -59,7 +59,7 @@ describe('A deep link through the login', () => {
     await waitFor(() => expect(document.getElementById('msg-m-mara-b2b-5')?.className).toContain('bg-accent'));
   });
 
-  test('a session that ends while in use offers the sign-in back to where the user is now', async () => {
+  test('a session that ends while in use asks for the sign-in in a dialog, back to where the user is now', async () => {
     let expired = false;
     const wrap =
       (fetch: FetchLike): FetchLike =>
@@ -72,8 +72,10 @@ describe('A deep link through the login', () => {
     expired = true;
     // The session is read again on focus; now it has ended.
     act(() => window.dispatchEvent(new Event('focus')));
-    const link = await screen.findByRole('link', { name: 'Anmelden ↗' });
-    expect(returnToOf(link)).toBe('/projekte/lager');
+    const dialog = await screen.findByRole('dialog', { name: 'Sitzung abgelaufen' });
+    // The console stays under it: no redirect in the middle of typing.
+    expect(screen.getByRole('navigation', { name: 'Hauptnavigation' })).toBeTruthy();
+    expect(returnToOf(within(dialog).getByRole('link', { name: 'Neu anmelden' }))).toBe('/projekte/lager');
   });
 
   test('a return_to the component would refuse is never offered', async () => {
@@ -178,6 +180,7 @@ describe('The shell', () => {
     expect(ariaSnapshot(document.body, { skip: { '#inhalt': 'screen' } })).toBe(
       [
         '- link "Zum Inhalt springen"',
+        '- status',
         '- navigation "Hauptnavigation"',
         '  - link "loopfactory: zum Start"',
         '  - link "Chat5"',

@@ -6,10 +6,11 @@
  * `loading`.
  */
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { keyOf, type Snapshot } from '@/api/cache';
+import { keyOf, type ReadRoute, type Snapshot } from '@/api/cache';
 import { actionKey, type Result } from '@/api/client';
 import type * as A from '@/api/gen';
 import { compareSeq, readMark } from '@/api/pulse';
+import type { OptionsArg } from '@/api/routes';
 import { useResource } from '@/api/use-resource';
 import { useRuntime } from '@/runtime';
 
@@ -58,6 +59,18 @@ export function useMonitoring(id: string, query: A.MonitoringQuery): Snapshot<A.
 export function useDeployments(id: string): Snapshot<A.DeploymentPage> {
   const { client } = useRuntime();
   return useResource(keyOf('deployments', { params: { id } }), (context) => client.request('deployments', { params: { id }, ...context }));
+}
+
+/** "Erneut versuchen": loads a resource again that a screen watches, as its hook names it. */
+export function useRetry(): <K extends ReadRoute>(route: K, ...options: OptionsArg<K>) => void {
+  const { cache } = useRuntime();
+  return useCallback(
+    <K extends ReadRoute>(route: K, ...options: OptionsArg<K>) => {
+      const key = keyOf(route, ...options);
+      if (key !== null) cache.invalidate(key.url);
+    },
+    [cache],
+  );
 }
 
 /** Whether the session lists `feature`: a screen without a source is not shown. */

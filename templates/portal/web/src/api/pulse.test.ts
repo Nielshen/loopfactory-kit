@@ -270,6 +270,57 @@ describe('the server and errors', () => {
   });
 });
 
+describe('health', () => {
+  test('counts pulses in a row without an answer or with a gateway 50x; an answer that says no resets it', async () => {
+    // A pulse without an answer is three attempts: the client retries it twice.
+    const lost: Step[] = ['network', 'network', 'network'];
+    const gateway = json(503, {});
+    const { time, poller } = setup([OK, ...lost, ...lost, json(401, {}), gateway, gateway, gateway, json(500, {}), OK]);
+    const seen: number[] = [];
+    poller.watchHealth(() => seen.push(poller.health().failures));
+    poller.start();
+    await time.advance(0);
+    const okAt = poller.health().okAt;
+    expect(okAt).toBe(0);
+    await time.advance(200_000);
+    // The first pulse, two lost, the 401, the gateway, the 500, the pulse that got through.
+    expect(seen.slice(0, 7)).toEqual([0, 1, 2, 0, 1, 0, 0]);
+    expect(poller.health().okAt).toBeGreaterThan(0);
+  });
+
+  test('retryNow polls at once while pulses get no answer, and does nothing otherwise', async () => {
+    const lost: Step[] = ['network', 'network', 'network'];
+    const { time, at, poller } = setup([OK, ...lost, ...lost, ...lost, OK]);
+    poller.start();
+    await time.advance(0);
+    poller.retryNow();
+    await time.advance(0);
+    expect(at).toHaveLength(1);
+    // Three pulses lost, with their retries: 4 s, 8 s and 16 s apart.
+    await time.advance(40_000);
+    expect(poller.health().failures).toBe(3);
+    const before = at.length;
+    poller.retryNow();
+    await time.advance(1_000);
+    expect(at.length).toBe(before + 1);
+    expect(poller.health().failures).toBe(0);
+  });
+
+  test('the same object until a field moves; the interval follows the mode and pollMs', async () => {
+    const { time, poller, presence } = setup([OK, OK, json(200, pulse((p) => (p.pollMs = 20_000)))]);
+    poller.start();
+    await time.advance(0);
+    const first = poller.health();
+    expect(first.intervalMs).toBe(4_000);
+    expect(poller.health()).toBe(first);
+    presence.set('visible');
+    expect(poller.health().intervalMs).toBe(15_000);
+    presence.set('focused');
+    await time.advance(8_000);
+    expect(poller.health().intervalMs).toBe(20_000);
+  });
+});
+
 describe('revisions', () => {
   test('a changed rev invalidates its resources; an unchanged one nothing', async () => {
     const next = pulse((p) => {

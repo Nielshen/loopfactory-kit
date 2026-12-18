@@ -41,7 +41,7 @@ describe('Offen', () => {
     await user.click(within(row).getByRole('button', { name: '✓ Ausblenden, bis der Alarm wieder feuert' }));
     await waitFor(() => expect(screen.queryByText('Checkout langsam', { selector: 'strong' })).toBeNull());
     expect((await mineList()).getAllByRole('listitem')).toHaveLength(4);
-    expect(within(screen.getByRole('status')).getByText('Erledigt: Checkout langsam')).toBeTruthy();
+    expect(within(within(screen.getByRole('region', { name: 'Offen' })).getByRole('status')).getByText('Erledigt: Checkout langsam')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('link', { name: /^Offen/ }).textContent).toBe('Offen4'));
   });
 
@@ -409,3 +409,64 @@ function someoneWrites() {
     };
   return { wrap, write: () => (written = true) };
 }
+
+/** `path` answers `status` with the error envelope until `heal()`. */
+function failing(path: string, status: number, code: string) {
+  let broken = true;
+  const wrap =
+    (fetch: FetchLike): FetchLike =>
+    async (url, init) =>
+      broken && url.split('?')[0] === path
+        ? new Response(JSON.stringify({ error: { code, message: 'upstream text', requestId: 'req-k6d' } }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          })
+        : fetch(url, init);
+  return { wrap, heal: () => (broken = false) };
+}
+
+describe('States of the chat (plan 3.2)', () => {
+  test('Offen that fails says so with what still works, and loads again on Erneut versuchen', async () => {
+    const user = userEvent.setup();
+    const offen = failing('/api/v1/offen', 500, 'internal');
+    renderConsole('/chat', { wrap: offen.wrap });
+    expect(await screen.findByRole('heading', { name: 'Offen konnte nicht geladen werden', level: 2 })).toBeTruthy();
+    expect(screen.getByText('Die Kanäle funktionieren weiter.')).toBeTruthy();
+    expect(screen.getByText('req-k6d')).toBeTruthy();
+    expect(screen.queryByText('upstream text')).toBeNull();
+    expect(within(screen.getByRole('navigation', { name: 'Kanäle' })).getByRole('link', { name: /lager/ })).toBeTruthy();
+    expect(await a11yViolations()).toEqual([]);
+    offen.heal();
+    await user.click(screen.getByRole('button', { name: 'Erneut versuchen' }));
+    expect(await screen.findByRole('heading', { name: 'Offen', level: 1 })).toBeTruthy();
+  }, 20_000);
+
+  test('channels the role may not read say so and who can change it', async () => {
+    const channels = failing('/api/v1/chat/channels', 403, 'forbidden');
+    renderConsole('/chat', { wrap: channels.wrap });
+    expect(await screen.findByRole('heading', { name: 'Kein Zugriff auf die Kanäle', level: 2 })).toBeTruthy();
+    expect(screen.getByText(/Ändern kann das: ein Owner deiner Organisation\./)).toBeTruthy();
+  });
+
+  test('a channel whose history fails keeps the composer and offers the retry', async () => {
+    const history = failing('/api/v1/chat/channels/lager/messages', 504, 'timeout');
+    renderConsole('/chat/lager', { wrap: history.wrap });
+    expect(await screen.findByText('Der Verlauf konnte nicht geladen werden')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: /Nachricht an/ })).toBeTruthy();
+    history.heal();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Erneut versuchen' }));
+    expect(await screen.findByText('Läuft der Export auch für die Außenlager?')).toBeTruthy();
+  });
+
+  test('Offen keeps its items while monitoring is down, with the line', async () => {
+    const time = fakeClock();
+    const pulse = structuredClone(scenario('demo')['pulse']) as { sections: Record<string, string> };
+    pulse.sections['insight'] = 'unavailable';
+    const { runtime } = renderConsole('/chat', { overrides: { pulse }, clock: time.clock });
+    await mineList();
+    runtime.poller.start();
+    await act(() => time.advance(0));
+    expect(await screen.findByText(/^Monitoring ist gerade nicht erreichbar · Stand \d\d:\d\d$/)).toBeTruthy();
+    expect((await mineList()).getAllByRole('listitem')).toHaveLength(5);
+  });
+});

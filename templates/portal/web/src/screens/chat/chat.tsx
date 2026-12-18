@@ -12,6 +12,7 @@ import { split, waitsOnMe } from '@/lib/open';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProjects, useRetry } from '@/resources';
 import { href, to } from '@/router';
+import { t } from '@/text';
 import { Channel } from './channel';
 import { Glance } from './glance';
 import { Offen } from './offen';
@@ -47,7 +48,7 @@ function ChannelIcon({ project }: { project: Project | undefined }) {
 }
 
 const WAITING = (
-  <span role="img" aria-label="wartet auf dich" title="Wartet auf dich" className="waiting-dot" />
+  <span role="img" aria-label={t('chat.sidebar.waiting')} title={t('chat.sidebar.waitingTitle')} className="waiting-dot" />
 );
 
 /** The sidebar: Offen first, then the platform, the apps, general channels. */
@@ -99,7 +100,7 @@ function Sidebar({
     );
   };
   return (
-    <nav aria-label="Kanäle" className="surface hidden max-w-[248px] flex-[1_1_220px] flex-col gap-px px-2 py-3 md:flex">
+    <nav aria-label={t('chat.sidebar.general')} className="surface hidden max-w-[248px] flex-[1_1_220px] flex-col gap-px px-2 py-3 md:flex">
       {count !== undefined && (
         <a
           href={href({ name: 'offen' })}
@@ -110,9 +111,9 @@ function Sidebar({
           )}
         >
           <Icon name="inbox" />
-          <span className="flex-1">Offen</span>
+          <span className="flex-1">{t('chat.offen.title')}</span>
           {count > 0 && (
-            <Badge tone="count" className="px-1.5 text-[11px]" title="Bei mir">
+            <Badge tone="count" className="px-1.5 text-[11px]" title={t('chat.offen.mine')}>
               {count}
             </Badge>
           )}
@@ -120,24 +121,24 @@ function Sidebar({
       )}
       <label className="mx-0.5 mb-1 flex min-h-9 items-center gap-2 rounded-[10px] bg-muted px-2.5 text-sm text-muted-foreground">
         <Icon name="search" size={14} />
-        <span className="sr-only">Kanal suchen</span>
-        <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Kanal suchen" className="min-w-0 flex-1 border-0 bg-transparent text-foreground outline-none" />
+        <span className="sr-only">{t('chat.sidebar.find')}</span>
+        <input value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('chat.sidebar.find')} className="min-w-0 flex-1 border-0 bg-transparent text-foreground outline-none" />
       </label>
-      {section('Plattform', groups.platform)}
-      {section('Apps', groups.apps)}
-      {section('Kanäle', groups.general)}
+      {section(t('projects.platform'), groups.platform)}
+      {section(t('chat.glance.apps'), groups.apps)}
+      {section(t('chat.sidebar.general'), groups.general)}
       <div className="flex flex-wrap items-center gap-3 px-2.5 pb-0.5 pt-3.5 text-xs font-semibold text-muted-foreground" aria-hidden="true">
         <span className="inline-flex items-center gap-1.5">
-          <Avatar actor={{ kind: 'human', name: 'Mensch' }} size="sm" />
-          Mensch
+          <Avatar actor={{ kind: 'human', name: t('people.human') }} size="sm" />
+          {t('people.human')}
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <Avatar actor={{ kind: 'agent', name: 'Agent' }} size="sm" />
-          Agent
+          <Avatar actor={{ kind: 'agent', name: t('people.agent') }} size="sm" />
+          {t('people.agent')}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="waiting-dot" />
-          wartet auf dich
+          {t('chat.sidebar.waiting')}
         </span>
       </div>
     </nav>
@@ -157,8 +158,8 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
   return (
     <div className="flex items-center gap-2 md:hidden">
       <DropdownMenu>
-        <DropdownMenuTrigger className="surface flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-sm font-semibold" aria-label="Kanal wählen">
-          {current ? `# ${current.name}` : count === undefined ? 'Kanal' : 'Offen'}
+        <DropdownMenuTrigger className="surface flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-sm font-semibold" aria-label={t('chat.sidebar.pick')}>
+          {current ? `# ${current.name}` : count === undefined ? t('chat.sidebar.channel') : t('chat.offen.title')}
           <span aria-hidden="true" className="text-muted-foreground">
             ▾
           </span>
@@ -167,23 +168,23 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
           {count !== undefined && (
             <DropdownMenuItem asChild>
               <a href={href({ name: 'offen' })}>
-                <span className="flex-1 font-bold">Offen</span>
+                <span className="flex-1 font-bold">{t('chat.offen.title')}</span>
                 <Badge tone="count">{count}</Badge>
               </a>
             </DropdownMenuItem>
           )}
-          <DropdownMenuLabel>Plattform</DropdownMenuLabel>
+          <DropdownMenuLabel>{t('projects.platform')}</DropdownMenuLabel>
           {groups.platform.map(entry)}
-          <DropdownMenuLabel>Apps</DropdownMenuLabel>
+          <DropdownMenuLabel>{t('chat.glance.apps')}</DropdownMenuLabel>
           {groups.apps.map(entry)}
-          <DropdownMenuLabel>Kanäle</DropdownMenuLabel>
+          <DropdownMenuLabel>{t('chat.sidebar.general')}</DropdownMenuLabel>
           {groups.general.map(entry)}
         </DropdownMenuContent>
       </DropdownMenu>
       <span className="flex-1" />
       {current && count !== undefined && (
-        <a href={href({ name: 'offen' })} className="jump min-h-10 text-sm" aria-label={`Offen in allen Projekten: ${count}`}>
-          Offen
+        <a href={href({ name: 'offen' })} className="jump min-h-10 text-sm" aria-label={t('chat.sidebar.offenAll', count)}>
+          {t('chat.offen.title')}
           <Badge tone="count" className="text-[11px]">
             {count}
           </Badge>
@@ -222,8 +223,8 @@ function Start({ offen, projects, glance }: { offen: Snapshot<OffenPage> | undef
   if (offen === undefined) {
     return (
       <section className="surface p-6">
-        <h1 className="m-0 text-[19px] font-[650]">Chat</h1>
-        <p className="m-0 pt-1 text-muted-foreground">Wähle einen Kanal.</p>
+        <h1 className="m-0 text-[19px] font-[650]">{t('chat.start.title')}</h1>
+        <p className="m-0 pt-1 text-muted-foreground">{t('chat.start.text')}</p>
       </section>
     );
   }
@@ -234,9 +235,9 @@ function Start({ offen, projects, glance }: { offen: Snapshot<OffenPage> | undef
       {items !== undefined ? (
         <Offen items={items} projects={projects} snapshot={offen} />
       ) : offen.state === 'forbidden' ? (
-        <Forbidden what="Offen" />
+        <Forbidden what={t('chat.offen.title')} />
       ) : (
-        offen.error !== null && <ErrorState what="Offen" error={offen.error} works="Die Kanäle funktionieren weiter." onRetry={() => retry('offen')} />
+        offen.error !== null && <ErrorState what={t('chat.offen.title')} error={offen.error} works={t('chat.start.channelsWork')} onRetry={() => retry('offen')} />
       )}
     </>
   );
@@ -268,14 +269,14 @@ export function Chat({
     if (channels.state === 'forbidden') {
       return (
         <main className="mx-auto box-border max-w-[1440px] px-3 pt-3 md:px-6 md:pt-4">
-          <Forbidden what="die Kanäle" />
+          <Forbidden what={t('chat.start.theChannels')} />
         </main>
       );
     }
     if (channels.state === 'error' && channels.error !== null) {
       return (
         <main className="mx-auto box-border max-w-[1440px] px-3 pt-3 md:px-6 md:pt-4">
-          <ErrorState what="Die Kanäle" plural error={channels.error} onRetry={() => retry('chat.channels')} />
+          <ErrorState what={t('chat.start.channels')} plural error={channels.error} onRetry={() => retry('chat.channels')} />
         </main>
       );
     }
@@ -284,7 +285,7 @@ export function Chat({
   const loading = channels.data === undefined || (withOffen && !settled(offen)) || (withProjects && !settled(projects));
   return (
     <main>
-      <Loading loading={loading} label="Chat" skeleton={CHAT_SKELETON}>
+      <Loading loading={loading} label={t('chat.start.title')} skeleton={CHAT_SKELETON}>
         {loading ? null : body()}
       </Loading>
     </main>
@@ -306,7 +307,7 @@ export function Chat({
         <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-3.5">
           {channelId !== undefined && channel === undefined ? (
             <section className="surface p-6">
-              <h1 className="m-0 text-[19px] font-[650]">Kanal nicht gefunden</h1>
+              <h1 className="m-0 text-[19px] font-[650]">{t('chat.start.notFound')}</h1>
             </section>
           ) : channel === undefined ? (
             <Start offen={withOffen ? offen : undefined} projects={projectList} glance={withProjects} />

@@ -15,18 +15,18 @@ import { byStage } from '@/lib/stages';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProjects, useRetry } from '@/resources';
 import { to } from '@/router';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 type Tone = 'neutral' | 'ok' | 'warn' | 'bad';
 
 /** How far prod is from dev, as the list shows it. */
 export function prodState(project: Project): { text: string; tone: Tone } {
   const prod = project.environments.find((e) => e.kind === 'prod');
-  if (prod === undefined) return { text: 'keine', tone: 'neutral' };
-  if (prod.health === 'bad') return { text: 'Störung', tone: 'bad' };
+  if (prod === undefined) return { text: t('projects.prod.none'), tone: 'neutral' };
+  if (prod.health === 'bad') return { text: t('projects.prod.bad'), tone: 'bad' };
   const behind = prod.behindDev ?? 0;
-  if (behind > 0) return { text: `${behind} hinter dev`, tone: 'warn' };
-  return { text: 'auf Stand', tone: 'ok' };
+  if (behind > 0) return { text: t('projects.prod.behind', behind), tone: 'warn' };
+  return { text: t('projects.upToDate'), tone: 'ok' };
 }
 
 /** What waits on me in the project. */
@@ -55,7 +55,7 @@ export function JumpLink({ label, url, title }: { label: string; url: string; ti
       title={title}
       className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-full bg-muted px-2.5 text-[13px] font-semibold text-foreground no-underline hover:bg-accent hover:text-accent-foreground"
     >
-      {label} ↗{external && <span className="sr-only"> (öffnet {new URL(url).host})</span>}
+      {label} ↗{external && <span className="sr-only">{t('projects.opens', new URL(url).host)}</span>}
     </a>
   );
 }
@@ -79,11 +79,11 @@ export function PlatformMark({ size = 'md' }: { size?: 'xs' | 'md' | 'lg' }) {
 
 function OpenBadge({ channel, open }: { channel: Channel | undefined; open: number }) {
   if (open === 0) return null;
-  const badge = <Badge tone="count">{open} offen</Badge>;
+  const badge = <Badge tone="count">{t('projects.open', open)}</Badge>;
   return channel === undefined ? (
     badge
   ) : (
-    <a href={to(`chat/${channel.id}`)} title="Offen im Chat" className="no-underline">
+    <a href={to(`chat/${channel.id}`)} title={t('projects.openInChat')} className="no-underline">
       {badge}
     </a>
   );
@@ -110,7 +110,7 @@ function PlatformCard({ project, open, channel }: { project: Project; open: numb
         <PlatformMark size="lg" />
         <Title project={project} />
       </div>
-      <dl className="m-0 flex flex-[1_1_360px] flex-wrap gap-1.5" title="dev → prod">
+      <dl className="m-0 flex flex-[1_1_360px] flex-wrap gap-1.5" title={t('projects.platformStages')}>
         {byStage(project.environments).map((env) => {
           const isProd = env.kind === 'prod';
           return (
@@ -123,7 +123,7 @@ function PlatformCard({ project, open, channel }: { project: Project; open: numb
       </dl>
       <div className="flex items-center gap-1.5">
         <OpenBadge channel={channel} open={open} />
-        {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title="Kanal der Plattform" />}
+        {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title={t('projects.platformChannel')} />}
       </div>
     </Card>
   );
@@ -141,22 +141,22 @@ function AppCard({ project, open, channel }: { project: Project; open: number; c
         <span className="flex-1" />
         <OpenBadge channel={channel} open={open} />
       </div>
-      <dl className="m-0 grid grid-cols-3 gap-1.5" title="Sandboxen → dev → prod">
+      <dl className="m-0 grid grid-cols-3 gap-1.5" title={t('projects.appStages')}>
         <div className="flex flex-col gap-0.5 rounded-lg bg-muted px-2.5 py-2">
-          <dt className="text-[11px] font-bold text-muted-foreground">Sandboxen</dt>
+          <dt className="text-[11px] font-bold text-muted-foreground">{t('projects.sandboxes')}</dt>
           <dd className="m-0 text-sm font-bold">{sandboxes}</dd>
         </div>
         <div className="flex flex-col gap-0.5 rounded-lg bg-muted px-2.5 py-2">
-          <dt className="text-[11px] font-bold text-muted-foreground">dev</dt>
+          <dt className="text-[11px] font-bold text-muted-foreground">{t('projects.stage.dev')}</dt>
           <dd className="m-0 font-mono text-[13px] font-semibold">{dev === undefined ? '–' : shortVersion(dev)}</dd>
         </div>
         <div className={cn('flex flex-col gap-0.5 rounded-lg px-2.5 py-2', TONE_TILE[prod.tone])}>
-          <dt className="text-[11px] font-bold">prod</dt>
+          <dt className="text-[11px] font-bold">{t('projects.stage.prod')}</dt>
           <dd className="m-0 text-[13px] font-bold">{prod.text}</dd>
         </div>
       </dl>
       <div className="flex flex-wrap items-center gap-1.5">
-        {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title="Kanal des Projekts" />}
+        {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title={t('projects.projectChannel')} />}
         {project.links.map((link) => (
           <JumpLink key={link.label} {...link} />
         ))}
@@ -201,21 +201,21 @@ export function Projects({ session }: { session: Session }) {
   return (
     <main className="mx-auto box-border flex max-w-[1360px] flex-col gap-3 px-3 pb-14 pt-4 md:px-8 md:pt-6">
       <div className="flex flex-wrap items-baseline gap-3">
-        <h1 className="m-0 text-[28px] font-[650] tracking-tight">Projekte</h1>
+        <h1 className="m-0 text-[28px] font-[650] tracking-tight">{t('projects.title')}</h1>
         <Stale snapshot={projects} section="delivery" />
       </div>
       {list === undefined && projects.state === 'forbidden' ? (
-        <Forbidden what="die Projekte" />
+        <Forbidden what={t('projects.theProjects')} />
       ) : list === undefined && projects.state === 'error' && projects.error !== null ? (
-        <ErrorState what="Die Projekte" plural error={projects.error} works={de.projects.worksWithout} onRetry={() => retry('projects')} />
+        <ErrorState what={t('projects.projects')} plural error={projects.error} works={t('projects.worksWithout')} onRetry={() => retry('projects')} />
       ) : (
-        <Loading loading={list === undefined} label="Projekte" skeleton={LIST_SKELETON}>
+        <Loading loading={list === undefined} label={t('projects.title')} skeleton={LIST_SKELETON}>
           {list !== undefined && (
-            <Degraded snapshot={projects} section="delivery" source={de.projects.sources.delivery} className="flex flex-col gap-3">
+            <Degraded snapshot={projects} section="delivery" source={t('projects.sources.delivery')} className="flex flex-col gap-3">
               {platform.length > 0 && (
                 <section aria-labelledby="group-platform" className="flex flex-col gap-2">
                   <h2 id="group-platform" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
-                    Plattform
+                    {t('projects.platform')}
                   </h2>
                   {platform.map((p) => (
                     <PlatformCard key={p.id} project={p} open={openFor(items, p.id)} channel={channelOf(channelList, p.id)} />
@@ -224,11 +224,11 @@ export function Projects({ session }: { session: Session }) {
               )}
               <section aria-labelledby="group-apps" className="flex flex-col gap-2">
                 <h2 id="group-apps" className="m-0 px-1 pt-2 text-xs font-bold text-muted-foreground">
-                  Apps · {apps.length}
+                  {t('projects.apps', apps.length)}
                 </h2>
                 {apps.length === 0 ? (
-                  <Empty kind="unused" title={de.projects.emptyTitle}>
-                    {de.projects.emptyText}
+                  <Empty kind="unused" title={t('projects.emptyTitle')}>
+                    {t('projects.emptyText')}
                   </Empty>
                 ) : (
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-4">

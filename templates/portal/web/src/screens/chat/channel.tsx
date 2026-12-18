@@ -12,6 +12,7 @@ import { Stale } from '@/components/state/stale';
 import { split } from '@/lib/open';
 import { allows, useChannelSync, useMessages, useRetry } from '@/resources';
 import { to } from '@/router';
+import { t } from '@/text';
 import { Composer, useOutbox } from './composer';
 import { MineRow, OtherRow, useItemActions, useTriageKeys } from './items';
 import { MessageItem, OutgoingItem } from './messages';
@@ -29,7 +30,7 @@ export function OpenHere({ items, projectId, projects }: { items: readonly BallI
   // reached by Tab through their buttons, and e, i, 1 … 9 act on the row in focus.
   useTriageKeys(strip, [...mine, ...others], actions, { reply: false });
   if (mine.length + others.length === 0 && !actions.said) return null;
-  const label = mine.length > 0 ? `${mine.length} offen hier` : `${others.length} bei anderen`;
+  const label = mine.length > 0 ? t('chat.here.mine', mine.length) : t('chat.here.others', others.length);
   return (
     <div className="border-b border-border bg-agent-tint">
       <div className="flex min-h-10 flex-wrap items-center gap-2 pl-4 pr-3 text-[13px]">
@@ -40,14 +41,14 @@ export function OpenHere({ items, projectId, projects }: { items: readonly BallI
         {actions.toast}
         <span className="flex-1" />
         <a href={to('chat')} className="jump text-muted-foreground">
-          Alle Projekte ↗
+          {t('chat.here.all')}
         </a>
       </div>
       <div ref={strip} tabIndex={-1} className="outline-none">
         {open && (
           <div className="flex flex-col gap-0.5 px-3 pb-2.5 pt-1.5">
             {mine.length > 0 && (
-              <ul aria-label="Offen hier: bei mir" className="m-0 flex list-none flex-col gap-0.5 p-0">
+              <ul aria-label={t('chat.here.mineList')} className="m-0 flex list-none flex-col gap-0.5 p-0">
                 {mine.map((item) => (
                   <MineRow key={item.id} item={item} projects={projects} run={actions.run} compact />
                 ))}
@@ -55,8 +56,8 @@ export function OpenHere({ items, projectId, projects }: { items: readonly BallI
             )}
             {others.length > 0 && (
               <>
-                <h2 className="m-0 px-2.5 pb-1 pt-1.5 text-xs font-bold text-muted-foreground">Bei anderen</h2>
-                <ul aria-label="Offen hier: bei anderen" className="m-0 flex list-none flex-col gap-0.5 p-0">
+                <h2 className="m-0 px-2.5 pb-1 pt-1.5 text-xs font-bold text-muted-foreground">{t('chat.here.othersTitle')}</h2>
+                <ul aria-label={t('chat.here.othersList')} className="m-0 flex list-none flex-col gap-0.5 p-0">
                   {others.map((item) => (
                     <OtherRow key={item.id} item={item} projects={projects} compact />
                   ))}
@@ -196,7 +197,7 @@ export function Channel({
           # {channel.name}
         </h1>
         {project && (
-          <a href={to(`projekte/${project.id}`)} className="jump" title="Zum Projekt">
+          <a href={to(`projekte/${project.id}`)} className="jump" title={t('chat.channel.toProject')}>
             {project.name} ↗
           </a>
         )}
@@ -206,19 +207,19 @@ export function Channel({
       {list === undefined && messages.state === 'forbidden' ? (
         <Forbidden what={`#${channel.name}`} compact />
       ) : list === undefined && messages.state === 'error' && messages.error !== null ? (
-        <ErrorState what="Der Verlauf" error={messages.error} onRetry={() => retry('chat.messages', { params: { id: channel.id } })} compact />
+        <ErrorState what={t('chat.channel.history')} error={messages.error} onRetry={() => retry('chat.messages', { params: { id: channel.id } })} compact />
       ) : (
         // Mounted while it loads and after, so that a skeleton once shown stays its 300 ms.
-        <Loading loading={list === undefined} label="Der Verlauf" skeleton={<SkeletonRows rows={4} className="p-2" />} className="flex-1">
+        <Loading loading={list === undefined} label={t('chat.channel.history')} skeleton={<SkeletonRows rows={4} className="p-2" />} className="flex-1">
           {list !== undefined && (
-            <Degraded snapshot={messages} section="chat" source="Der Chat" className="flex-1">
+            <Degraded snapshot={messages} section="chat" source={t('chat.channel.source')} className="flex-1">
               {/* Rendered with its content, so a screen reader hears what comes after, not the page as it loads. */}
-              <div ref={log} role="log" aria-label={`Verlauf von #${channel.name}`} className="flex-1">
-                <ol aria-label="Nachrichten" className="m-0 flex list-none flex-col gap-[18px] p-4">
+              <div ref={log} role="log" aria-label={t('chat.channel.log', channel.name)} className="flex-1">
+                <ol aria-label={t('chat.channel.messages')} className="m-0 flex list-none flex-col gap-[18px] p-4">
                   {list.length === 0 && pending.length === 0 && (
                     <li>
-                      <Empty kind="unused" title="Noch keine Nachrichten.">
-                        {readOnly ? undefined : 'Schreib die erste unten.'}
+                      <Empty kind="unused" title={t('chat.channel.emptyTitle')}>
+                        {readOnly ? undefined : t('chat.channel.emptyText')}
                       </Empty>
                     </li>
                   )}
@@ -228,7 +229,7 @@ export function Channel({
                     return [
                       <li key="unread" id="ungelesen" className="flex items-center gap-2 text-xs font-bold text-bad">
                         <span aria-hidden="true" className="h-px flex-1 bg-bad/40" />
-                        Neu
+                        {t('chat.channel.unread')}
                         <span aria-hidden="true" className="h-px flex-1 bg-bad/40" />
                       </li>,
                       item,
@@ -255,14 +256,14 @@ export function Channel({
       <div className="sticky bottom-4 z-10 flex h-0 justify-center">
         {fresh !== null && (
           <button type="button" onClick={seeFresh} className="surface -translate-y-full cursor-pointer rounded-full border-0 px-3.5 py-2 text-sm font-semibold shadow-md">
-            {fresh.count === 1 ? '1 neue Nachricht' : `${fresh.count} neue Nachrichten`} ↓
+            {t('chat.channel.fresh', fresh.count)}
           </button>
         )}
       </div>
       {readOnly ? (
         <p className="m-0 flex items-center gap-2 border-t border-border px-4 py-3 text-sm text-muted-foreground">
           <Icon name="lock" size={14} />
-          Nur lesen: deine Rolle schreibt nicht in Kanäle.
+          {t('chat.channel.readOnly')}
         </p>
       ) : (
         <Composer

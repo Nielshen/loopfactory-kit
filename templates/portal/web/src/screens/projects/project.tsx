@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProject, useRetry } from '@/resources';
 import { href, to } from '@/router';
-import { de } from '@/text/de';
+import { t } from '@/text';
 import { channelOf, JumpLink, openFor, PlatformMark } from './list';
 import { Overview } from './overview';
 
@@ -73,17 +73,17 @@ export type ProjectTab = 'ueberblick' | 'monitoring';
  * source. Sicherheit, Docs and Architektur come back with their capability.
  */
 export const TABS: readonly { id: ProjectTab; label: string; icon: IconName; title: string; feature: string }[] = [
-  { id: 'ueberblick', label: 'Überblick', icon: 'overview', title: 'Umgebungen, Deploys, Offen', feature: 'projects' },
-  { id: 'monitoring', label: 'Monitoring', icon: 'monitoring', title: 'Laufzeit: Metriken, Alarme', feature: 'monitoring' },
+  { id: 'ueberblick', label: t('projects.tabs.ueberblick'), icon: 'overview', title: t('projects.tabs.ueberblickTitle'), feature: 'projects' },
+  { id: 'monitoring', label: t('projects.sources.insight'), icon: 'monitoring', title: t('projects.tabs.monitoringTitle'), feature: 'monitoring' },
 ];
 
 export function isProjectTab(tab: string): tab is ProjectTab {
-  return TABS.some((t) => t.id === tab);
+  return TABS.some((entry) => entry.id === tab);
 }
 
 /** The tabs the session's features switch on. */
 export function tabsFor(session: Session): typeof TABS {
-  return TABS.filter((t) => hasFeature(session, t.feature));
+  return TABS.filter((entry) => hasFeature(session, entry.feature));
 }
 
 /** Deep link to project › tab. */
@@ -100,7 +100,7 @@ function Header({ project, snapshot, tab, session }: { project: Project; snapsho
     <header className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2.5">
         <Button variant="surface" size="icon" asChild>
-          <a href={to('projekte')} aria-label="Zurück zu Projekte" title="Alle Projekte">
+          <a href={to('projekte')} aria-label={t('projects.project.back')} title={t('projects.project.all')}>
             <Icon name="back" strokeWidth={2.2} />
           </a>
         </Button>
@@ -111,32 +111,32 @@ function Header({ project, snapshot, tab, session }: { project: Project; snapsho
         {project.links.map((link) => (
           <JumpLink key={link.label} {...link} />
         ))}
-        {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title="Kanal des Projekts" />}
+        {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title={t('projects.projectChannel')} />}
         <span className="flex-1" />
         {open > 0 && channel && (
           <Button variant="default" className="rounded-full" asChild>
-            <a href={to(`chat/${channel.id}`)} title={`Offen im Chat, in # ${channel.name}`}>
-              {open} offen →
+            <a href={to(`chat/${channel.id}`)} title={t('projects.project.openInChannel', channel.name)}>
+              {t('projects.project.open', open)}
             </a>
           </Button>
         )}
       </div>
-      <nav aria-label="Projekt" className="flex gap-1 overflow-x-auto border-b border-border">
-        {tabsFor(session).map((t) => {
-          const active = t.id === tab;
+      <nav aria-label={t('projects.project.nav')} className="flex gap-1 overflow-x-auto border-b border-border">
+        {tabsFor(session).map((entry) => {
+          const active = entry.id === tab;
           return (
             <a
-              key={t.id}
-              href={tabHref(project.id, t.id)}
-              title={t.title}
+              key={entry.id}
+              href={tabHref(project.id, entry.id)}
+              title={entry.title}
               aria-current={active ? 'page' : undefined}
               className={cn(
                 'inline-flex min-h-11 flex-none items-center gap-2 px-3.5 text-[15px] font-semibold no-underline',
                 active ? 'text-primary shadow-[inset_0_-3px_0_var(--primary)]' : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <Icon name={t.icon} size={17} />
-              {t.label}
+              <Icon name={entry.icon} size={17} />
+              {entry.label}
             </a>
           );
         })}
@@ -154,7 +154,7 @@ export function ProjectScreen({ projectId, tab, session }: { projectId: string; 
   if (data === undefined && project.state === 'forbidden') {
     return (
       <main className={shell}>
-        <Forbidden what="dieses Projekt" />
+        <Forbidden what={t('projects.project.this')} />
       </main>
     );
   }
@@ -162,27 +162,27 @@ export function ProjectScreen({ projectId, tab, session }: { projectId: string; 
     if (project.error.code === 'not-found') {
       return (
         <main className={shell}>
-          <h1 className="m-0 text-[22px] font-[650]">Projekt nicht gefunden</h1>
-          <p className="m-0 text-muted-foreground">{de.errors['not-found']}</p>
+          <h1 className="m-0 text-[22px] font-[650]">{t('projects.project.notFound')}</h1>
+          <p className="m-0 text-muted-foreground">{t('errors.not-found')}</p>
         </main>
       );
     }
     return (
       <main className={shell}>
-        <h1 className="m-0 text-[22px] font-[650]">Projekt</h1>
-        <ErrorState what="Das Projekt" error={project.error} works={de.projects.worksWithout} onRetry={() => retry('project', { params: { id: projectId } })} />
+        <h1 className="m-0 text-[22px] font-[650]">{t('projects.project.nav')}</h1>
+        <ErrorState what={t('projects.project.the')} error={project.error} works={t('projects.worksWithout')} onRetry={() => retry('project', { params: { id: projectId } })} />
       </main>
     );
   }
   return (
     <main className={shell}>
-      <Loading loading={data === undefined} label="Das Projekt" skeleton={PROJECT_SKELETON} className="flex flex-col gap-5">
+      <Loading loading={data === undefined} label={t('projects.project.the')} skeleton={PROJECT_SKELETON} className="flex flex-col gap-5">
         {data !== undefined && (
           <>
             <Header project={data} snapshot={project} tab={tab} session={session} />
             {tab === 'ueberblick' && <Overview project={data} snapshot={project} session={session} />}
             {tab === 'monitoring' && (
-              <Suspense fallback={<Loading loading label="Monitoring" skeleton={<PanelsSkeleton />} />}>
+              <Suspense fallback={<Loading loading label={t('projects.sources.insight')} skeleton={<PanelsSkeleton />} />}>
                 <MonitoringTab project={data} />
               </Suspense>
             )}

@@ -22,7 +22,7 @@ import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { hasFeature, useDeployments, useOffen, useProjects, useRetry } from '@/resources';
 import { to, usePlace } from '@/router';
-import { de } from '@/text/de';
+import { t } from '@/text';
 import { anchorHref, tagOf } from '../chat/items';
 
 /** The anchor of a deploy's row: `/projekte/<id>#deploy-<id>`. */
@@ -39,11 +39,11 @@ export function Environments({ project }: { project: Project }) {
     <section aria-labelledby="environments-title" className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2.5">
         <h2 id="environments-title" className="m-0 text-base font-bold">
-          {platform ? 'Cluster' : 'Umgebungen'}
+          {platform ? t('projects.overview.clusters') : t('projects.overview.environments')}
         </h2>
-        <span className="text-[13px] text-muted-foreground">{platform ? 'dev → prod' : 'Sandboxen → dev → prod'}</span>
+        <span className="text-[13px] text-muted-foreground">{platform ? t('projects.platformStages') : t('projects.appStages')}</span>
       </div>
-      <ol aria-label="Umgebungen von links nach rechts" className="m-0 flex list-none flex-wrap items-stretch gap-2.5 p-0">
+      <ol aria-label={t('projects.overview.leftToRight')} className="m-0 flex list-none flex-wrap items-stretch gap-2.5 p-0">
         {stages.map((group, i) => (
           <Fragment key={group[0]?.kind ?? i}>
             {i > 0 && (
@@ -63,11 +63,11 @@ export function Environments({ project }: { project: Project }) {
   );
 }
 
-const OUTCOME: Record<DeploymentOutcome, { text: string; health: Health }> = {
-  succeeded: { text: 'erfolgreich', health: 'ok' },
-  failed: { text: 'fehlgeschlagen', health: 'bad' },
-  progressing: { text: 'läuft', health: 'unknown' },
-  'rolled-back': { text: 'zurückgerollt', health: 'warn' },
+const OUTCOME: Record<DeploymentOutcome, Health> = {
+  succeeded: 'ok',
+  failed: 'bad',
+  progressing: 'unknown',
+  'rolled-back': 'warn',
 };
 
 /** How many deploys the card shows, unless a link names an older one. */
@@ -86,20 +86,20 @@ function DeploysCard({ project }: { project: Project }) {
     <section aria-labelledby="deploys-title" className="surface flex min-w-0 flex-[2_1_420px] flex-col gap-1.5 px-[18px] py-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <h2 id="deploys-title" className="m-0 text-base font-bold">
-          Letzte Deploys
+          {t('projects.overview.deploys')}
         </h2>
       </div>
       {all === undefined && deployments.state === 'forbidden' ? (
-        <Forbidden what="die Deploys" compact />
+        <Forbidden what={t('projects.overview.theDeploys')} compact />
       ) : all === undefined && deployments.state === 'error' && deployments.error !== null ? (
-        <ErrorState what="Die Deploys" plural compact error={deployments.error} onRetry={() => retry('deployments', { params: { id: project.id } })} />
+        <ErrorState what={t('projects.overview.deploysWhat')} plural compact error={deployments.error} onRetry={() => retry('deployments', { params: { id: project.id } })} />
       ) : (
-        <Loading loading={all === undefined} label="Die Deploys" skeleton={<SkeletonRows rows={3} />}>
+        <Loading loading={all === undefined} label={t('projects.overview.deploysWhat')} skeleton={<SkeletonRows rows={3} />}>
           {items !== undefined && (
-            <Degraded snapshot={deployments} section="delivery" source={de.projects.sources.delivery}>
+            <Degraded snapshot={deployments} section="delivery" source={t('projects.sources.delivery')}>
               {items.length === 0 ? (
-                <Empty kind="unused" title={de.projects.noDeploys}>
-                  {de.projects.noDeploysText}
+                <Empty kind="unused" title={t('projects.noDeploys')}>
+                  {t('projects.noDeploysText')}
                 </Empty>
               ) : (
                 <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -114,15 +114,15 @@ function DeploysCard({ project }: { project: Project }) {
                       </Badge>
                       <span className="min-w-0 flex-[1_1_160px] truncate font-semibold">{d.version.title ?? d.version.ref ?? shortDigest(d.version.digest)}</span>
                       {d.version.commit === undefined ? (
-                        <CopyId label="Digest" value={d.version.digest} short={shortDigest(d.version.digest)} />
+                        <CopyId label={t('projects.digest')} value={d.version.digest} short={shortDigest(d.version.digest)} />
                       ) : (
-                        <CopyId label="Commit" value={d.version.commit} short={shortSha(d.version.commit)} />
+                        <CopyId label={t('projects.commit')} value={d.version.commit} short={shortSha(d.version.commit)} />
                       )}
                       {d.by !== undefined && <span className="text-xs text-muted-foreground">{d.by.name}</span>}
                       <time dateTime={d.at} className="text-xs text-muted-foreground">
                         {at(d.at)}
                       </time>
-                      <HealthMark health={OUTCOME[d.outcome].health} word={OUTCOME[d.outcome].text} />
+                      <HealthMark health={OUTCOME[d.outcome]} word={t(`projects.outcome.${d.outcome}`)} />
                     </li>
                   ))}
                 </ul>
@@ -141,9 +141,9 @@ function OpenCard({ project }: { project: Project }) {
   return (
     <section aria-labelledby="open-title" className="surface flex flex-[1_1_300px] flex-col gap-1.5 px-[18px] py-4">
       <h2 id="open-title" className="m-0 mb-1 text-base font-bold">
-        Offen bei mir in {project.name}
+        {t('projects.overview.openFor', project.name)}
       </h2>
-      {offen.data !== undefined && open.length === 0 && <Empty kind="done" title="Nichts offen." />}
+      {offen.data !== undefined && open.length === 0 && <Empty kind="done" title={t('projects.overview.nothingOpen')} />}
       {open.map((item) => {
         const tag = tagOf(item);
         const content = (
@@ -173,7 +173,7 @@ function PlatformApps() {
   return (
     <section aria-labelledby="apps-title" className="surface flex flex-[1_1_260px] flex-col gap-1.5 px-[18px] py-4">
       <h2 id="apps-title" className="m-0 text-base font-bold">
-        Apps auf der Plattform
+        {t('projects.overview.platformApps')}
       </h2>
       {projects.data?.items
         .filter((p) => p.kind === 'app')
@@ -192,7 +192,7 @@ function PlatformApps() {
 export function Overview({ project, snapshot, session }: { project: Project; snapshot: Snapshot<Project>; session: Session }) {
   return (
     <>
-      <Degraded snapshot={snapshot} section="delivery" source={de.projects.sources.delivery}>
+      <Degraded snapshot={snapshot} section="delivery" source={t('projects.sources.delivery')}>
         <Environments project={project} />
       </Degraded>
       <div className="flex flex-wrap items-start gap-4">

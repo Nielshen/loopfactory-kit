@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { loginHref } from '@/router';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 export function ExpiredDialog() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -31,10 +31,10 @@ export function ExpiredDialog() {
     >
       <div className="flex flex-col items-start gap-3 px-6 py-5">
         <h2 id="lf-expired-title" className="m-0 text-[17px] font-[650]">
-          {de.session.expiredTitle}
+          {t('session.expiredTitle')}
         </h2>
         <p id="lf-expired-text" className="m-0 text-sm text-muted-foreground">
-          {de.session.expiredText}
+          {t('session.expiredText')}
         </p>
         {/* The modal keeps the user where they are: the place now is the one to return to. */}
         <a
@@ -42,7 +42,7 @@ export function ExpiredDialog() {
           autoFocus
           className="inline-flex min-h-10 items-center rounded-lg bg-primary px-3.5 text-sm font-[650] text-primary-foreground no-underline hover:bg-primary/90"
         >
-          {de.session.signIn}
+          {t('session.signIn')}
         </a>
       </div>
     </dialog>

@@ -53,7 +53,7 @@ describe('EnvTile', () => {
     expect(tile.id).toBe(envAnchor('prod'));
     const t = within(tile);
     expect(t.getByText('gesund')).toBeTruthy();
-    expect(t.getByText('vor 1 h')).toBeTruthy();
+    expect(t.getByText('vor 1 Std.')).toBeTruthy();
     expect(t.getByRole('button', { name: 'Commit 85b0f53 kopieren' })).toBeTruthy();
     expect(t.getByRole('button', { name: 'Digest sha256:0d9e8f7a6b5c kopieren' })).toBeTruthy();
     expect(t.getByText('v1.4.0')).toBeTruthy();
@@ -75,7 +75,7 @@ describe('EnvTile', () => {
     renderInRuntime(<EnvTile env={env({ name: 'pr-141', kind: 'sandbox', behindDev: 1, expiresAt: '2026-03-02T09:30:00Z' })} now={NOW} />);
     const tile = screen.getByRole('article', { name: 'pr-141: Teillieferungen' });
     expect(within(tile).getByText('1 Commit hinter dev')).toBeTruthy();
-    expect(within(tile).getByText('endet in 30 min')).toBeTruthy();
+    expect(within(tile).getByText('endet in 30 Min.')).toBeTruthy();
   });
 
   test('a distance to dev the source does not know is not shown, never as "auf Stand"', () => {

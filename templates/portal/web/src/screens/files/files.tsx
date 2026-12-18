@@ -6,11 +6,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { acceptedLine, formatBytes, typeLabel } from '@/lib/bytes';
 import { browser } from '@/lib/download';
+import { number } from '@/lib/format';
 import { ago } from '@/lib/time';
 import { failure, type Uploader, type UploadRow } from '@/lib/uploads';
 import { cn } from '@/lib/utils';
 import type { NavEntry } from '@/navigation';
 import { useSession } from '@/resources';
+import { t } from '@/text/lazy';
 import { Page } from '../admin/page';
 import { useFilesSource, type FilesSource } from './source';
 
@@ -74,7 +76,7 @@ function DropZone({ limits, onFiles }: { limits: FilesLimits; onFiles: (files: F
   };
   return (
     <section
-      aria-label="Hochladen"
+      aria-label={t('files.upload')}
       onDragOver={(e) => {
         e.preventDefault();
         setOver(true);
@@ -89,16 +91,16 @@ function DropZone({ limits, onFiles }: { limits: FilesLimits; onFiles: (files: F
       <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-full bg-accent text-accent-foreground">
         <Icon name="file" size={20} />
       </span>
-      <p className="m-0 font-[650]">Dateien hierher ziehen</p>
+      <p className="m-0 font-[650]">{t('files.drop')}</p>
       <Button variant="default" onClick={() => input.current?.click()}>
-        Dateien auswählen
+        {t('files.pick')}
       </Button>
       <input
         ref={input}
         type="file"
         multiple
         hidden
-        aria-label="Dateien auswählen"
+        aria-label={t('files.pick')}
         accept={limits.allowedTypes.join(',')}
         onChange={(e) => {
           onFiles([...(e.target.files ?? [])]);
@@ -106,18 +108,18 @@ function DropZone({ limits, onFiles }: { limits: FilesLimits; onFiles: (files: F
         }}
       />
       <p className="m-0 text-xs text-muted-foreground">
-        Bis {formatBytes(limits.maxFileBytes)} je Datei · {acceptedLine(limits.allowedTypes)}
+        {t('files.limits', formatBytes(limits.maxFileBytes), acceptedLine(limits.allowedTypes))}
       </p>
     </section>
   );
 }
 
-const STATE: Record<UploadRow['state'], { label: (row: UploadRow) => string; tone: 'info' | 'ok' | 'bad' }> = {
-  starting: { label: () => 'Wartet', tone: 'info' },
-  uploading: { label: (r) => `Lädt hoch · ${Math.round(r.progress * 100)} %`, tone: 'info' },
-  verifying: { label: () => 'Wird geprüft', tone: 'info' },
-  done: { label: () => 'Fertig', tone: 'ok' },
-  failed: { label: () => 'Fehlgeschlagen', tone: 'bad' },
+const TONE: Record<UploadRow['state'], 'info' | 'ok' | 'bad'> = {
+  starting: 'info',
+  uploading: 'info',
+  verifying: 'info',
+  done: 'ok',
+  failed: 'bad',
 };
 
 /** The running and finished uploads: progress, errors, cancel and retry. */
@@ -127,14 +129,13 @@ function Uploads({ uploader, rows }: { uploader: Uploader; rows: readonly Upload
   return (
     <section aria-labelledby="uploads-title" className="surface flex flex-col px-[18px] py-4">
       <h2 id="uploads-title" className="m-0 pb-1 text-base font-bold">
-        Uploads
+        {t('files.uploads')}
       </h2>
       <p className="sr-only" aria-live="polite">
-        {`${done} von ${rows.length} hochgeladen${failed > 0 ? `, ${failed} fehlgeschlagen` : ''}`}
+        {t('files.progress', done, rows.length, failed)}
       </p>
       <ul className="m-0 flex list-none flex-col p-0">
         {rows.map((row) => {
-          const state = STATE[row.state];
           const running = row.state === 'starting' || row.state === 'uploading' || row.state === 'verifying';
           return (
             <li key={row.id} className="flex flex-col gap-1.5 border-b border-muted py-2.5 last:border-b-0">
@@ -143,27 +144,27 @@ function Uploads({ uploader, rows }: { uploader: Uploader; rows: readonly Upload
                   {row.name}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">{formatBytes(row.size)}</span>
-                <Badge tone={state.tone}>{state.label(row)}</Badge>
+                <Badge tone={TONE[row.state]}>{t(`files.state.${row.state}`, number(Math.round(row.progress * 100)))}</Badge>
                 {running && row.state !== 'verifying' && (
-                  <Button size="sm" variant="ghost" aria-label={`${row.name}: abbrechen`} onClick={() => uploader.cancel(row.id)}>
-                    Abbrechen
+                  <Button size="sm" variant="ghost" aria-label={t('files.cancelFor', row.name)} onClick={() => uploader.cancel(row.id)}>
+                    {t('files.cancel')}
                   </Button>
                 )}
                 {row.state === 'failed' && row.retryable === true && (
-                  <Button size="sm" aria-label={`${row.name}: erneut versuchen`} onClick={() => uploader.retry(row.id)}>
-                    Erneut versuchen
+                  <Button size="sm" aria-label={t('files.retryFor', row.name)} onClick={() => uploader.retry(row.id)}>
+                    {t('states.retry')}
                   </Button>
                 )}
                 {(row.state === 'done' || row.state === 'failed') && (
-                  <Button size="sm" variant="ghost" aria-label={`${row.name}: ausblenden`} onClick={() => uploader.dismiss(row.id)}>
-                    Ausblenden
+                  <Button size="sm" variant="ghost" aria-label={t('files.dismissFor', row.name)} onClick={() => uploader.dismiss(row.id)}>
+                    {t('files.dismiss')}
                   </Button>
                 )}
               </div>
               {running && (
                 <div
                   role="progressbar"
-                  aria-label={`${row.name} hochladen`}
+                  aria-label={t('files.uploading', row.name)}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.round(row.progress * 100)}
@@ -221,22 +222,22 @@ function FileRowView({ file, showOwner, canDelete, onDeleted }: { file: FileView
       <td className={cn(cell, 'whitespace-nowrap text-right')}>
         {confirm ? (
           <span className="inline-flex items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Wirklich löschen?</span>
-            <Button size="sm" variant="default" aria-label={`${file.name} löschen`} onClick={() => void remove()}>
-              Löschen
+            <span className="text-xs text-muted-foreground">{t('files.sure')}</span>
+            <Button size="sm" variant="default" aria-label={t('files.deleteFor', file.name)} onClick={() => void remove()}>
+              {t('files.delete')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-              Behalten
+              {t('files.keep')}
             </Button>
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5">
-            <Button size="sm" aria-label={`${file.name} herunterladen`} onClick={() => void download()}>
-              Herunterladen
+            <Button size="sm" aria-label={t('files.downloadFor', file.name)} onClick={() => void download()}>
+              {t('files.download')}
             </Button>
             {canDelete && (
-              <Button size="sm" variant="ghost" aria-label={`${file.name} löschen`} onClick={() => setConfirm(true)}>
-                Löschen
+              <Button size="sm" variant="ghost" aria-label={t('files.deleteFor', file.name)} onClick={() => setConfirm(true)}>
+                {t('files.delete')}
               </Button>
             )}
           </span>
@@ -297,21 +298,20 @@ export function Files({ entry }: { entry: NavEntry }) {
   const uploader = useUploader(canWrite ? limits : undefined, reload);
   const rows = useSyncExternalStore(uploader?.subscribe ?? noSubscription, uploader?.rows ?? (() => NO_ROWS));
 
-  if (limits === undefined || list === undefined) return <main className="p-8 text-muted-foreground">Lädt …</main>;
+  if (limits === undefined || list === undefined) return <main className="p-8 text-muted-foreground">{t('shell.loading')}</main>;
   const showOwner = owner === undefined;
-  const count = `${list.length}${next === null ? '' : '+'}`;
   return (
     <Page
       title={entry.label}
       icon={entry.icon}
-      lead={`${count} ${count === '1' ? 'Datei' : 'Dateien'}`}
+      lead={t('files.count', list.length, next !== null)}
       aside={
         seesAll && (
           <Segmented<View>
-            label="Welche Dateien"
+            label={t('files.which')}
             options={[
-              { id: 'mine', label: 'Meine' },
-              { id: 'all', label: 'Alle der Organisation' },
+              { id: 'mine', label: t('files.mine') },
+              { id: 'all', label: t('files.all') },
             ]}
             value={view}
             onChange={setView}
@@ -323,22 +323,22 @@ export function Files({ entry }: { entry: NavEntry }) {
       {uploader && rows.length > 0 && <Uploads uploader={uploader} rows={rows} />}
       <section aria-labelledby="files-title" className="surface flex min-w-0 flex-col gap-2 px-[18px] py-4">
         <h2 id="files-title" className="m-0 text-base font-bold">
-          {showOwner ? 'Alle Dateien' : 'Meine Dateien'}
+          {showOwner ? t('files.allTitle') : t('files.mineTitle')}
         </h2>
         {list.length === 0 ? (
-          <p className="m-0 py-4 text-muted-foreground">{canWrite ? 'Noch keine Dateien. Zieh die erste hierher.' : 'Noch keine Dateien.'}</p>
+          <p className="m-0 py-4 text-muted-foreground">{canWrite ? t('files.emptyWriter') : t('files.empty')}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="text-left text-xs text-muted-foreground">
-                  {['Name', 'Größe', 'Typ', ...(showOwner ? ['Von'] : []), 'Hochgeladen'].map((h) => (
+                  {[t('files.columns.name'), t('files.columns.size'), t('files.columns.type'), ...(showOwner ? [t('files.columns.owner')] : []), t('files.columns.uploaded')].map((h) => (
                     <th key={h} scope="col" className="border-b border-muted px-3 py-2.5 font-bold">
                       {h}
                     </th>
                   ))}
                   <th scope="col" className="border-b border-muted px-3 py-2.5">
-                    <span className="sr-only">Aktionen</span>
+                    <span className="sr-only">{t('files.columns.actions')}</span>
                   </th>
                 </tr>
               </thead>
@@ -352,11 +352,11 @@ export function Files({ entry }: { entry: NavEntry }) {
         )}
         {next !== null && (
           <Button size="sm" className="self-start" disabled={loadingMore} aria-busy={loadingMore} onClick={() => void loadMore()}>
-            {loadingMore ? 'Lädt …' : 'Mehr laden'}
+            {loadingMore ? t('shell.loading') : t('files.more')}
           </Button>
         )}
         {moreError && <p className="m-0 text-sm text-bad">{moreError}</p>}
-        {!canWrite && <p className="m-0 pt-1 text-[13px] text-muted-foreground">Hochladen und Löschen können Owner, Admins und Entwickler.</p>}
+        {!canWrite && <p className="m-0 pt-1 text-[13px] text-muted-foreground">{t('files.writers')}</p>}
       </section>
     </Page>
   );

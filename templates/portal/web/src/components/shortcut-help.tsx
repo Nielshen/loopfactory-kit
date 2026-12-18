@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { isApple, KEYMAP, keyCaps, keysText, type KeyGroup, type KeyId, type KeyRow, type Keys } from '@/lib/keys';
+import { t } from '@/text/lazy';
 import { Icon } from './icons';
 
 function Caps({ row, apple }: { row: KeyRow; apple: boolean }) {
@@ -73,12 +74,12 @@ export function ShortcutHelp({ keys, enabled, onClose }: { keys: Keys; enabled: 
     >
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
         <h2 id="lf-keys-title" className="m-0 flex-1 text-[17px] font-[650]">
-          Tastenkürzel
+          {t('shortcuts.title')}
         </h2>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Schließen"
+          aria-label={t('palette.close')}
           autoFocus
           className="flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-foreground hover:bg-muted"
         >
@@ -111,9 +112,7 @@ export function ShortcutHelp({ keys, enabled, onClose }: { keys: Keys; enabled: 
           );
         })}
         <p className="m-0 text-xs text-muted-foreground">
-          {enabled
-            ? 'Einzelne Tasten wirken nicht, solange ein Textfeld den Fokus hat. Im Kontomenü lassen sie sich abschalten.'
-            : 'Einzelne Tasten sind im Kontomenü abgeschaltet; nur die Palette mit Modifikator wirkt.'}
+          {enabled ? t('shortcuts.on') : t('shortcuts.off')}
         </p>
       </div>
     </dialog>

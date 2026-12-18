@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { Icon } from '@/components/icons';
 import { useRuntime } from '@/runtime';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 /** Failed pulses in a row before the console counts as offline. */
 export const OFFLINE_AFTER = 2;
@@ -36,7 +36,7 @@ export function OfflineLine() {
   return (
     <p data-state="offline" className="m-0 flex min-h-9 items-center justify-center gap-2 bg-warn-soft px-4 text-sm font-semibold text-warn">
       <Icon name="alert" size={14} />
-      {de.states.offline}
+      {t('states.offline')}
     </p>
   );
 }

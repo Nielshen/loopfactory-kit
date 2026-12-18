@@ -21,7 +21,7 @@ import { useFilesSource } from '@/screens/files/source';
 import { Projects } from '@/screens/projects/list';
 import { isProjectTab, ProjectScreen, tabHref, tabsFor } from '@/screens/projects/project';
 import { Stub } from '@/screens/stub';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 // The palette is a chunk of its own: it loads on the first ⌘K, not with the console.
 const Palette = lazy(() => import('@/components/palette'));
@@ -37,7 +37,7 @@ export function focusContent(): void {
 }
 
 function NotFound() {
-  return <Stub title="Nicht gefunden" />;
+  return <Stub title={t('shell.notFound')} />;
 }
 
 /** A switched-on entry: its screen where it has one, else its empty state. */
@@ -45,7 +45,7 @@ function EntryScreen({ entry }: { entry: NavEntry }) {
   const files = useFilesSource();
   if (entry.id === 'dateien' && files !== null) {
     return (
-      <Suspense fallback={<main className="p-8 text-muted-foreground">Lädt …</main>}>
+      <Suspense fallback={<main className="p-8 text-muted-foreground">{t('shell.loading')}</main>}>
         <Files entry={entry} />
       </Suspense>
     );
@@ -111,14 +111,14 @@ const SHELL_SKELETON = (
 
 /** Without a session: signing in, or why it failed. The sign-in brings the user back here. */
 function NoSession({ state, code }: { state: State; code: ApiErrorCode | undefined }) {
-  if (state === 'loading') return <Loading loading label="Die Konsole" skeleton={SHELL_SKELETON} />;
+  if (state === 'loading') return <Loading loading label={t('shell.console')} skeleton={SHELL_SKELETON} />;
   return (
     <main className="mx-auto box-border flex max-w-[640px] flex-col items-start gap-3 px-6 py-10">
-      <h1 className="m-0 text-[22px] font-[650]">{code === 'unauthenticated' ? 'Nicht angemeldet' : 'Die Konsole ist gerade nicht erreichbar'}</h1>
-      <p className="m-0 text-muted-foreground">{de.errors[code ?? 'internal']}</p>
+      <h1 className="m-0 text-[22px] font-[650]">{code === 'unauthenticated' ? t('shell.signedOut') : t('shell.unreachable')}</h1>
+      <p className="m-0 text-muted-foreground">{t(`errors.${code ?? 'internal'}`)}</p>
       {code === 'unauthenticated' && (
         <a className="jump" href={loginHref()}>
-          Anmelden ↗
+          {t('shell.signIn')}
         </a>
       )}
     </main>
@@ -136,7 +136,7 @@ function SkipLink() {
       }}
       className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground focus:no-underline"
     >
-      Zum Inhalt springen
+      {t('shell.skip')}
     </a>
   );
 }

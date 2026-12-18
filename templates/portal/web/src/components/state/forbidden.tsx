@@ -4,11 +4,11 @@
  */
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 export function Forbidden({
   what,
-  who = de.states.owner,
+  who = t('states.owner'),
   compact = false,
   className,
 }: {
@@ -20,7 +20,7 @@ export function Forbidden({
   compact?: boolean;
   className?: string;
 }) {
-  const title = de.states.forbiddenTitle(what);
+  const title = t('states.forbiddenTitle', what);
   return (
     <div data-state="forbidden" className={cn('flex flex-col items-start gap-1.5', compact ? 'p-4' : 'surface px-6 py-6', className)}>
       {compact ? (
@@ -35,7 +35,7 @@ export function Forbidden({
         </h2>
       )}
       <p className="m-0 text-sm text-muted-foreground">
-        {de.states.forbiddenText} {de.states.forbiddenWho(who)}
+        {t('states.forbiddenText')} {t('states.forbiddenWho', who)}
       </p>
     </div>
   );

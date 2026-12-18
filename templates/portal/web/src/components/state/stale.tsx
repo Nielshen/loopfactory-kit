@@ -12,15 +12,16 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Snapshot } from '@/api/cache';
 import type { Sections } from '@/api/gen';
 import { usePulse } from '@/api/use-resource';
+import { clock } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useRuntime } from '@/runtime';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 export type Section = keyof Sections;
 
 /** "14:02": the time of day data is from. */
 export function clockTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  return clock(ms);
 }
 
 /** Codes that say a source is down, not that the request was wrong. */
@@ -72,7 +73,7 @@ export function Stale({ snapshot, section, className }: { snapshot: Snapshot<unk
   if (since === null || down) return null;
   return (
     <span data-state="stale" className={cn('text-xs text-muted-foreground', className)}>
-      {de.states.asOf(clockTime(since))}
+      {t('states.asOf', clockTime(since))}
     </span>
   );
 }

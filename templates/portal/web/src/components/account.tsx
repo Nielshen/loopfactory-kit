@@ -2,7 +2,7 @@ import type { Session } from '@/api/gen';
 import { setNotify, useNotifySettings } from '@/lib/notify';
 import { roleLine } from '@/lib/roles';
 import { THEME_CHOICES, useTheme, type ThemeChoice } from '@/lib/theme';
-import { de } from '@/text/de';
+import { t } from '@/text';
 import { Avatar } from './people';
 import { useShortcutSettings } from './shortcuts';
 import {
@@ -27,17 +27,17 @@ function NotifyItems() {
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuLabel>{de.notify.title}</DropdownMenuLabel>
+      <DropdownMenuLabel>{t('notify.title')}</DropdownMenuLabel>
       <DropdownMenuCheckboxItem
         checked={notify.on}
         disabled={notify.blocked}
         onCheckedChange={(on) => void setNotify(on === true)}
         aria-describedby="lf-notify-hint"
       >
-        {notify.blocked ? de.notify.blocked : de.notify.browser}
+        {notify.blocked ? t('notify.blocked') : t('notify.browser')}
       </DropdownMenuCheckboxItem>
       <p id="lf-notify-hint" className="m-0 px-2.5 pb-1.5 pl-[34px] text-xs text-muted-foreground">
-        {de.notify.hint}
+        {t('notify.hint')}
       </p>
     </>
   );
@@ -52,7 +52,7 @@ export function AccountMenu({ session }: { session: Session }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Konto: ${user.name}`}
+        aria-label={t('account.label', user.name)}
         title={`${user.name} · ${roleLine(session)}`}
         className="ml-1.5 flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-muted data-[state=open]:bg-accent"
       >
@@ -62,33 +62,33 @@ export function AccountMenu({ session }: { session: Session }) {
         <div className="flex items-center gap-2.5 px-2.5 pb-2 pt-1.5">
           <Avatar actor={actor} size="lg" />
           <div className="flex min-w-0 flex-col">
-            <span className="text-xs font-semibold text-muted-foreground">Angemeldet als</span>
+            <span className="text-xs font-semibold text-muted-foreground">{t('account.signedIn')}</span>
             <strong className="truncate text-sm font-[650]">{user.name}</strong>
             <span className="truncate text-xs text-muted-foreground">{user.loginName}</span>
           </div>
         </div>
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 px-2.5 pb-2 text-xs">
-          <dt className="text-muted-foreground">Organisation</dt>
+          <dt className="text-muted-foreground">{t('account.organisation')}</dt>
           <dd className="m-0 font-semibold">{session.organisation.name}</dd>
-          <dt className="text-muted-foreground">Rolle</dt>
+          <dt className="text-muted-foreground">{t('account.role')}</dt>
           <dd className="m-0 font-semibold">{roleLine(session)}</dd>
         </dl>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Darstellung</DropdownMenuLabel>
+        <DropdownMenuLabel>{t('account.appearance')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={theme} onValueChange={(value) => setTheme(value as ThemeChoice)}>
-          {THEME_CHOICES.map((c) => (
-            <DropdownMenuRadioItem key={c.id} value={c.id} className="min-h-10">
-              {c.label}
+          {THEME_CHOICES.map((choice) => (
+            <DropdownMenuRadioItem key={choice} value={choice} className="min-h-10">
+              {t(`account.theme.${choice}`)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Tastatur</DropdownMenuLabel>
+        <DropdownMenuLabel>{t('account.keyboard')}</DropdownMenuLabel>
         <DropdownMenuCheckboxItem checked={shortcuts.enabled} onCheckedChange={(on) => shortcuts.setEnabled(on === true)}>
-          Einzeltasten-Kürzel
+          {t('account.singleKeys')}
         </DropdownMenuCheckboxItem>
         <DropdownMenuItem onSelect={shortcuts.openHelp} className="min-h-11 pl-[34px]">
-          Alle Tastenkürzel
+          {t('account.allKeys')}
           <kbd className="key-cap ml-auto" aria-hidden="true">
             ?
           </kbd>

@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { useRuntime } from '@/runtime';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 /** How long "kopiert" stays. */
 export const COPIED_MS = 2_000;
@@ -59,15 +59,15 @@ export function CopyId({
       <button
         type="button"
         onClick={copy}
-        aria-label={de.copy.button(label, short)}
-        title={de.copy.button(label, value)}
+        aria-label={t('copy.button', label, short)}
+        title={t('copy.button', label, value)}
         className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
       >
         <Icon name={said === 'copied' ? 'check' : 'copy'} size={13} />
       </button>
       {/* Not a `status`: a screen has many ids, and its own status line stays the one. */}
       <span aria-live="polite" className="sr-only">
-        {said === 'copied' ? de.copy.done(label) : said === 'failed' ? de.copy.failed : ''}
+        {said === 'copied' ? t('copy.done', label) : said === 'failed' ? t('copy.failed') : ''}
       </span>
     </span>
   );

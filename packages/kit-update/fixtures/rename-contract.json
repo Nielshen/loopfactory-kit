@@ -1,5 +1,5 @@
 {
-  "about": "The rename lf-kit update shares with the harness's new-app (loopfactory-agents a2ed56a, src/kit-lock.ts renamed, tests in src/kit-lock.test.ts). Each case: the template's name, the copy's app name, a text of the template and the text new-app writes for it. A case with a note pins a known gap of the shared rule; change it only together with the harness.",
+  "about": "The rename lf-kit update shares with the harness's new-app (loopfactory-agents a2ed56a, src/kit-lock.ts renamed, tests in src/kit-lock.test.ts). Each case: the template's name, the copy's app name, a text of the template and the text new-app writes for it. A case with a note pins a known gap of the shared rule. The harness keeps the same cases inline, so the two are kept in step by hand: change a case only together with the harness.",
   "cases": [
     { "template": "portal", "app": "acme-portal", "input": "[package]\nname = \"portal\"\n", "expected": "[package]\nname = \"acme-portal\"\n" },
     { "template": "portal", "app": "acme-portal", "input": "portal-api = { path = \"crates/api\" }", "expected": "acme-portal-api = { path = \"crates/api\" }" },

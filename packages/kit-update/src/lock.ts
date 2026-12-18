@@ -249,7 +249,7 @@ export function renamed(text: string, from: string, app: string, style: RenameSt
 function inRustPathOrWasm(text: string, start: number, end: number): boolean {
   if (text.endsWith('_', start) || text.endsWith('::', start)) return true;
   if (text.startsWith('_', end) || text.startsWith('::', end)) return true;
-  return /^\.wasm(?![\p{L}\p{N}])/u.test(text.slice(end, end + 7));
+  return /^\.wasm(?![\p{L}\p{N}])/u.test(text.slice(end, end + 6));
 }
 
 function literal(name: string): string {

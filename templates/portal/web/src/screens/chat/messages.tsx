@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
+import { alertAnchor, monitoringHref } from '@/screens/projects/project';
 import type { Outgoing } from './composer';
 import { withMentions } from './parts';
 
@@ -57,7 +58,7 @@ function AlertCard({ body, projectId }: { body: Body<'alert'>; projectId: string
       {resolved && <Badge tone="ok">behoben</Badge>}
       <span className="flex-1" />
       {projectId !== undefined && (
-        <a href={to(`projekte/${projectId}/monitoring`)} className="jump">
+        <a href={monitoringHref(projectId, { env: body.env }, alertAnchor(body.alert))} className="jump">
           Monitoring ↗
         </a>
       )}

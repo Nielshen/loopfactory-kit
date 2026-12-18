@@ -24,12 +24,14 @@ const IMPLICIT: Record<string, string> = {
   H6: 'heading',
   SELECT: 'combobox',
   TEXTAREA: 'textbox',
+  FIGURE: 'figure',
+  TABLE: 'table',
 };
 
 /** Roles that are shown with a name taken from their text. */
 const NAMED_BY_TEXT = new Set(['link', 'button', 'heading', 'option', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'tab']);
 /** Roles worth a line; others only pass their children through. */
-const SHOWN = new Set([...NAMED_BY_TEXT, 'navigation', 'main', 'region', 'list', 'listitem', 'dialog', 'textbox', 'combobox', 'listbox', 'group', 'menu', 'status', 'checkbox', 'searchbox']);
+const SHOWN = new Set([...NAMED_BY_TEXT, 'navigation', 'main', 'region', 'list', 'listitem', 'dialog', 'textbox', 'combobox', 'listbox', 'group', 'menu', 'status', 'checkbox', 'searchbox', 'figure', 'table']);
 
 function role(element: Element): string | undefined {
   const explicit = element.getAttribute('role');
@@ -78,6 +80,8 @@ function states(element: Element, as: string): string[] {
   if (as === 'heading' && level) out.push(`level=${level}`);
   const current = element.getAttribute('aria-current');
   if (current !== null && current !== 'false') out.push(`current=${current}`);
+  const pressed = element.getAttribute('aria-pressed');
+  if (pressed !== null) out.push(`pressed=${pressed}`);
   const expanded = element.getAttribute('aria-expanded');
   if (expanded !== null) out.push(`expanded=${expanded}`);
   if (element.getAttribute('aria-selected') === 'true') out.push('selected');

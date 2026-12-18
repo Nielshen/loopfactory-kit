@@ -1,71 +1,33 @@
+/**
+ * Überblick (AC-9): the environments left to right, Sandboxen → dev →
+ * prod, each with what runs there; then the last deploys and what is open
+ * for me. A deploy row has an anchor, `#deploy-<id>`, which an alert in
+ * Monitoring links to as the deploy before it.
+ */
 import { Fragment } from 'react';
-import type { DeploymentOutcome, Environment, EnvironmentKind, Project, Session } from '@/api/gen';
-import { HEALTH_WORD, Monogram, StatusDot } from '@/components/people';
+import type { Snapshot } from '@/api/cache';
+import type { DeploymentOutcome, Health, Project, Session } from '@/api/gen';
+import { CopyId, shortDigest, shortSha } from '@/components/copy-id';
+import { EnvTile, HealthMark } from '@/components/env-tile';
+import { Monogram } from '@/components/people';
+import { Degraded } from '@/components/state/degraded';
+import { Empty } from '@/components/state/empty';
+import { ErrorState } from '@/components/state/error';
+import { Forbidden } from '@/components/state/forbidden';
+import { Loading, SkeletonRows } from '@/components/state/skeleton';
 import { Badge } from '@/components/ui/badge';
-import { Card } from '@/components/ui/card';
 import { concerns } from '@/lib/open';
 import { byStage } from '@/lib/stages';
-import { ago, at, endsIn, minutesUntil } from '@/lib/time';
+import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { hasFeature, useDeployments, useOffen, useProjects } from '@/resources';
-import { to } from '@/router';
+import { hasFeature, useDeployments, useOffen, useProjects, useRetry } from '@/resources';
+import { to, usePlace } from '@/router';
+import { de } from '@/text/de';
 import { anchorHref, tagOf } from '../chat/items';
-import { shortVersion } from './list';
 
-const STAGE_NAME: Record<EnvironmentKind, string> = { sandbox: 'Sandbox', dev: 'dev', prod: 'prod' };
-
-/** One environment: version, age, change, ref, expiry, distance to dev. */
-/** The host of a link for its title; the URL itself when it is not absolute. */
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
-export function EnvironmentTile({ env }: { env: Environment }) {
-  const title = env.version?.title ?? env.name;
-  const label = `${env.kind === 'sandbox' ? env.name : STAGE_NAME[env.kind]}: ${title}`;
-  const behind = env.behindDev ?? 0;
-  const soon = env.expiresAt !== undefined && minutesUntil(env.expiresAt) < 60;
-  const version = shortVersion(env);
-  return (
-    <Card aria-label={label} className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-3.5">
-      <div className="flex items-center gap-2">
-        <StatusDot health={env.health} label={env.status.ready ? HEALTH_WORD[env.health] : `nicht bereit${env.status.reason ? `: ${env.status.reason}` : ''}`} />
-        <strong className="text-sm">{env.kind === 'sandbox' ? env.name : STAGE_NAME[env.kind]}</strong>
-        <span className="flex-1" />
-        {env.deployedAt !== undefined && <span className="text-xs text-muted-foreground">{ago(env.deployedAt)}</span>}
-      </div>
-      {env.url === undefined ? (
-        <span className="font-mono text-[13px] font-semibold">{version}</span>
-      ) : (
-        <a href={env.url} title={`${hostOf(env.url)} öffnen`} className="font-mono text-[13px] font-semibold no-underline hover:underline">
-          {version} ↗
-        </a>
-      )}
-      <div className="text-[15px] font-[650] leading-tight">{title}</div>
-      {env.version?.ref !== undefined && (
-        <Badge tone={env.kind === 'sandbox' ? 'info' : 'line'} className="self-start font-mono text-[11px]" title={env.kind === 'prod' ? 'Release' : 'Branch'}>
-          {env.version.ref}
-        </Badge>
-      )}
-      {env.expiresAt !== undefined && (
-        <span className={cn('mt-auto text-xs', soon ? 'font-[650] text-warn' : 'text-muted-foreground')}>{endsIn(env.expiresAt)}</span>
-      )}
-      <div
-        className={cn(
-          'border-t border-muted pt-2 text-xs',
-          env.kind === 'sandbox' && 'text-muted-foreground',
-          env.kind !== 'sandbox' && behind === 0 && 'font-[650] text-ok',
-          env.kind !== 'sandbox' && behind > 0 && 'font-[650] text-warn',
-        )}
-      >
-        {env.kind !== 'sandbox' && behind === 0 ? 'auf Stand' : `${behind} ${behind === 1 ? 'Commit' : 'Commits'} hinter dev`}
-      </div>
-    </Card>
-  );
+/** The anchor of a deploy's row: `/projekte/<id>#deploy-<id>`. */
+export function deployAnchor(id: string): string {
+  return `deploy-${id}`;
 }
 
 /** Environments always left to right: sandboxes, dev, prod. */
@@ -90,8 +52,8 @@ export function Environments({ project }: { project: Project }) {
               </li>
             )}
             {group.map((env) => (
-              <li key={env.name} className="flex min-w-0 flex-[1_1_220px]">
-                <EnvironmentTile env={env} />
+              <li key={env.name} className="flex min-w-0 flex-[1_1_220px] scroll-mt-24">
+                <EnvTile env={env} />
               </li>
             ))}
           </Fragment>
@@ -101,38 +63,73 @@ export function Environments({ project }: { project: Project }) {
   );
 }
 
-const OUTCOME: Record<DeploymentOutcome, { text: string; tone: 'ok' | 'bad' | 'warn' | 'neutral' }> = {
-  succeeded: { text: 'erfolgreich', tone: 'ok' },
-  failed: { text: 'fehlgeschlagen', tone: 'bad' },
-  progressing: { text: 'läuft', tone: 'neutral' },
-  'rolled-back': { text: 'zurückgerollt', tone: 'warn' },
+const OUTCOME: Record<DeploymentOutcome, { text: string; health: Health }> = {
+  succeeded: { text: 'erfolgreich', health: 'ok' },
+  failed: { text: 'fehlgeschlagen', health: 'bad' },
+  progressing: { text: 'läuft', health: 'unknown' },
+  'rolled-back': { text: 'zurückgerollt', health: 'warn' },
 };
+
+/** How many deploys the card shows, unless a link names an older one. */
+const SHOWN = 5;
 
 /** The last deploys of the project, newest first. */
 function DeploysCard({ project }: { project: Project }) {
   const deployments = useDeployments(project.id);
-  const items = deployments.data?.items.slice(0, 5);
+  const retry = useRetry();
+  const { fragment } = usePlace();
+  const all = deployments.data?.items;
+  // A link to an older deploy (from an alert) shows the list down to it.
+  const named = all?.findIndex((d) => deployAnchor(d.id) === fragment) ?? -1;
+  const items = all?.slice(0, Math.max(SHOWN, named + 1));
   return (
-    <section aria-labelledby="deploys-title" className="surface flex flex-[2_1_420px] flex-col gap-1.5 px-[18px] py-4">
-      <h2 id="deploys-title" className="m-0 mb-1 text-base font-bold">
-        Letzte Deploys
-      </h2>
-      {items === undefined && <p className="m-0 text-sm text-muted-foreground">Lädt …</p>}
-      {items?.length === 0 && <p className="m-0 text-sm text-muted-foreground">Noch keine Deploys.</p>}
-      {items !== undefined && items.length > 0 && (
-        <ul className="m-0 flex list-none flex-col gap-1 p-0">
-          {items.map((d) => (
-            <li key={d.id} className="flex min-h-10 flex-wrap items-center gap-2 text-sm">
-              <Badge tone="line" className="font-mono">
-                {d.env}
-              </Badge>
-              <span className="min-w-0 flex-1 truncate font-semibold">{d.version.title ?? d.version.ref ?? d.version.digest.slice(7, 14)}</span>
-              {d.by !== undefined && <span className="text-xs text-muted-foreground">{d.by.name}</span>}
-              <span className="text-xs text-muted-foreground">{at(d.at)}</span>
-              <Badge tone={OUTCOME[d.outcome].tone}>{OUTCOME[d.outcome].text}</Badge>
-            </li>
-          ))}
-        </ul>
+    <section aria-labelledby="deploys-title" className="surface flex min-w-0 flex-[2_1_420px] flex-col gap-1.5 px-[18px] py-4">
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <h2 id="deploys-title" className="m-0 text-base font-bold">
+          Letzte Deploys
+        </h2>
+      </div>
+      {all === undefined && deployments.state === 'forbidden' ? (
+        <Forbidden what="die Deploys" compact />
+      ) : all === undefined && deployments.state === 'error' && deployments.error !== null ? (
+        <ErrorState what="Die Deploys" plural compact error={deployments.error} onRetry={() => retry('deployments', { params: { id: project.id } })} />
+      ) : (
+        <Loading loading={all === undefined} label="Die Deploys" skeleton={<SkeletonRows rows={3} />}>
+          {items !== undefined && (
+            <Degraded snapshot={deployments} section="delivery" source={de.projects.sources.delivery}>
+              {items.length === 0 ? (
+                <Empty kind="unused" title={de.projects.noDeploys}>
+                  {de.projects.noDeploysText}
+                </Empty>
+              ) : (
+                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                  {items.map((d) => (
+                    <li
+                      key={d.id}
+                      id={deployAnchor(d.id)}
+                      className={cn('flex min-h-10 scroll-mt-24 flex-wrap items-center gap-x-2 gap-y-1 rounded-[10px] px-1 text-sm', fragment === deployAnchor(d.id) && 'ring-2 ring-primary')}
+                    >
+                      <Badge tone="line" className="font-mono">
+                        {d.env}
+                      </Badge>
+                      <span className="min-w-0 flex-[1_1_160px] truncate font-semibold">{d.version.title ?? d.version.ref ?? shortDigest(d.version.digest)}</span>
+                      {d.version.commit === undefined ? (
+                        <CopyId label="Digest" value={d.version.digest} short={shortDigest(d.version.digest)} />
+                      ) : (
+                        <CopyId label="Commit" value={d.version.commit} short={shortSha(d.version.commit)} />
+                      )}
+                      {d.by !== undefined && <span className="text-xs text-muted-foreground">{d.by.name}</span>}
+                      <time dateTime={d.at} className="text-xs text-muted-foreground">
+                        {at(d.at)}
+                      </time>
+                      <HealthMark health={OUTCOME[d.outcome].health} word={OUTCOME[d.outcome].text} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Degraded>
+          )}
+        </Loading>
       )}
     </section>
   );
@@ -146,7 +143,7 @@ function OpenCard({ project }: { project: Project }) {
       <h2 id="open-title" className="m-0 mb-1 text-base font-bold">
         Offen bei mir in {project.name}
       </h2>
-      {open.length === 0 && <p className="m-0 text-sm text-muted-foreground">Nichts offen.</p>}
+      {offen.data !== undefined && open.length === 0 && <Empty kind="done" title="Nichts offen." />}
       {open.map((item) => {
         const tag = tagOf(item);
         const content = (
@@ -184,7 +181,7 @@ function PlatformApps() {
           <a key={p.id} href={to(`projekte/${p.id}`)} className="flex min-h-9 items-center gap-2 text-sm font-semibold no-underline">
             <Monogram name={p.name} size="xs" />
             <span className="flex-1">{p.name}</span>
-            <StatusDot health={p.health} label={HEALTH_WORD[p.health]} />
+            <HealthMark health={p.health} />
           </a>
         ))}
     </section>
@@ -192,10 +189,12 @@ function PlatformApps() {
 }
 
 /** Überblick: environments left to right, then the last deploys and what is open. */
-export function Overview({ project, session }: { project: Project; session: Session }) {
+export function Overview({ project, snapshot, session }: { project: Project; snapshot: Snapshot<Project>; session: Session }) {
   return (
     <>
-      <Environments project={project} />
+      <Degraded snapshot={snapshot} section="delivery" source={de.projects.sources.delivery}>
+        <Environments project={project} />
+      </Degraded>
       <div className="flex flex-wrap items-start gap-4">
         <DeploysCard project={project} />
         {project.kind === 'platform' ? <PlatformApps /> : hasFeature(session, 'offen') && <OpenCard project={project} />}

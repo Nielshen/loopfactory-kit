@@ -5,6 +5,7 @@ import { HEALTH_WORD, StatusDot } from '@/components/people';
 import { cn } from '@/lib/utils';
 import { useGlance } from '@/resources';
 import { to } from '@/router';
+import { alertAnchor, monitoringHref } from '@/screens/projects/project';
 
 function Tile({ id, icon, title, value, tone, href, children }: { id: string; icon: IconName; title: string; value: string; tone?: 'ok' | 'warn' | 'bad'; href?: string; children: ReactNode }) {
   return (
@@ -73,7 +74,7 @@ export function Glance() {
           title="Alarme"
           value={glance.alerts.open === 0 ? 'keine' : `${glance.alerts.open} offen`}
           tone={glance.alerts.open === 0 ? 'ok' : worst?.severity === 'bad' ? 'bad' : 'warn'}
-          href={worst?.project === undefined ? to('projekte') : to(`projekte/${worst.project}/monitoring`)}
+          href={worst?.project === undefined ? to('projekte') : monitoringHref(worst.project, { env: worst.env }, alertAnchor(worst.id))}
         >
           <span className="block truncate">{worst ? `${nameOf(worst.project)}: ${worst.title}` : 'Alles ruhig.'}</span>
         </Tile>

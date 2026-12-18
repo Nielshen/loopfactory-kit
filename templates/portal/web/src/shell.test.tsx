@@ -146,7 +146,7 @@ describe('Auf einen Blick', () => {
     expect(within(alerts).getByText('3 offen')).toBeTruthy();
     // The worst alert is the one named, and the tile opens its numbers.
     expect(within(alerts).getByText('Shop: Checkout langsam')).toBeTruthy();
-    expect(within(alerts).getByRole('link').getAttribute('href')).toBe('/projekte/shop/monitoring');
+    expect(within(alerts).getByRole('link').getAttribute('href')).toBe('/projekte/shop/monitoring?env=prod#alert-fx-da-1');
     expect(within(within(glance).getByRole('region', { name: 'Aufgaben' })).getByText('1 überfällig')).toBeTruthy();
   });
 

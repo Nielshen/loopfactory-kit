@@ -88,12 +88,10 @@ fn the_matrix_of_routes_and_roles_follows_the_table() {
                 assert!(!res.text().contains("shop"), "{cell}");
             }
             if route.path == "/api/v1/glance" && may {
+                // The fixture's one task counts only for who may read tasks.
+                let due = u32::from(allowed(&table, &INSIGHT_TASKS.id(), &names));
                 let tasks = &res.json()["tasks"];
-                if allowed(&table, &INSIGHT_TASKS.id(), &names) {
-                    assert_eq!(tasks, &json!({"due": 1, "overdue": 0}), "{cell}");
-                } else {
-                    assert_eq!(tasks, &json!({"due": 0, "overdue": 0}), "{cell}");
-                }
+                assert_eq!(tasks, &json!({"due": due, "overdue": 0}), "{cell}");
             }
             if route.path == "/api/v1/session" {
                 assert_eq!(

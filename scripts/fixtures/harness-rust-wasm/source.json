@@ -1,0 +1,39 @@
+{
+  "about": "A vendored copy of the harness's rust-wasm shape files that a kit template's Rust configs must meet; the kit pins no harness commit, so scripts/harness-shape.test.ts reads these. Copied byte for byte from the harness (Apache-2.0); refresh them, and the commit here, when the harness's shape changes. `rendered` maps each config a project holds to the vendored file the harness renders it from. The lists below are the harness's toolchain module's (src/toolchains/cargo.ts at the same commit): the lists a product may shorten (narrowable) or lengthen (extendable).",
+  "repository": "Nielshen/loopfactory-agents",
+  "commit": "a2ed56abc774cbbea414b9c9fc360ca9f8655eb8",
+  "license": "Apache-2.0",
+  "files": {
+    "clippy.toml": "shapes/rust-wasm/project/clippy.toml",
+    "crates/api/clippy.toml": "shapes/rust-wasm/project/crates/api/clippy.toml",
+    "crates/domain/clippy.toml": "shapes/rust-wasm/project/crates/domain/clippy.toml",
+    "deny.toml.tmpl": "shapes/rust-wasm/project/deny.toml.tmpl",
+    "Cargo.toml.tmpl": "shapes/rust-wasm/project/Cargo.toml.tmpl"
+  },
+  "narrowable": {
+    "deny.toml": [
+      "licenses.allow",
+      "sources.allow-registry"
+    ],
+    "clippy.toml": [
+      "doc-valid-idents"
+    ]
+  },
+  "extendable": {
+    "deny.toml": [
+      "bans.deny"
+    ],
+    "clippy.toml": [
+      "disallowed-methods",
+      "disallowed-types",
+      "disallowed-macros"
+    ]
+  },
+  "rendered": {
+    "clippy.toml": "clippy.toml",
+    "crates/api/clippy.toml": "crates/api/clippy.toml",
+    "crates/domain/clippy.toml": "crates/domain/clippy.toml",
+    "deny.toml": "deny.toml.tmpl",
+    "Cargo.toml": "Cargo.toml.tmpl"
+  }
+}

@@ -2,7 +2,7 @@
 //! sources, actions and times.
 
 use portal_domain::ball::{
-    AlertFact, AlertState, Finding, Holder, Item, Kind, Ledger, Position, Severity, Taken,
+    Act, AlertFact, AlertState, Finding, Holder, Item, Kind, Ledger, Position, Severity, Taken,
     TaskFact, Undo, Verb, alert_findings, page, project, task_findings,
 };
 use portal_domain::reason::{ALERT_RECHECK_MS, Reason};
@@ -91,6 +91,16 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+fn act(key: &str, item: &str, verb: Verb, at_ms: u64, since_ms: u64) -> Act {
+    Act {
+        key: key.to_owned(),
+        item: item.to_owned(),
+        verb,
+        at_ms,
+        since_ms,
+    }
+}
+
 fn verb(n: u8) -> Verb {
     match n {
         0 => Verb::Done,
@@ -165,7 +175,7 @@ proptest! {
                     let finding = alert_findings(&[firing("R", "shop", since)]);
                     let id = finding.first().map_or_default(|f| f.id.clone());
                     keys += 1;
-                    let taken = ledger.take(&format!("k{keys}"), &id, verb(n), now, since);
+                    let taken = ledger.take(&act(&format!("k{keys}"), &id, verb(n), now, since));
                     prop_assert!(matches!(taken, Taken::New(_)));
                 }
                 Step::UndoLatest => {
@@ -203,17 +213,17 @@ proptest! {
     #[test]
     fn a_replayed_action_is_one_action(repeats in 1usize..10, n in 0u8..3, later in 0u64..H) {
         let mut ledger = Ledger::default();
-        let Taken::New(id) = ledger.take("key-1", "alert-0123456789abcdef", verb(n), H, H) else {
+        let Taken::New(id) = ledger.take(&act("key-1", "alert-0123456789abcdef", verb(n), H, H)) else {
             return Err(TestCaseError::fail("not new"));
         };
         for _ in 0..repeats {
             prop_assert_eq!(
-                ledger.take("key-1", "alert-0123456789abcdef", verb(n), H + later, 2 * H),
+                ledger.take(&act("key-1", "alert-0123456789abcdef", verb(n), H + later, 2 * H)),
                 Taken::Replayed(id.clone())
             );
         }
-        prop_assert_eq!(ledger.take("key-1", "alert-0123456789abcdef", verb((n + 1) % 3), H, H), Taken::KeyReused);
-        prop_assert_eq!(ledger.take("key-1", "task-0123456789abcdef", verb(n), H, H), Taken::KeyReused);
+        prop_assert_eq!(ledger.take(&act("key-1", "alert-0123456789abcdef", verb((n + 1) % 3), H, H)), Taken::KeyReused);
+        prop_assert_eq!(ledger.take(&act("key-1", "task-0123456789abcdef", verb(n), H, H)), Taken::KeyReused);
         prop_assert_eq!(ledger.actions().len(), 1);
         prop_assert_eq!(ledger.actions().first().map(|a| a.since_ms), Some(H));
     }
@@ -227,7 +237,7 @@ proptest! {
         let findings = alert_findings(&alert);
         let id = findings.first().map_or_default(|f| f.id.clone());
         let mut ledger = Ledger::default();
-        ledger.take("k", &id, Verb::Done, 2 * H, H);
+        ledger.take(&act("k", &id, Verb::Done, 2 * H, H));
         let before = ledger.clone();
         prop_assert_eq!(project(Vec::new(), &ledger, 2 * H + gap), Vec::<Item>::new());
         prop_assert_eq!(&ledger, &before);

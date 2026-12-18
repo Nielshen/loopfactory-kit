@@ -71,7 +71,7 @@ fn without_default_port(origin: &str) -> String {
     } else {
         ":80"
     };
-    origin.strip_suffix(default).unwrap_or(origin).to_string()
+    origin.strip_suffix(default).unwrap_or(origin).to_owned()
 }
 
 /// `https://host[:port]` with a lower-case DNS name, or `http://` to
@@ -136,7 +136,7 @@ mod tests {
     use crate::kit::fake::FakeConfig;
 
     fn with_origin(origin: &str) -> Result<Settings, SettingsError> {
-        let config = FakeConfig([("origin".to_string(), origin.to_string())].into());
+        let config = FakeConfig([("origin".to_owned(), origin.to_owned())].into());
         Settings::from_config(&config)
     }
 

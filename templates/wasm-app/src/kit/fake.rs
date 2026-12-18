@@ -69,7 +69,7 @@ impl FakeBus {
         subject: &str,
         reply: impl Fn(&[u8]) -> Result<Vec<u8>, KitError> + Send + Sync + 'static,
     ) -> Self {
-        self.handlers.insert(subject.to_string(), Box::new(reply));
+        self.handlers.insert(subject.to_owned(), Box::new(reply));
         self
     }
 
@@ -110,10 +110,10 @@ impl Bus for FakeBus {
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
         lock(&self.calls).push(BusCall {
-            subject: subject.to_string(),
+            subject: subject.to_owned(),
             headers: headers
                 .iter()
-                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             body: body.clone(),
             timeout,
@@ -194,7 +194,7 @@ impl KvState {
     }
 
     fn next_revision(&mut self, bucket: &str) -> u64 {
-        let last = self.revisions.entry(bucket.to_string()).or_default();
+        let last = self.revisions.entry(bucket.to_owned()).or_default();
         *last += 1;
         *last
     }
@@ -230,7 +230,7 @@ impl FakeKv {
         let mut state = lock(&self.state);
         state.calls.push(KvCall {
             bucket: self.bucket.clone(),
-            key: key.to_string(),
+            key: key.to_owned(),
             op,
         });
         if let Some(error) = state.failures.pop_front() {
@@ -239,7 +239,7 @@ impl FakeKv {
         if !self.granted {
             return Err(KitError::Denied(format!("bucket {}", self.bucket)));
         }
-        apply(&mut state, (self.bucket.clone(), key.to_string()))
+        apply(&mut state, (self.bucket.clone(), key.to_owned()))
     }
 }
 
@@ -379,11 +379,11 @@ impl Stream for FakeStream {
         body: Vec<u8>,
     ) -> Result<Published, KitError> {
         let op = StreamOp::Publish {
-            subject: subject.to_string(),
-            msg_id: msg_id.to_string(),
+            subject: subject.to_owned(),
+            msg_id: msg_id.to_owned(),
         };
         self.call(op, |state| {
-            let id = (self.stream.clone(), msg_id.to_string());
+            let id = (self.stream.clone(), msg_id.to_owned());
             if let Some(&seq) = state.ids.get(&id) {
                 return Ok(Published {
                     seq,
@@ -399,7 +399,7 @@ impl Stream for FakeStream {
                 .entry(self.stream.clone())
                 .or_default()
                 .push(Stored {
-                    subject: subject.to_string(),
+                    subject: subject.to_owned(),
                     seq,
                     body,
                 });
@@ -445,28 +445,28 @@ impl FakeHost {
 
     /// The host with the config `key` set to `value`.
     #[must_use]
-    pub fn config(mut self, key: &str, value: &str) -> Self {
-        self.config.0.insert(key.to_string(), value.to_string());
+    pub fn with_config(mut self, key: &str, value: &str) -> Self {
+        self.config.0.insert(key.to_owned(), value.to_owned());
         self
     }
 
     /// The host with the bucket `name` granted.
     #[must_use]
     pub fn bucket(mut self, name: &str) -> Self {
-        self.buckets.push(name.to_string());
+        self.buckets.push(name.to_owned());
         self
     }
 
     /// The host with the stream `name` granted.
     #[must_use]
     pub fn with_stream(mut self, name: &str) -> Self {
-        self.streams.push(name.to_string());
+        self.streams.push(name.to_owned());
         self
     }
 
     /// The host with `bus` as its bus.
     #[must_use]
-    pub fn bus(mut self, bus: FakeBus) -> Self {
+    pub fn with_bus(mut self, bus: FakeBus) -> Self {
         self.bus = bus;
         self
     }
@@ -478,7 +478,7 @@ impl FakeHost {
 
     /// What the app stored under `key` in `bucket`, with its revision.
     pub fn kv_entry(&self, bucket: &str, key: &str) -> Option<Entry> {
-        lock(&self.kv).live(&(bucket.to_string(), key.to_string()))
+        lock(&self.kv).live(&(bucket.to_owned(), key.to_owned()))
     }
 
     /// The key-value calls so far, of every bucket, oldest first.
@@ -529,7 +529,7 @@ impl Host for FakeHost {
 
     fn kv(&self, name: &str) -> FakeKv {
         FakeKv {
-            bucket: name.to_string(),
+            bucket: name.to_owned(),
             granted: self.buckets.iter().any(|b| b == name),
             state: Arc::clone(&self.kv),
         }
@@ -537,7 +537,7 @@ impl Host for FakeHost {
 
     fn stream(&self, name: &str) -> FakeStream {
         FakeStream {
-            stream: name.to_string(),
+            stream: name.to_owned(),
             granted: self.streams.iter().any(|s| s == name),
             state: Arc::clone(&self.stream),
         }
@@ -596,6 +596,15 @@ mod tests {
         }
     }
 
+    /// `rounds` increments of `key`; how many writes lost a race.
+    fn increments(kv: &FakeKv, key: &str, rounds: u32) -> Result<u32, KitError> {
+        let mut lost = 0;
+        for _ in 0..rounds {
+            lost += increment(kv, key)?;
+        }
+        Ok(lost)
+    }
+
     fn assert_send_sync<T: Send + Sync + 'static>() {}
 
     #[test]
@@ -640,13 +649,7 @@ mod tests {
             let writers: Vec<_> = (0..2)
                 .map(|_| {
                     let kv = host.kv(BUCKET);
-                    scope.spawn(move || -> Result<u32, KitError> {
-                        let mut lost = 0;
-                        for _ in 0..rounds {
-                            lost += increment(&kv, "n")?;
-                        }
-                        Ok(lost)
-                    })
+                    scope.spawn(move || increments(&kv, "n", rounds))
                 })
                 .collect();
             writers
@@ -732,11 +735,11 @@ mod tests {
         assert_eq!(
             ops,
             [
-                (BUCKET.to_string(), KvOp::Get),
-                (BUCKET.to_string(), KvOp::Put),
-                (BUCKET.to_string(), KvOp::Get),
+                (BUCKET.to_owned(), KvOp::Get),
+                (BUCKET.to_owned(), KvOp::Put),
+                (BUCKET.to_owned(), KvOp::Get),
                 (
-                    "not-granted".to_string(),
+                    "not-granted".to_owned(),
                     KvOp::Update {
                         expected_revision: 7
                     }
@@ -878,8 +881,8 @@ mod tests {
             headers,
             [
                 vec![
-                    ("Lf-Request-Id".to_string(), "r1".to_string()),
-                    ("Lf-Session".to_string(), "s1".to_string())
+                    ("Lf-Request-Id".to_owned(), "r1".to_owned()),
+                    ("Lf-Session".to_owned(), "s1".to_owned())
                 ],
                 vec![]
             ]

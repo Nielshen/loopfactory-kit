@@ -16,6 +16,7 @@
 #[expect(
     unsafe_code,
     clippy::same_length_and_capacity,
+    clippy::mem_forget,
     reason = "wit-bindgen generated bindings"
 )]
 mod bindings {
@@ -67,15 +68,15 @@ impl Guest for Component {
 /// becomes an empty request marked [`Malformed`]: the frame answers 400.
 async fn read_request(request: WasiRequest) -> axum::http::Request<Body> {
     let method = match request.get_method() {
-        WasiMethod::Get => "GET".to_string(),
-        WasiMethod::Head => "HEAD".to_string(),
-        WasiMethod::Post => "POST".to_string(),
-        WasiMethod::Put => "PUT".to_string(),
-        WasiMethod::Delete => "DELETE".to_string(),
-        WasiMethod::Patch => "PATCH".to_string(),
-        WasiMethod::Options => "OPTIONS".to_string(),
-        WasiMethod::Connect => "CONNECT".to_string(),
-        WasiMethod::Trace => "TRACE".to_string(),
+        WasiMethod::Get => "GET".to_owned(),
+        WasiMethod::Head => "HEAD".to_owned(),
+        WasiMethod::Post => "POST".to_owned(),
+        WasiMethod::Put => "PUT".to_owned(),
+        WasiMethod::Delete => "DELETE".to_owned(),
+        WasiMethod::Patch => "PATCH".to_owned(),
+        WasiMethod::Options => "OPTIONS".to_owned(),
+        WasiMethod::Connect => "CONNECT".to_owned(),
+        WasiMethod::Trace => "TRACE".to_owned(),
         WasiMethod::Other(other) => other,
     };
     let path = request.get_path_with_query().unwrap_or_else(|| "/".into());
@@ -161,7 +162,10 @@ async fn write_response(response: axum::http::Response<Body>) -> WasiResponse {
         drop(trailers_tx.write(Ok(None)).await);
     });
     let (wasi_response, _sent) = WasiResponse::new(fields, Some(body_rx), trailers_rx);
-    let _ = wasi_response.set_status_code(parts.status.as_u16());
+    // A status the host refuses is left at its default.
+    wasi_response
+        .set_status_code(parts.status.as_u16())
+        .unwrap_or_default();
     wasi_response
 }
 
@@ -214,13 +218,13 @@ impl Host for WasmCloud {
 
     fn kv(&self, name: &str) -> NatsKv {
         NatsKv {
-            bucket: name.to_string(),
+            bucket: name.to_owned(),
         }
     }
 
     fn stream(&self, name: &str) -> NatsStream {
         NatsStream {
-            stream: name.to_string(),
+            stream: name.to_owned(),
         }
     }
 }
@@ -248,7 +252,7 @@ impl Bus for NatsBus {
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
         let message = NatsMessage {
-            subject: subject.to_string(),
+            subject: subject.to_owned(),
             body,
             reply_to: None,
             headers: nats_headers(headers),
@@ -268,8 +272,8 @@ fn nats_headers(headers: &[(&str, &str)]) -> Option<Vec<HeaderEntry>> {
         headers
             .iter()
             .map(|(name, value)| HeaderEntry {
-                name: (*name).to_string(),
-                value: (*value).to_string(),
+                name: (*name).to_owned(),
+                value: (*value).to_owned(),
             })
             .collect()
     })
@@ -316,7 +320,7 @@ impl Kv for NatsKv {
     }
 
     async fn get_revision(&self, key: &str) -> Result<Option<Entry>, KitError> {
-        match self.open().await?.get(key.to_string()).await {
+        match self.open().await?.get(key.to_owned()).await {
             Ok(entry) => Ok(Some(Entry {
                 value: entry.value,
                 revision: entry.revision,
@@ -328,10 +332,7 @@ impl Kv for NatsKv {
 
     async fn put(&self, key: &str, value: Vec<u8>) -> Result<(), KitError> {
         let bucket = self.open().await?;
-        bucket
-            .put(key.to_string(), value)
-            .await
-            .map_err(kit_error)?;
+        bucket.put(key.to_owned(), value).await.map_err(kit_error)?;
         Ok(())
     }
 
@@ -339,9 +340,9 @@ impl Kv for NatsKv {
     /// `revision-mismatch`; a re-read tells the two apart.
     async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
         let bucket = self.open().await?;
-        match bucket.create(key.to_string(), value).await {
+        match bucket.create(key.to_owned(), value).await {
             Ok(revision) => Ok(revision),
-            Err(NatsError::Jetstream(why)) => match bucket.get(key.to_string()).await {
+            Err(NatsError::Jetstream(why)) => match bucket.get(key.to_owned()).await {
                 Ok(entry) => Err(KitError::RevisionMismatch(entry.revision)),
                 Err(_) => Err(kit_error(NatsError::Jetstream(why))),
             },
@@ -357,14 +358,14 @@ impl Kv for NatsKv {
     ) -> Result<u64, KitError> {
         let bucket = self.open().await?;
         bucket
-            .update(key.to_string(), value, expected_revision)
+            .update(key.to_owned(), value, expected_revision)
             .await
             .map_err(kit_error)
     }
 
     async fn delete(&self, key: &str) -> Result<(), KitError> {
         let bucket = self.open().await?;
-        bucket.delete(key.to_string()).await.map_err(kit_error)
+        bucket.delete(key.to_owned()).await.map_err(kit_error)
     }
 }
 
@@ -387,7 +388,7 @@ impl Stream for NatsStream {
         body: Vec<u8>,
     ) -> Result<Published, KitError> {
         let message = NatsMessage {
-            subject: subject.to_string(),
+            subject: subject.to_owned(),
             body,
             reply_to: None,
             headers: nats_headers(&[(MSG_ID_HEADER, msg_id)]),

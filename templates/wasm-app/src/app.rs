@@ -68,7 +68,7 @@ struct Hello {
 fn hello(config: &impl Config) -> Response {
     match config.get("greeting") {
         Ok(greeting) => {
-            let greeting = greeting.unwrap_or_else(|| "Hello".to_string());
+            let greeting = greeting.unwrap_or_else(|| "Hello".to_owned());
             Response::json(
                 200,
                 &Hello {
@@ -212,6 +212,7 @@ async fn greet(bus: &impl Bus, body: &[u8]) -> Response {
 /// The one log function: a line on stderr, which is the host's log.
 #[expect(
     clippy::print_stderr,
+    clippy::disallowed_macros,
     reason = "the app's one log function: a component's stderr is the host's log"
 )]
 fn log(line: &str) {

@@ -55,9 +55,11 @@ pub async fn list<H: Host + Ambient>(
         conclude(
             &parts,
             (&PROJECTS, &DELIVERY_PROJECTS),
-            cached,
-            session,
-            first,
+            FirstRound {
+                cached,
+                session,
+                first,
+            },
             || platform.projects(&read),
             |projects| {
                 Ok(api::ProjectList {
@@ -91,9 +93,11 @@ pub async fn one<H: Host + Ambient>(
         conclude(
             &parts,
             (&PROJECT, &DELIVERY_PROJECT),
-            cached,
-            session,
-            first,
+            FirstRound {
+                cached,
+                session,
+                first,
+            },
             || platform.project(&read),
             |value| Ok(project(value)),
         )
@@ -129,9 +133,11 @@ pub async fn monitoring<H: Host + Ambient>(
         conclude(
             &parts,
             (&MONITORING, &INSIGHT_MONITORING),
-            cached,
-            session,
-            first,
+            FirstRound {
+                cached,
+                session,
+                first,
+            },
             || platform.monitoring(&read),
             |value| {
                 Ok(api::Monitoring {
@@ -178,9 +184,11 @@ pub async fn deployments<H: Host + Ambient>(
         conclude(
             &parts,
             (&DEPLOYMENTS, &DELIVERY_DEPLOYMENTS),
-            cached,
-            session,
-            first,
+            FirstRound {
+                cached,
+                session,
+                first,
+            },
             || platform.deployments(&read),
             deployment_page,
         )
@@ -198,9 +206,11 @@ pub async fn deployments<H: Host + Ambient>(
 async fn conclude<V, T, F>(
     parts: &Parts,
     (route, op): (&RouteSpec, &OpSpec),
-    cached: Option<Cached>,
-    session: Result<Session, PlatformError>,
-    first: Result<Read<V>, PlatformError>,
+    FirstRound {
+        cached,
+        session,
+        first,
+    }: FirstRound<V>,
     again: impl FnOnce() -> F,
     map: impl FnOnce(V) -> Result<T, ApiError>,
 ) -> Result<Response, ApiError>
@@ -232,6 +242,14 @@ where
             Ok(answer(&map(value)?, Some(&etag)))
         }
     }
+}
+
+/// What the first round of a read route got: the browser's cached
+/// answer, the session and the op read with the cached `ifRev`.
+struct FirstRound<V> {
+    cached: Option<Cached>,
+    session: Result<Session, PlatformError>,
+    first: Result<Read<V>, PlatformError>,
 }
 
 /// `notModified` for a revision the route did not send.

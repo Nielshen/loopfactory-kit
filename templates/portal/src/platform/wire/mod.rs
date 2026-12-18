@@ -140,7 +140,7 @@ pub struct ErrorBody {
 
 /// A reply as it is on the wire: exactly one of `value`, `notModified` or
 /// `error` must be there, which [`parse_reply`] checks.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Envelope<T> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,7 +154,7 @@ pub struct Envelope<T> {
 }
 
 /// A reply that passed the envelope's rules.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply<T> {
     /// A value; `rev` exactly on read ops.
     Value { rev: Option<String>, value: T },
@@ -165,7 +165,7 @@ pub enum Reply<T> {
 }
 
 /// What a read op answers.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Read<T> {
     /// The value at revision `rev`.
     Fresh { rev: String, value: T },
@@ -276,7 +276,7 @@ pub fn require(ok: bool, path: &str) -> Result<(), Problem> {
     if ok {
         Ok(())
     } else {
-        Err(Problem(path.to_string()))
+        Err(Problem(path.to_owned()))
     }
 }
 
@@ -353,6 +353,10 @@ pub struct ActorRef {
 }
 
 /// The body of an op that takes nothing: `{}`.
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "serde writes a unit struct as `null`; the wire wants `{}`"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Empty {}

@@ -77,17 +77,28 @@ pub enum Status {
     Hidden,
 }
 
-/// The status at `now_ms` of an item whose source gives `reason` and fires
-/// since `since_ms` (opened at `opened_ms`), with `recheck_ms` for its kind
-/// (`None`: no re-check) and the holder's `mark`. See the [module](self).
-pub fn status(
-    reason: Reason,
-    opened_ms: u64,
-    since_ms: u64,
-    recheck_ms: Option<u64>,
-    mark: Option<&Mark>,
-    now_ms: u64,
-) -> Status {
+/// What an item's source says of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source {
+    /// The reason it gives.
+    pub reason: Reason,
+    /// When the item opened.
+    pub opened_ms: u64,
+    /// Since when the source fires.
+    pub since_ms: u64,
+    /// The re-check time of the item's kind; `None`: no re-check.
+    pub recheck_ms: Option<u64>,
+}
+
+/// The status at `now_ms` of an item with `source`, given the holder's
+/// `mark`. See the [module](self).
+pub fn status(source: Source, mark: Option<&Mark>, now_ms: u64) -> Status {
+    let Source {
+        reason,
+        opened_ms,
+        since_ms,
+        recheck_ms,
+    } = source;
     let Some(mark) = mark else {
         return Status::Open {
             reason,
@@ -120,6 +131,15 @@ mod tests {
 
     const H: u64 = 3_600_000;
 
+    fn source(reason: Reason, opened_ms: u64, since_ms: u64, recheck_ms: Option<u64>) -> Source {
+        Source {
+            reason,
+            opened_ms,
+            since_ms,
+            recheck_ms,
+        }
+    }
+
     fn mark(settle: Settle, at_ms: u64, since_ms: u64) -> Mark {
         Mark {
             settle,
@@ -130,7 +150,7 @@ mod tests {
 
     #[test]
     fn without_a_mark_the_source_s_reason_stands() {
-        let open = status(Reason::Firing, 5, 10, Some(H), None, 99 * H);
+        let open = status(source(Reason::Firing, 5, 10, Some(H)), None, 99 * H);
         assert_eq!(
             open,
             Status::Open {
@@ -143,7 +163,13 @@ mod tests {
     #[test]
     fn done_hides_until_the_recheck_then_reopens() {
         let done = mark(Settle::Done, 10 * H, 9 * H);
-        let at = |now| status(Reason::Firing, 9 * H, 9 * H, Some(4 * H), Some(&done), now);
+        let at = |now| {
+            status(
+                source(Reason::Firing, 9 * H, 9 * H, Some(4 * H)),
+                Some(&done),
+                now,
+            )
+        };
         assert_eq!(at(10 * H), Status::Hidden);
         assert_eq!(at(14 * H - 1), Status::Hidden);
         assert_eq!(
@@ -159,10 +185,7 @@ mod tests {
     fn firing_again_reopens_at_once() {
         let done = mark(Settle::Done, 10 * H, 9 * H);
         let again = status(
-            Reason::Firing,
-            9 * H,
-            11 * H,
-            Some(4 * H),
+            source(Reason::Firing, 9 * H, 11 * H, Some(4 * H)),
             Some(&done),
             11 * H,
         );
@@ -179,12 +202,16 @@ mod tests {
     fn ignore_and_a_mention_have_no_recheck() {
         let ignored = mark(Settle::Ignore, H, H);
         assert_eq!(
-            status(Reason::Firing, H, H, Some(H), Some(&ignored), 99 * H),
+            status(
+                source(Reason::Firing, H, H, Some(H)),
+                Some(&ignored),
+                99 * H
+            ),
             Status::Hidden
         );
         let done = mark(Settle::Done, H, H);
         assert_eq!(
-            status(Reason::Mentioned, H, H, None, Some(&done), 99 * H),
+            status(source(Reason::Mentioned, H, H, None), Some(&done), 99 * H),
             Status::Hidden
         );
     }
@@ -193,7 +220,7 @@ mod tests {
     fn a_choice_settles_as_done_does() {
         let chosen = mark(Settle::Choose, H, H);
         assert_eq!(
-            status(Reason::Due, H, H, Some(H), Some(&chosen), 2 * H),
+            status(source(Reason::Due, H, H, Some(H)), Some(&chosen), 2 * H),
             Status::Open {
                 reason: Reason::Reopened,
                 at_ms: 2 * H

@@ -63,73 +63,104 @@ fn code_of(text: &str) -> String {
     let mut i = 0;
     while let Some(c) = at(i) {
         let next = at(i + 1);
-        if c == '/' && next == Some('/') {
-            while at(i).is_some_and(|c| c != '\n') {
-                i += 1;
-            }
+        i = if c == '/' && next == Some('/') {
+            line_comment_end(&chars, i)
         } else if c == '/' && next == Some('*') {
-            let mut depth = 0;
-            while let Some(c) = at(i) {
-                if c == '/' && at(i + 1) == Some('*') {
-                    depth += 1;
-                    i += 2;
-                } else if c == '*' && at(i + 1) == Some('/') {
-                    depth -= 1;
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    if c == '\n' {
-                        out.push('\n');
-                    }
-                    i += 1;
-                }
-            }
-            out.push(' ');
+            block_comment(&chars, i, &mut out)
         } else if let Some(end) = raw_string_end(&chars, i) {
             out.extend(chars.get(i..end).unwrap_or_default());
-            i = end;
+            end
         } else if c == '"' {
-            out.push(c);
-            i += 1;
-            while let Some(c) = at(i) {
-                out.push(c);
-                i += 1;
-                if c == '\\' {
-                    if let Some(escaped) = at(i) {
-                        out.push(escaped);
-                        i += 1;
-                    }
-                } else if c == '"' {
-                    break;
-                }
-            }
+            string_literal(&chars, i, &mut out)
         } else if c == '\'' && (next == Some('\\') || at(i + 2) == Some('\'')) {
             // A char literal such as '"' or '\''; else a lifetime.
-            out.push(c);
-            i += 1;
-            if at(i) == Some('\\') {
-                out.push('\\');
-                i += 1;
-                if let Some(escaped) = at(i) {
-                    out.push(escaped);
-                    i += 1;
-                }
-            }
-            while let Some(c) = at(i) {
-                out.push(c);
-                i += 1;
-                if c == '\'' {
-                    break;
-                }
-            }
+            char_literal(&chars, i, &mut out)
         } else {
             out.push(c);
+            i + 1
+        };
+    }
+    out
+}
+
+/// Where the line comment at `start` ends: at its newline, which stays.
+fn line_comment_end(chars: &[char], start: usize) -> usize {
+    let mut i = start;
+    while chars.get(i).is_some_and(|c| *c != '\n') {
+        i += 1;
+    }
+    i
+}
+
+/// Drops the (nested) block comment at `start` but its newlines, and
+/// leaves a space; where it ends.
+fn block_comment(chars: &[char], start: usize, out: &mut String) -> usize {
+    let at = |i: usize| chars.get(i).copied();
+    let mut i = start;
+    let mut depth = 0;
+    while let Some(c) = at(i) {
+        if c == '/' && at(i + 1) == Some('*') {
+            depth += 1;
+            i += 2;
+        } else if c == '*' && at(i + 1) == Some('/') {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            if c == '\n' {
+                out.push('\n');
+            }
             i += 1;
         }
     }
-    out
+    out.push(' ');
+    i
+}
+
+/// Copies the string literal at `start`, escapes and all; where it ends.
+fn string_literal(chars: &[char], start: usize, out: &mut String) -> usize {
+    let at = |i: usize| chars.get(i).copied();
+    out.push('"');
+    let mut i = start + 1;
+    while let Some(c) = at(i) {
+        out.push(c);
+        i += 1;
+        if c == '"' {
+            break;
+        }
+        if c == '\\'
+            && let Some(escaped) = at(i)
+        {
+            out.push(escaped);
+            i += 1;
+        }
+    }
+    i
+}
+
+/// Copies the char literal at `start`, an escaped one too; where it ends.
+fn char_literal(chars: &[char], start: usize, out: &mut String) -> usize {
+    let at = |i: usize| chars.get(i).copied();
+    out.push('\'');
+    let mut i = start + 1;
+    if at(i) == Some('\\') {
+        out.push('\\');
+        i += 1;
+        if let Some(escaped) = at(i) {
+            out.push(escaped);
+            i += 1;
+        }
+    }
+    while let Some(c) = at(i) {
+        out.push(c);
+        i += 1;
+        if c == '\'' {
+            break;
+        }
+    }
+    i
 }
 
 /// Where the raw string starting at `start` ends (`r"…"`, `r#"…"#`, also
@@ -349,7 +380,7 @@ fn the_workspace_resolver_keeps_the_test_host_out_of_builds() {
         .take_while(|line| !line.trim_start().starts_with('['));
     let resolver: Vec<String> = in_workspace_table
         .filter_map(|line| line.trim().strip_prefix("resolver"))
-        .map(|rest| rest.trim().trim_start_matches('=').trim().to_string())
+        .map(|rest| rest.trim().trim_start_matches('=').trim().to_owned())
         .collect();
     assert!(
         resolver == ["\"3\""] || resolver == ["\"2\""],
@@ -361,7 +392,7 @@ fn the_workspace_resolver_keeps_the_test_host_out_of_builds() {
 fn imports(wit: &str) -> Vec<String> {
     wit.lines()
         .filter_map(|line| line.trim().strip_prefix("import "))
-        .map(|rest| rest.trim_end_matches(';').trim().to_string())
+        .map(|rest| rest.trim_end_matches(';').trim().to_owned())
         .collect()
 }
 

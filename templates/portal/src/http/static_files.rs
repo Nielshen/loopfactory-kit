@@ -43,37 +43,14 @@ pub fn serve(assets: &[Asset], request: &Request<Body>) -> Response {
     }
     let method = request.method();
     if method != Method::GET && method != Method::HEAD {
-        let mut response = ApiError::for_status(StatusCode::METHOD_NOT_ALLOWED).into_response();
-        response
-            .headers_mut()
-            .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
-        return response;
+        return method_not_allowed();
     }
-    let path = if path == "/" {
-        "/index.html"
-    } else {
-        path.as_str()
-    };
-    let last = path.rsplit('/').next().unwrap_or_default();
-    let asset = assets.iter().find(|a| a.path == path).or_else(|| {
-        if last.contains('.') || path.starts_with("/assets/") {
-            None
-        } else {
-            assets.iter().find(|a| a.path == "/index.html")
-        }
-    });
-    let Some(asset) = asset else {
+    let Some(asset) = find_asset(assets, &path) else {
         return ApiError::not_found().into_response();
     };
 
     let index = asset.path == "/index.html";
-    let cache = if index {
-        CACHE_NO_STORE
-    } else if asset.path.starts_with("/assets/") {
-        CACHE_IMMUTABLE
-    } else {
-        CACHE_REVALIDATE
-    };
+    let cache = cache_control(asset);
     let gzip = asset.encoding == Encoding::Gzip && !index;
     let send_gzip = gzip && accepts_gzip(request.headers());
     let body = if method == Method::HEAD {
@@ -104,6 +81,40 @@ pub fn serve(assets: &[Asset], request: &Request<Body>) -> Response {
         headers.append(VARY, HeaderValue::from_static("accept-encoding"));
     }
     response
+}
+
+/// `405` with the methods a file allows.
+fn method_not_allowed() -> Response {
+    let mut response = ApiError::for_status(StatusCode::METHOD_NOT_ALLOWED).into_response();
+    response
+        .headers_mut()
+        .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
+    response
+}
+
+/// The file at `path`, or `index.html` for `/` and for a UI route: a path
+/// outside `/assets/` whose last segment has no dot.
+fn find_asset<'a>(assets: &'a [Asset], path: &str) -> Option<&'a Asset> {
+    let path = if path == "/" { "/index.html" } else { path };
+    let last = path.rsplit('/').next().unwrap_or_default();
+    assets.iter().find(|a| a.path == path).or_else(|| {
+        if last.contains('.') || path.starts_with("/assets/") {
+            None
+        } else {
+            assets.iter().find(|a| a.path == "/index.html")
+        }
+    })
+}
+
+/// The `Cache-Control` of `asset`.
+fn cache_control(asset: &Asset) -> &'static str {
+    if asset.path == "/index.html" {
+        CACHE_NO_STORE
+    } else if asset.path.starts_with("/assets/") {
+        CACHE_IMMUTABLE
+    } else {
+        CACHE_REVALIDATE
+    }
 }
 
 /// `index.html` with the response's nonce in place of the placeholder.
@@ -139,18 +150,25 @@ pub fn accepts_gzip(headers: &HeaderMap) -> bool {
                 } else {
                     continue;
                 };
-            let mut allowed = true;
-            for parameter in parts {
-                if let Some((name, weight)) = parameter.split_once('=')
-                    && name.trim().eq_ignore_ascii_case("q")
-                {
-                    allowed = positive_weight(weight.trim());
-                }
-            }
+            let allowed = weight_allows(parts);
             *slot = Some(slot.unwrap_or(false) || allowed);
         }
     }
     gzip.or(any).unwrap_or(false)
+}
+
+/// Whether the parameters of a coding allow it: no `q`, or the last one
+/// above zero.
+fn weight_allows<'a>(parameters: impl Iterator<Item = &'a str>) -> bool {
+    let mut allowed = true;
+    for parameter in parameters {
+        if let Some((name, weight)) = parameter.split_once('=')
+            && name.trim().eq_ignore_ascii_case("q")
+        {
+            allowed = positive_weight(weight.trim());
+        }
+    }
+    allowed
 }
 
 /// A `qvalue` above zero: `1` (`1.` with up to three zeros), or `0.` with a

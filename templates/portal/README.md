@@ -343,13 +343,25 @@ unchanged except for the lists marked as the product's own:
 | artifact | the release component: `wasm-tools validate`, its WIT against `test/component.wit.snapshot`, the size budgets of `scripts/size.ts`; in `test/smoke.sh` | `scripts/size.json` |
 
 The lint set is the shape's: Clippy's default groups, `pedantic`, the
-restriction picks that close panic paths, output and wildcard matches,
-and the rustc and rustdoc lints for docs, visibility and casts. The five
-panic-path lints the kit denied before the shape existed stay `deny`
+nursery and restriction picks of the shape (panic paths, output, wildcard
+matches, lossy conversions, errors that disappear, shared state, one way
+to write a thing, nesting and complexity), and the rustc and rustdoc
+lints for docs, visibility, lifetimes and casts. The five panic-path
+lints the kit denied before the shape existed stay `deny`
 (`unwrap_used`, `expect_used`, `panic`, `indexing_slicing`,
-`dbg_macro`); the rest warn in the file and fail under CI's
-`-D warnings`. `clippy.toml` lets tests unwrap, expect, panic, index and
-print.
+`dbg_macro`), and so do the architecture's three lists
+(`disallowed_methods`, `disallowed_types`, `disallowed_macros`); the rest
+warn in the file and fail under CI's `-D warnings`.
+
+`clippy.toml` is the shape's: it lets tests unwrap, expect, panic, index
+and print; caps a function at 60 lines, 5 arguments, a nesting depth of
+4, a cognitive complexity of 15 and a type complexity of 200; and lists
+what a component never calls (the clocks and the environment outside the
+kit traits, threads and processes, files and sockets, lazy statics,
+`Rc` and `RefCell`, `print!` and `dbg!`). `crates/domain/clippy.toml`
+and `crates/api/clippy.toml` repeat it, since Clippy reads only the
+nearest one, with `HashMap` and `HashSet` in place of `Rc` and `RefCell`:
+the domain and the wire types keep a stable order.
 
 **Every loosening carries its reason.** `#[allow]` is denied
 (`allow_attributes`, `allow_attributes_without_reason`): a lint is
@@ -359,13 +371,18 @@ template's expectations:
 
 | Where | Lint | Why |
 |---|---|---|
-| `src/host.rs`, the bindings module | `unsafe_code`, `clippy::same_length_and_capacity` | `wit-bindgen`'s generated code; the export sits inside the module so that nothing else is exempt |
+| `src/host.rs`, the bindings module | `unsafe_code`, `clippy::same_length_and_capacity`, `clippy::mem_forget` | `wit-bindgen`'s generated code; the export sits inside the module so that nothing else is exempt |
+| `build.rs` | `clippy::disallowed_macros`, `clippy::disallowed_methods` | a build script speaks to cargo on stdout and reads the environment cargo sets; the shape's copy, unchanged |
 | `src/lib.rs`, `platform` | `missing_docs` | the capability protocol's wire types: the protocol package documents each field, variant and op |
 | `crates/api/src/lib.rs` | `missing_docs` | the API's wire types: a field has a comment where its name and type do not say it all, and `ts-rs` copies it into the TypeScript |
 | `crates/api/src/validate.rs` | `clippy::ref_option`, `clippy::trivially_copy_pass_by_ref` | `garde` calls a custom validator as `fn(&T, &Context)` |
 | `crates/api/src/offen.rs`, `src/platform/insight.rs` (`TaskKind`); `crates/api/src/session.rs` (`PollHints`) | `clippy::enum_variant_names`; `clippy::struct_field_names` | the names serialise to the wire's |
 | `src/kit/fake.rs` | `clippy::unused_async_trait_impl` | the kit traits' `async` signatures, on fakes that answer at once |
 | `src/kit/fake.rs` (`block_on`) | `clippy::panic` | a hung future fails a test |
+| `src/chat/store.rs`, `src/chat/pulse.rs` (`impl ChatStore`) | `clippy::multiple_inherent_impl` | the chat store's methods sit with their part: the export in `src/chat/export.rs`, the pulse record in `src/chat/pulse.rs` |
+| `src/platform/wire/mod.rs` (`Empty`) | `clippy::empty_structs_with_brackets` | serde writes a unit struct as `null`; the wire wants `{}` |
+| `crates/api/tests/generate.rs` (`writing`), `tests/routes_read.rs` (the snapshot test) | `clippy::disallowed_methods` | native tests read their regenerate switch, `API_GEN` or `ROUTES_GEN`, from the environment |
+| `tests/platform.rs` (`call_op`) | `clippy::panic_in_result_fn` | an op without a client is a broken test, not an error the fixture walk compares |
 
 An inner `#![allow(lint, reason = "…")]` passes `allow_attributes`, which
 checks outer attributes only; `allow_attributes_without_reason` still
@@ -376,9 +393,17 @@ spite of `clippy.toml`'s `allow-*-in-tests`.
 
 `deny.toml` marks the product's own lists: the crates whose build script
 may run (`allow-build-scripts`, each crate in the tree that has one) and
-the accepted duplicates (`syn` 2 beside 3, build-time macros only). Path
-dependencies carry a version, since cargo-deny counts a path without one
-as a wildcard.
+the accepted duplicates (`syn` 2 beside 3, build-time macros only). Its
+`bans.deny` is the shape's: the HTTP frame (`axum`, `hyper`, `tower`, …)
+and the WASI runtime and bindings (`wstd`, `wasi`, `wit-bindgen`, …) may
+reach the tree only through the component crate (`portal`), never through
+`crates/domain` or `crates/api`. Path dependencies carry a version, since
+cargo-deny counts a path without one as a wildcard.
+
+`scripts/harness-shape.test.ts` (in the kit) holds `clippy.toml`, the
+crates' `clippy.toml`, `deny.toml` and `[workspace.lints]` to a vendored
+copy of the shape's files, so a copy the harness's `new-app` makes passes
+its `check`.
 
 ## The read routes
 
@@ -623,8 +648,13 @@ mock module, and decodes every scenario through the guards.
 
 ## After copying
 
-- Rename the crate in `Cargo.toml` and the component path in
-  `.wash/config.yaml` together, and name your hosts in `app.toml`.
+- Rename the crate in `Cargo.toml`, the component path in
+  `.wash/config.yaml` and the component crate among the wrappers of
+  `deny.toml`'s `bans.deny` together (cargo-deny refuses `wit-bindgen`,
+  `axum` and the rest under a parent it does not list), and name your
+  hosts in `app.toml`. A copy the harness's `new-app` makes has the new
+  name in all three already, and `kit.lock` records it; `deny.toml` is
+  protected, so renamed by hand it is a change `lf-kit verify` reports.
 - Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so

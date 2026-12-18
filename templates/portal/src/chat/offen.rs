@@ -28,6 +28,7 @@
 use std::fmt;
 
 use portal_api::{Actor, ChannelId, MessageId, OffenAction, ProjectId};
+pub use portal_domain::ball::Act;
 use portal_domain::ball::{Action, Kind, Ledger, MentionFact, Taken, Undo, Verb, item_id};
 use portal_domain::chat::is_message_id;
 use serde::{Deserialize, Serialize};
@@ -147,6 +148,22 @@ struct MentionsRecord {
     other: Map<String, Value>,
 }
 
+impl MentionsRecord {
+    /// Adds `mention`, whose item is `item`, unless the record holds that
+    /// item already; past [`MENTIONS_MAX`], the [`leaving`] one goes.
+    fn add(&mut self, mention: &Mention, item: &str) -> bool {
+        if self.items.iter().any(|known| known.item() == item) {
+            return false;
+        }
+        self.items.push(mention.clone());
+        while self.items.len() > MENTIONS_MAX {
+            let leaving = leaving(&self.items);
+            self.items.remove(leaving);
+        }
+        true
+    }
+}
+
 impl Default for MentionsRecord {
     fn default() -> Self {
         Self {
@@ -259,21 +276,6 @@ impl LedgerRecord {
     }
 }
 
-/// An action to take.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Act {
-    /// The request's `Idempotency-Key`: 1 to 128 of `A-Z a-z 0-9 . _ : -`.
-    pub key: String,
-    /// The item.
-    pub item: String,
-    /// What to do.
-    pub verb: Verb,
-    /// Now, in Unix milliseconds.
-    pub at_ms: u64,
-    /// The item's source fires since then, in Unix milliseconds.
-    pub since_ms: u64,
-}
-
 /// The Offen store of one request.
 pub struct OffenStore<H: Host, B = NoBackoff> {
     chat: ChatStore<H, B>,
@@ -346,14 +348,7 @@ impl<H: Host, B: Backoff> OffenStore<H, B> {
         self.chat
             .change(&mentions_key(org)?, |record: &mut MentionsRecord| {
                 check_format("mentions", record.v)?;
-                added = !record.items.iter().any(|known| known.item() == item);
-                if added {
-                    record.items.push(mention.clone());
-                    while record.items.len() > MENTIONS_MAX {
-                        let leaving = leaving(&record.items);
-                        record.items.remove(leaving);
-                    }
-                }
+                added = record.add(&mention, &item);
                 Ok(added)
             })
             .await?;
@@ -376,13 +371,7 @@ impl<H: Host, B: Backoff> OffenStore<H, B> {
         self.chat
             .change(&ledger_key(org, user)?, |record: &mut LedgerRecord| {
                 let mut ledger = record.ledger()?;
-                taken = ledger.take(
-                    &act.key,
-                    &act.item,
-                    act.verb.clone(),
-                    act.at_ms,
-                    act.since_ms,
-                );
+                taken = ledger.take(act);
                 settled = ledger.latest(&act.item).map(|action| action.id.clone());
                 if !matches!(taken, Taken::New(_)) {
                     return Ok(false);

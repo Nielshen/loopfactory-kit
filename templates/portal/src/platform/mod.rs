@@ -188,7 +188,7 @@ impl PlatformError {
     fn unauthenticated(why: &str) -> Self {
         Self::Refused {
             code: ErrorCode::Unauthenticated,
-            message: why.to_string(),
+            message: why.to_owned(),
             retry_after_ms: None,
         }
     }

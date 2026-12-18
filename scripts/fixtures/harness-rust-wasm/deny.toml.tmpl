@@ -1,0 +1,80 @@
+# The product's own lists are marked; the rest is the harness's.
+
+[graph]
+targets = [
+  "wasm32-wasip2",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+]
+
+[advisories]
+# product: the git mirror of the RustSec advisory database, for offline runs
+# db-urls = ["https://git.mirror.example/rustsec/advisory-db"]
+yanked = "deny"
+unmaintained = "workspace"
+unsound = "all"
+maximum-db-staleness = "P7D"
+ignore = []
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "allow"
+private = { ignore = true }
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = false
+# The HTTP frame and the WASI runtime and bindings belong to the component
+# crate ({{app}}). Each crate below is banned with `wrappers`: only the
+# component and the crates that bring it in the component's own tree may
+# depend on it. axum brings axum-core, tower, tower-layer, tower-service,
+# http-body, http-body-util and hyper; getrandom brings wasi, wasip2 and
+# wasip3; wstd brings wasip2 and wasip3; those bring wit-bindgen, which
+# brings wit-bindgen-rt and wit-bindgen-rust-macro. The list names crates; it
+# is not a closed set (the WIT import snapshot is the backstop). A product
+# adds the crates it never takes after these entries,
+# { crate = "name", reason = "..." }; the shape's entries stay.
+deny = [
+  { crate = "wstd", wrappers = ["{{app}}"], reason = "the WASI runtime (clock, sockets, HTTP client) belongs to the component crate; elsewhere it reaches around the kit traits" },
+  { crate = "wasi", wrappers = ["{{app}}", "getrandom"], reason = "the WASI bindings belong to the component crate; elsewhere they reach around the kit traits" },
+  { crate = "wasip2", wrappers = ["{{app}}", "getrandom", "wstd"], reason = "the WASI bindings belong to the component crate; elsewhere they reach around the kit traits" },
+  { crate = "wasip3", wrappers = ["{{app}}", "getrandom", "wstd"], reason = "the WASI bindings belong to the component crate; elsewhere they reach around the kit traits" },
+  { crate = "wit-bindgen", wrappers = ["{{app}}", "wasi", "wasip2", "wasip3"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "wit-bindgen-rt", wrappers = ["{{app}}", "wasi", "wit-bindgen"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "wit-bindgen-rust-macro", wrappers = ["{{app}}", "wit-bindgen"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "axum", wrappers = ["{{app}}"], reason = "the HTTP frame belongs to the component crate; domain, api and kit stay free of it" },
+  { crate = "axum-core", wrappers = ["{{app}}", "axum"], reason = "the HTTP frame belongs to the component crate" },
+  { crate = "hyper", wrappers = ["{{app}}", "axum"], reason = "the HTTP server and client belong to the component crate" },
+  { crate = "http-body", wrappers = ["{{app}}", "axum", "axum-core", "http-body-util", "hyper"], reason = "the request frame belongs to the component crate" },
+  { crate = "http-body-util", wrappers = ["{{app}}", "axum", "axum-core"], reason = "the request frame belongs to the component crate" },
+  { crate = "tower", wrappers = ["{{app}}", "axum"], reason = "the request frame belongs to the component crate" },
+  { crate = "tower-layer", wrappers = ["{{app}}", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
+  { crate = "tower-service", wrappers = ["{{app}}", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
+]
+# product: accepted duplicates, { crate = "name@version", reason = "..." }
+skip = []
+
+[bans.build]
+executables = "deny"
+interpreted = "deny"
+# product: the crates whose build script may run, e.g. { crate = "proc-macro2" }.
+# Empty means none; an absent list would allow every build script. Proc macros
+# are not listed here: executables and interpreted cover them.
+allow-build-scripts = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -11,7 +11,7 @@
 //! never jumps over a message that joins later, and "how many after my
 //! cursor" is a subtraction.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 /// The most messages a channel's window keeps.
 pub const WINDOW_MESSAGES: usize = 200;
@@ -129,11 +129,11 @@ impl<T: Keyed> Window<T> {
             dropped_keys,
         } = parts;
         items.sort_by_key(|placed| placed.seq);
-        let mut seqs = HashSet::with_capacity(items.len());
-        let mut keys: HashSet<String> = HashSet::with_capacity(items.len());
+        let mut seqs = BTreeSet::new();
+        let mut keys: BTreeSet<String> = BTreeSet::new();
         let mut kept: Vec<Placed<T>> = Vec::with_capacity(items.len());
         for placed in items {
-            if seqs.insert(placed.seq) && keys.insert(placed.item.key().to_string()) {
+            if seqs.insert(placed.seq) && keys.insert(placed.item.key().to_owned()) {
                 kept.push(placed);
             }
         }
@@ -232,7 +232,7 @@ impl<T: Keyed> Window<T> {
         }
         for placed in self.items.drain(..drop) {
             self.dropped_through = self.dropped_through.max(placed.seq);
-            self.dropped_keys.push_back(placed.item.key().to_string());
+            self.dropped_keys.push_back(placed.item.key().to_owned());
             if self.dropped_keys.len() > DROPPED_KEYS {
                 self.dropped_keys.pop_front();
             }
@@ -329,7 +329,7 @@ impl SendLog {
             at,
             LoggedSend {
                 at_ms: now_ms,
-                key: key.to_string(),
+                key: key.to_owned(),
             },
         );
         Ok(())
@@ -407,7 +407,7 @@ mod tests {
 
     fn m(key: &str) -> M {
         M {
-            key: key.to_string(),
+            key: key.to_owned(),
             size: 10,
         }
     }

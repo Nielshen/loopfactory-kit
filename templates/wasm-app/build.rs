@@ -5,7 +5,12 @@
 //! frontend; a native build (`cargo test`) embeds nothing and tests bring
 //! their own files.
 
-use std::fmt::Write as _;
+#![expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a build script speaks to cargo on stdout and reads the environment cargo sets"
+)]
+
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -42,11 +47,7 @@ fn main() {
             continue;
         };
         let Some(abs) = abs.to_str() else { continue };
-        let _ = writeln!(
-            out,
-            "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}) }},",
-            content_type(&url)
-        );
+        out.push_str(&asset_line(&url, abs));
     }
     out.push_str("];\n");
 
@@ -74,6 +75,15 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
             files.push(path);
         }
     }
+}
+
+/// One entry of the table. `Debug` of a `str` is a Rust string literal with
+/// every character escaped, which is what the generated code needs.
+fn asset_line(url: &str, abs: &str) -> String {
+    format!(
+        "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}) }},\n",
+        content_type(url)
+    )
 }
 
 fn content_type(path: &str) -> &'static str {

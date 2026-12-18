@@ -66,7 +66,7 @@ pub struct Malformed;
 pub async fn handle<H: Host + Ambient>(
     host: Arc<H>,
     assets: &'static [Asset],
-    mut request: Request<Body>,
+    request: Request<Body>,
 ) -> Response<Body> {
     let started = host.monotonic_ns();
     let inbound_request_id = request_id::inbound(request.headers());
@@ -88,21 +88,9 @@ pub async fn handle<H: Host + Ambient>(
     {
         ApiError::bad_path().into_response()
     } else {
-        match Settings::from_config(host.config()) {
-            Err(error) => {
-                cause = Some(error.cause);
-                ApiError::internal().into_response()
-            }
-            Ok(settings) => {
-                let extensions = request.extensions_mut();
-                extensions.insert(request_id.clone());
-                if let Some(nonce) = &nonce {
-                    extensions.insert(nonce.clone());
-                }
-                extensions.insert(settings);
-                router::call(router::router(Arc::clone(&host), assets), request).await
-            }
-        }
+        let (response, failed) = routed(&host, assets, request, &request_id, nonce.as_ref()).await;
+        cause = failed;
+        response
     };
 
     let (code, refused_because, op) = finish(&mut response, &request_id, nonce.as_ref(), api);
@@ -129,6 +117,30 @@ pub async fn handle<H: Host + Ambient>(
         },
     );
     response
+}
+
+/// The router's answer to `request`, which gets the request id, the nonce
+/// and the settings; 500 with the cause when the config does not parse.
+async fn routed<H: Host + Ambient>(
+    host: &Arc<H>,
+    assets: &'static [Asset],
+    mut request: Request<Body>,
+    request_id: &RequestId,
+    nonce: Option<&StyleNonce>,
+) -> (Response<Body>, Option<&'static str>) {
+    match Settings::from_config(host.config()) {
+        Err(error) => (ApiError::internal().into_response(), Some(error.cause)),
+        Ok(settings) => {
+            let extensions = request.extensions_mut();
+            extensions.insert(request_id.clone());
+            if let Some(nonce) = nonce {
+                extensions.insert(nonce.clone());
+            }
+            extensions.insert(settings);
+            let router = router::router(Arc::clone(host), assets);
+            (router::call(router, request).await, None)
+        }
+    }
 }
 
 /// The request id and the style nonce, both from secure randomness.

@@ -13,7 +13,10 @@ pub const DEFAULT_LIMIT: u32 = 50;
 /// The largest page a request may ask for.
 pub const MAX_LIMIT: u32 = 100;
 
-const _: () = assert!(DEFAULT_LIMIT >= 1 && DEFAULT_LIMIT <= MAX_LIMIT);
+const _: () = assert!(
+    DEFAULT_LIMIT >= 1 && DEFAULT_LIMIT <= MAX_LIMIT,
+    "the default page size lies in 1..=MAX_LIMIT"
+);
 
 /// The size of the page a request asked for: [`DEFAULT_LIMIT`] when it
 /// named none, `None` when it named 0 or more than [`MAX_LIMIT`].

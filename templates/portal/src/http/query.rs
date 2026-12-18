@@ -34,7 +34,7 @@ where
     let value = T::deserialize(MapDeserializer::<_, DeError>::new(
         pairs.into_iter().map(|(key, value)| (key, Text(value))),
     ))
-    .map_err(|_| invalid(BTreeMap::from([query_field()])))?;
+    .map_err(|_unparsed| invalid(BTreeMap::from([query_field()])))?;
     value.validate().map_err(|report| {
         invalid(
             report

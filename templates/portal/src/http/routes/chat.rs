@@ -66,7 +66,7 @@ use super::offen::{CHAT_READ, idempotency_key, invalid, require};
 use super::{RouteSpec, allows, answer, checked, failed, join, platform, respond};
 use crate::chat::{ChatError, ChatStore, Draft, Jittered, Mention, OffenStore, Sent};
 use crate::kit::{Host, KitError};
-use crate::platform::delivery::{ProjectKind, ProjectRequest};
+use crate::platform::delivery::{Project, ProjectKind, ProjectRequest, Projects};
 use crate::platform::identity::Session;
 use crate::platform::wire::{
     DELIVERY_PROJECT, DELIVERY_PROJECTS, ErrorCode as WireCode, IDENTITY_SESSION_GET, Read,
@@ -243,16 +243,7 @@ async fn channel_list<H: Host + Ambient>(
     .await;
     let session = checked(session, CHAT_CHANNELS.needs)?;
     require(&session, CHAT_READ)?;
-    let projects = match projects {
-        Ok(Read::Fresh { value, .. }) => value.items,
-        Ok(Read::NotModified { .. }) => {
-            return Err(failed(
-                &DELIVERY_PROJECTS,
-                &PlatformError::Malformed("notModified without ifRev".into()),
-            ));
-        }
-        Err(error) => return Err(failed(&DELIVERY_PROJECTS, &error)),
-    };
+    let projects = fresh_projects(projects)?;
     let (org, user) = (session.organisation.id.as_str(), session.user.id.as_str());
     let store = store(host);
     let (pulse, reads) = join(store.pulse(org), store.cursors(org, user)).await;
@@ -295,6 +286,18 @@ async fn channel_list<H: Host + Ambient>(
         return Ok(etag::not_modified(&etag));
     }
     Ok(answer(&list, Some(&etag)))
+}
+
+/// The projects of a read without `ifRev`, which cannot be `notModified`.
+fn fresh_projects(read: Result<Read<Projects>, PlatformError>) -> Result<Vec<Project>, ApiError> {
+    match read {
+        Ok(Read::Fresh { value, .. }) => Ok(value.items),
+        Ok(Read::NotModified { .. }) => Err(failed(
+            &DELIVERY_PROJECTS,
+            &PlatformError::Malformed("notModified without ifRev".into()),
+        )),
+        Err(error) => Err(failed(&DELIVERY_PROJECTS, &error)),
+    }
 }
 
 async fn message_page<H: Host + Ambient>(
@@ -363,7 +366,7 @@ async fn post<H: Host + Ambient>(
             return Err(ApiError::new(ErrorCode::Conflict, "conflict").with_cause("chat.aged-out"));
         }
     };
-    record_mentions(host, &store, org, &message, &channel, now).await?;
+    record_mentions(host, org, &message, &channel, now).await?;
     let mut response = answer(&message, None);
     *response.status_mut() = status;
     Ok(response)
@@ -405,7 +408,7 @@ async fn export_page<H: Host + Ambient>(
         Some(cursor) => cursor
             .as_str()
             .parse::<u64>()
-            .map_err(|_| invalid("after", "not a cursor of the export", "query"))?,
+            .map_err(|_unparsed| invalid("after", "not a cursor of the export", "query"))?,
     };
     let platform = platform(host, parts);
     let session = checked(platform.session_get().await, CHAT_EXPORT.needs)?;
@@ -522,7 +525,6 @@ fn me(session: &Session) -> api::Actor {
 /// nothing, so a retried send repeats this safely.
 async fn record_mentions<H: Host + Ambient>(
     host: &Arc<H>,
-    store: &ChatStore<H, Jittered<'_, H>>,
     org: &str,
     message: &api::Message,
     channel: &Admitted,
@@ -534,7 +536,7 @@ async fn record_mentions<H: Host + Ambient>(
     if mentions.iter().all(|user| *user == message.author.id) {
         return Ok(());
     }
-    let window = store
+    let window = store(host)
         .page(org, &message.channel, None, WINDOW_MESSAGES)
         .await
         .map_err(|e| chat_error(&e))?;
@@ -585,7 +587,7 @@ pub(super) fn store<H: Host + Ambient>(host: &Arc<H>) -> ChatStore<H, Jittered<'
 fn seq_of(seq: &api::Seq) -> Result<u64, ApiError> {
     seq.as_str()
         .parse()
-        .map_err(|_| invalid("seq", "not a sequence", "query"))
+        .map_err(|_unparsed| invalid("seq", "not a sequence", "query"))
 }
 
 /// A JSON body of `T`, validated.
@@ -595,8 +597,9 @@ async fn json_body<T: DeserializeOwned + Validate<Context = ()>>(
 ) -> Result<T, ApiError> {
     let bytes = to_bytes(body, MAX_BODY_BYTES)
         .await
-        .map_err(|_| ApiError::too_large())?;
-    let value: T = serde_json::from_slice(&bytes).map_err(|_| invalid("body", what, "body"))?;
+        .map_err(|_unread| ApiError::too_large())?;
+    let value: T =
+        serde_json::from_slice(&bytes).map_err(|_unparsed| invalid("body", what, "body"))?;
     value.validate().map_err(|report| {
         ApiError::new(ErrorCode::Invalid, "invalid request")
             .with_fields(

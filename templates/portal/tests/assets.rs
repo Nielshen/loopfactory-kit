@@ -195,7 +195,7 @@ fn a_stored_body_that_does_not_inflate_is_a_500() {
 #[test]
 fn decoded_refuses_truncated_corrupt_and_trailing_bytes() {
     let whole = gzip(b"hello");
-    let truncated = whole.get(..whole.len() - 4).unwrap().to_vec();
+    let truncated = whole[..whole.len() - 4].to_vec();
     let mut corrupt = whole.clone();
     if let Some(byte) = corrupt.get_mut(12) {
         *byte ^= 0xff;

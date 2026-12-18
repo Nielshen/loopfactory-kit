@@ -677,6 +677,10 @@ fn snapshot() -> String {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a native test, not the component: ROUTES_GEN is the switch that rewrites the snapshot"
+)]
 fn the_route_snapshot_is_the_route_table() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("routes.snapshot.json");
     if std::env::var("ROUTES_GEN").as_deref() == Ok("write") {

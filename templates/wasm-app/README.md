@@ -107,9 +107,15 @@ targets with `-D warnings`, nextest and the doc tests, rustdoc,
 cargo-machete and cargo-deny. `Cargo.toml` `[workspace.lints]`,
 `clippy.toml`, `rustfmt.toml`, `deny.toml` and `.config/nextest.toml`
 are the shape's, `deny.toml`'s marked lists filled for this crate's tree.
+`deny.toml`'s `bans.deny` names the component crate (`wasm-app`) as the
+one parent the HTTP frame and the WASI crates may have: a copy renamed by
+hand renames it there too, with `Cargo.toml` and `.wash/config.yaml`
+(the harness's `new-app` does all three).
 A lint is loosened only with `#[expect(lint, reason = "…")]`: here on the
-bindings module (`unsafe_code`), the one log function in `src/app.rs`
-(`print_stderr`), the kit fakes and `NoStream` in `src/host.rs`
+bindings module (`unsafe_code`, `mem_forget`), the one log function in
+`src/app.rs` (`print_stderr`, `disallowed_macros`), `build.rs`, which
+speaks to cargo on stdout and reads its environment (`disallowed_macros`,
+`disallowed_methods`), the kit fakes and `NoStream` in `src/host.rs`
 (`unused_async_trait_impl`).
 
 ## Build and test

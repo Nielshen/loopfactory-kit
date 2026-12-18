@@ -9,8 +9,6 @@
 //! Radix (`react-style-singleton` reads `__webpack_nonce__` through
 //! `get-nonce`). `index.html` is therefore never cached.
 
-use std::fmt::Write as _;
-
 use axum::http::header::CONTENT_SECURITY_POLICY;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 
@@ -43,10 +41,7 @@ impl StyleNonce {
     pub fn generate<H: Ambient + ?Sized>(host: &H) -> Result<Self, NoRandomness> {
         let mut bytes = [0u8; 16];
         host.fill_random(&mut bytes)?;
-        let mut hex = String::with_capacity(32);
-        for byte in bytes {
-            let _ = write!(hex, "{byte:02x}");
-        }
+        let hex = bytes.iter().flat_map(|byte| hex(*byte)).collect();
         Ok(Self(hex))
     }
 
@@ -83,4 +78,10 @@ pub fn apply(headers: &mut HeaderMap, nonce: Option<&StyleNonce>) {
             HeaderValue::from_static(value),
         );
     }
+}
+
+/// `byte` as two lowercase hexadecimal digits.
+pub(crate) fn hex(byte: u8) -> [char; 2] {
+    // Both nibbles are below 16, so `from_digit` always has a digit.
+    [byte >> 4, byte & 0x0f].map(|nibble| char::from_digit(u32::from(nibble), 16).unwrap_or('0'))
 }

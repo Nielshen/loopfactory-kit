@@ -293,6 +293,10 @@ impl PulseRecord {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "the chat store's methods sit with their part: the export in export.rs, the pulse record in pulse.rs"
+)]
 impl<H: Host, B: Backoff> ChatStore<H, B> {
     /// Takes the refresh at `now_ms` if it is due, by compare-and-set from
     /// `read`, the record as the request read it: `true` for exactly one
@@ -455,9 +459,9 @@ mod tests {
     #[test]
     fn the_record_keeps_at_most_its_people_and_never_the_one_writing() {
         let mut record = PulseRecord::default();
-        for i in 0..PEOPLE_MAX {
+        for (i, at_ms) in (0..PEOPLE_MAX).zip(10_u64..) {
             let counts = Counts {
-                at_ms: 10 + i as u64,
+                at_ms,
                 ..Counts::default()
             };
             record.people.entry(format!("u{i}")).or_default().counts = Some(counts);

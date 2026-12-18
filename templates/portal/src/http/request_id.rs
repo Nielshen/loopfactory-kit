@@ -13,12 +13,11 @@
 //! Without secure randomness there is no id: the frame answers 500 with
 //! [`RequestId::NONE`].
 
-use std::fmt::Write as _;
-
 use axum::http::HeaderMap;
 
 use crate::Ambient;
 use crate::ambient::NoRandomness;
+use crate::http::security::hex;
 
 /// The header a client or the Gateway may set; logged, never adopted.
 pub const INBOUND_HEADER: &str = "x-request-id";
@@ -44,7 +43,7 @@ impl RequestId {
 
     /// The id of a request that could not get one: [`Self::NONE`].
     pub fn none() -> Self {
-        Self(Self::NONE.to_string())
+        Self(Self::NONE.to_owned())
     }
 
     /// The id as text.
@@ -91,7 +90,7 @@ fn uuid_v7(unix_ms: u64, random: [u8; 10]) -> String {
         if matches!(i, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        let _ = write!(out, "{byte:02x}");
+        out.extend(hex(*byte));
     }
     out
 }

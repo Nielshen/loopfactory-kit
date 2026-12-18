@@ -142,6 +142,11 @@ becomes `/`, checked again before the final redirect. One middleware
 | `/auth/callback` | a top-level navigation; the one route another site may send a browser to |
 
 A refusal is `403 forbidden`, and the log line's `cause` names the rule.
+Sign-in needs a browser that sends Fetch Metadata (`Sec-Fetch-Site`; every
+current engine does): a navigation carries no `Origin`, so without it
+`/auth/login` is refused. The logout answer's `endSessionUrl` must not
+carry the ID token (`id_token_hint`), since page script reads it;
+`client_id` and `post_logout_redirect_uri` suffice.
 The UI sends `Lf-User-Initiated: 1` on a request a person caused, and the
 component forwards it to the capabilities, so a poll never extends the
 session's idle time.

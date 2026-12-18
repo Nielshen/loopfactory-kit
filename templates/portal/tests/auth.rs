@@ -25,7 +25,7 @@ const LOGIN_ID: &str = "fx-login-default";
 const STATE: &str = "fx-state";
 const HANDLE: &str = "fx-default-owner-0001";
 const AUTHORIZE: &str = "https://login.example.test/oauth/v2/authorize?client_id=console&state=fx-state&code_challenge=fx-challenge";
-const END_SESSION: &str = "https://login.example.test/oidc/v1/end_session?id_token_hint=fx";
+const END_SESSION: &str = "https://login.example.test/oidc/v1/end_session?client_id=console";
 
 const SET_LOGIN: &str =
     "__Host-lf_login=fx-login-default; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax";

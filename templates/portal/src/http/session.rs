@@ -95,14 +95,16 @@ pub fn is_cookie_value(value: &str) -> bool {
 }
 
 /// The value of cookie `name`, if the request carries it exactly once
-/// across all its `Cookie` headers.
+/// across all its `Cookie` headers. Pairs are split on the raw bytes, so
+/// one pair that is not ASCII (another host of the parent domain may set
+/// such a cookie) is skipped alone and does not hide the others.
 pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut found = None;
     for header in headers.get_all(COOKIE) {
-        let Ok(header) = header.to_str() else {
-            continue;
-        };
-        for pair in header.split(';') {
+        for pair in header.as_bytes().split(|b| *b == b';') {
+            let Ok(pair) = std::str::from_utf8(pair) else {
+                continue;
+            };
             let Some((key, value)) = pair.trim().split_once('=') else {
                 continue;
             };
@@ -168,6 +170,14 @@ mod tests {
         assert_eq!(cookie(&h, LOGIN_COOKIE), None);
         let h = with_cookies(&["__Host-lf_login=x", "__Host-lf_login=x"]);
         assert_eq!(cookie(&h, LOGIN_COOKIE), None);
+        // A pair that is not ASCII hides nothing else.
+        let mut h = HeaderMap::new();
+        h.insert(
+            COOKIE,
+            HeaderValue::from_bytes(b"junk=\xc3\xa9; __Host-lf_session=fx-default-owner-0001")
+                .unwrap(),
+        );
+        assert_eq!(session_handle(&h).as_deref(), Some("fx-default-owner-0001"));
         // A name without the prefix is another cookie.
         let h = with_cookies(&["lf_session=abcdefghijklmnop"]);
         assert_eq!(session_handle(&h), None);

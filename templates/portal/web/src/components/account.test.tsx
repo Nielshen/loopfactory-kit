@@ -69,19 +69,21 @@ describe('Abmelden', () => {
     await waitFor(() => expect(assigned).toEqual(['/']));
   });
 
-  test('a sign-out that failed says so in the status line once the session is back; another try, or away with it', async () => {
+  test('a sign-out that failed says so in the status line of the console, which stays; the focus goes to another try', async () => {
     const user = userEvent.setup();
     const tries = { count: 0 };
     renderConsole('/projekte', { wrap: refuseLogout(403, 'forbidden', tries) });
+    const status = (await screen.findByRole('heading', { name: 'Projekte', level: 1 })) && document.querySelector('[role="status"]');
     await signOut(user);
-    // The shell is new after each try: the cache's clear dropped the session.
-    const status = async () => {
-      const line = await screen.findByText('Nicht abgemeldet · Dafür fehlt dir die Berechtigung.');
-      return line.closest('[role="status"]') as HTMLElement;
-    };
-    await user.click(within(await status()).getByRole('button', { name: 'Erneut abmelden' }));
+    // The same live region, so a screen reader hears the line come.
+    const line = await screen.findByText('Nicht abgemeldet · Dafür fehlt dir die Berechtigung.');
+    expect(line.closest('[role="status"]') === status).toBe(true);
+    const again = screen.getByRole('button', { name: 'Erneut abmelden' });
+    await waitFor(() => expect(document.activeElement === again).toBe(true));
+    expect(screen.queryByText('Die Konsole lädt …') === null).toBe(true);
+    await user.click(again);
     await waitFor(() => expect(tries.count).toBe(2));
-    await user.click(within(await status()).getByRole('button', { name: 'Ausblenden' }));
+    await user.click(await screen.findByRole('button', { name: 'Ausblenden' }));
     await waitFor(() => expect(screen.queryByText(/^Nicht abgemeldet/) === null).toBe(true));
     expect(assigned).toEqual([]);
   });
@@ -93,6 +95,11 @@ describe('afterSignOut', () => {
   test('the end-session page on http or https', () => {
     expect(afterSignOut({ endSessionUrl: END_SESSION }, origin)).toBe(END_SESSION);
     expect(afterSignOut({ endSessionUrl: 'http://127.0.0.1:9000/logout' }, origin)).toBe('http://127.0.0.1:9000/logout');
+  });
+
+  test('plain http only on loopback', () => {
+    expect(afterSignOut({ endSessionUrl: 'http://login.nordwerk.test/logout' }, origin)).toBe('/');
+    expect(afterSignOut({ endSessionUrl: 'http://localhost:9000/logout' }, origin)).toBe('http://localhost:9000/logout');
   });
 
   test("the console's start without one, or for any other scheme", () => {

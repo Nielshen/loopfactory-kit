@@ -5,7 +5,7 @@ import { THEME_CHOICES, useTheme, type ThemeChoice } from '@/lib/theme';
 import { t } from '@/text';
 import { Avatar, initials } from './people';
 import { useShortcutSettings } from './shortcuts';
-import { useSignOut } from './sign-out';
+import { useSignOut, useSignOutState } from './sign-out';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -61,6 +61,7 @@ function SignOut() {
 export function AccountMenu({ session }: { session: Session }) {
   const [theme, setTheme] = useTheme();
   const shortcuts = useShortcutSettings();
+  const signingOut = useSignOutState().running;
   const { user } = session;
   const actor = { ...user, kind: 'human' as const };
   return (
@@ -73,7 +74,8 @@ export function AccountMenu({ session }: { session: Session }) {
       >
         <Avatar actor={actor} size="lg" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
+      {/* After Abmelden the focus is not the button's: the page leaves, or the status line takes it. */}
+      <DropdownMenuContent align="end" className="w-72" onCloseAutoFocus={(event) => signingOut && event.preventDefault()}>
         <div className="flex items-center gap-2.5 px-2.5 pb-2 pt-1.5">
           <Avatar actor={actor} size="lg" />
           <div className="flex min-w-0 flex-col">

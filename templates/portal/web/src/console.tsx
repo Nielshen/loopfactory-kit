@@ -5,7 +5,7 @@ import type { Session } from '@/api/gen';
 import { BottomBar } from '@/components/bottom-bar';
 import { Nav, useMineCount } from '@/components/nav';
 import { ShortcutsProvider, useShortcut } from '@/components/shortcuts';
-import { SignOutLine } from '@/components/sign-out';
+import { SignOutLine, useSignOutState } from '@/components/sign-out';
 import { ExpiredDialog } from '@/components/state/expired';
 import { NewBuildLine } from '@/components/state/new-build';
 import { OfflineLine } from '@/components/state/offline';
@@ -213,7 +213,7 @@ function Signals({ session }: { session: Session }) {
   return null;
 }
 
-/** The lines above the navigation: no connection, a new build. One live region for both. */
+/** The lines above the navigation: no connection, a new build, a sign-out that failed. One live region for all. */
 function StatusLines() {
   return (
     <div role="status">
@@ -290,7 +290,12 @@ function ConsoleShell() {
     setExpired(false);
     setLast(current);
   }, [current]);
-  const data = current ?? (expired ? last : undefined);
+  // A sign-out clears the cache: the console stays as it was until the
+  // browser leaves, or, when it failed, until the session is back, so its
+  // status line can say so and keep the focus.
+  const signOut = useSignOutState();
+  const signingOut = signOut.running;
+  const data = current ?? (expired || signingOut || signOut.failed !== undefined ? last : undefined);
   useEffect(() => {
     upgradeHashLink();
     return interceptLinks();
@@ -314,7 +319,7 @@ function ConsoleShell() {
   return (
     <>
       <Shell session={data} place={place} expired={expired && current === undefined} />
-      {expired && current === undefined && <ExpiredDialog />}
+      {expired && current === undefined && !signingOut && <ExpiredDialog />}
     </>
   );
 }

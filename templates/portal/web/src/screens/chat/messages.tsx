@@ -130,7 +130,8 @@ export function MessageItem({
                 className="-mx-1.5 -my-1 inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent px-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 {t('chat.message.reply')}
-                <span className="sr-only"> {t('chat.message.replyTo', message.author.name)}</span>
+                {/* Whom the answer goes to, as the composer says it: a reply's thread is its parent's. */}
+                <span className="sr-only"> {t('chat.composer.inThread', message.replyTo === undefined ? message.author.name : parent?.author.name)}</span>
               </button>
             )}
           </div>

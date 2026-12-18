@@ -212,7 +212,6 @@ export const de = {
       resend: 'Erneut senden',
       discard: 'Verwerfen',
       reply: 'Antworten',
-      replyTo: (name: string) => `an ${name} im Thread`,
     },
     sidebar: {
       waiting: 'wartet auf dich',

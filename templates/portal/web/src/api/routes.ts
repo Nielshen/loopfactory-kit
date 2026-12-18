@@ -1,6 +1,6 @@
 /**
  * The route map: every route of `/api/v1` the console calls, and the logout,
- * with its method, path, answer guard, and the types of its query and body.
+ * with its method, path, answer decoder, and the types of its query and body.
  * `client.ts` accepts only a key of this map, so a route that is not here
  * does not compile.
  *
@@ -12,7 +12,7 @@
  */
 import type * as A from '@/api/gen';
 import * as G from '@/api/guards';
-import type { Guard } from '@/api/guards';
+import type { Decoder } from '@/api/guards';
 
 /** What crosses the wire for one route. `keyed`: a write the component deduplicates by `Idempotency-Key`. */
 interface Io<Method extends string, Path extends string, Answer, Query = never, Body = never, Key = false> {
@@ -50,7 +50,7 @@ export type Answer<K extends RouteKey> = RouteTypes[K]['answer'];
 export interface RouteSpec<K extends RouteKey> {
   readonly method: RouteTypes[K]['method'];
   readonly path: RouteTypes[K]['path'];
-  readonly answer: Guard<Answer<K>>;
+  readonly answer: Decoder<Answer<K>>;
   readonly keyed: RouteTypes[K]['keyed'];
 }
 
@@ -103,7 +103,12 @@ type KeyOption<K extends RouteKey> = RouteTypes[K]['keyed'] extends true ? { key
 export type RequestOptions<K extends RouteKey> = {
   /** Aborts the request and any retry still waiting. */
   signal?: AbortSignal;
-  /** The last answer and its `ETag`: sent as `If-None-Match`, and the answer again on `304`. */
+  /**
+   * The last answer and its `ETag`: sent as `If-None-Match`, and the answer
+   * again on `304`. The component's tag names the build and the user, not
+   * the path: a cache must key it by the full URL (path, parameters and
+   * query), and drop it on `session-expired` and on logout.
+   */
   cached?: { value: Answer<K>; etag: string };
 } & ParamsOption<K> &
   QueryOption<K> &

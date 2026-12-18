@@ -45,7 +45,8 @@ const entries = Object.entries(ROUTES);
 const isRoute = (key: string): key is RouteKey => Object.hasOwn(ROUTES, key);
 
 describe('the route map against routes.snapshot.json', () => {
-  test.each(snapshot.routes.map((route) => [`${route.method} ${route.path}`, route] as const))(
+  const cases: [string, SnapshotRoute][] = snapshot.routes.map((route) => [`${route.method} ${route.path}`, route]);
+  test.each(cases)(
     '%s is in the map with its answer type',
     (_, route) => {
       const found = entries.filter(([, spec]) => spec.method === route.method && spec.path === route.path);

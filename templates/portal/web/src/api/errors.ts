@@ -3,7 +3,7 @@
  * `text/de.ts`, one sentence per code; `message` is for logs and support.
  */
 import type { ErrorCode } from '@/api/gen';
-import { errorEnvelope } from '@/api/guards';
+import { decode, errorEnvelope } from '@/api/guards';
 import { retryAfterMs } from '@/common/retry';
 
 /**
@@ -54,8 +54,9 @@ export function clientError(code: ApiErrorCode, message: string): ApiError {
 /** The error of an answer: its envelope when it has one, else its status. */
 export function answerError(status: number, body: unknown, headers: Headers, now: number): ApiError {
   const retry = retryAfterMs(headers.get('retry-after'), now);
-  if (errorEnvelope(body)) {
-    const { code, message, fields, requestId } = body.error;
+  const envelope = decode(errorEnvelope, body);
+  if (envelope.ok) {
+    const { code, message, fields, requestId } = envelope.value.error;
     return { code, message, requestId, fields: fields ?? {}, retryAfterMs: retry };
   }
   return {

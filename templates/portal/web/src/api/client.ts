@@ -2,7 +2,7 @@
  * The one fetch client of the console: the only file that calls `fetch`.
  *
  * - `request(route, options)` takes a key of the route map and answers
- *   `{ ok: true, value, etag }` with a value its guard checked, or
+ *   `{ ok: true, value, etag }` with a value its decoder produced, or
  *   `{ ok: false, status, error }`; it never throws. `status` is 0 when no
  *   answer came.
  * - Every attempt has 10 s, the reading of the body included.
@@ -16,12 +16,16 @@
  * - With `cached`, it sends `If-None-Match` and answers `304` with the
  *   cached value itself. Answers never go to the browser's HTTP cache
  *   (`cache: 'no-store'`): tenant data stays out of persistent storage.
- * - The first `401` raises `session-expired`, once per client; an
- *   `Lf-Build` other than this bundle's raises `new-build`, once per build.
+ * - A path parameter that is empty, `.`, `..`, holds a `/` or `\`, or
+ *   decodes to one of those is refused before sending (`invalid`).
+ * - Events: `session-expired` on a `401` or a redirect, once until an
+ *   `/api/v1` answer succeeds again; `new-build` when `Lf-Build` differs
+ *   from the first one this client saw, once per build; `unknown` when an
+ *   answer held values of a later build (a fallback or a dropped element).
  */
 import { answerError, clientError, type ApiError, type ApiErrorCode } from '@/api/errors';
+import { decode, type Note } from '@/api/guards';
 import { ROUTES, type Answer, type OptionsArg, type RouteKey } from '@/api/routes';
-import { BUILD } from '@/common/build';
 import { fullJitter } from '@/common/retry';
 
 export const TIMEOUT_MS = 10_000;
@@ -44,15 +48,14 @@ export interface ClientDeps {
   clock: Clock;
   /** A number in [0, 1), for the jitter. */
   random: () => number;
-  /** This bundle's build, compared with each answer's `Lf-Build`. */
-  build: string;
 }
 
 export interface Client {
   request<K extends RouteKey>(route: K, ...options: OptionsArg<K>): Promise<Result<Answer<K>>>;
-  /** Subscribes; the function returned unsubscribes. */
+  /** Subscribes; the function returned unsubscribes. Listeners run as their own microtasks. */
   onSessionExpired(listener: () => void): () => void;
   onNewBuild(listener: (build: string) => void): () => void;
+  onUnknown(listener: (route: RouteKey, notes: readonly Note[]) => void): () => void;
 }
 
 const systemClock: Clock = {
@@ -84,17 +87,45 @@ interface Loose {
 const RETRY_STATUS = new Set([408, 429, 502, 503, 504]);
 const RETRY_CODE = new Set<ApiErrorCode>(['network', 'timeout']);
 
-function transient<T>(result: Result<T>): boolean {
+function transient(result: Result<unknown>): boolean {
   if (result.ok) return false;
   return result.status === 0 ? RETRY_CODE.has(result.error.code) : RETRY_STATUS.has(result.status);
 }
 
-/** The path with its parameters, and the query without its absent fields. */
-export function url(path: string, params?: Readonly<Record<string, string>>, query?: object): string {
-  const filled = path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params?.[name] ?? ''));
+/** A path parameter that cannot climb out of its segment, in any encoding. */
+function safeSegment(value: string): boolean {
+  let text = value;
+  for (let round = 0; round < 4; round += 1) {
+    if (text === '' || text === '.' || text === '..' || /[/\\]/.test(text)) return false;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(text);
+    } catch {
+      return true;
+    }
+    if (decoded === text) return true;
+    text = decoded;
+  }
+  return false;
+}
+
+/**
+ * The path with its parameters, and the query without its absent fields;
+ * `null` when a parameter is missing or not a safe segment.
+ */
+export function url(path: string, params?: Readonly<Record<string, string>>, query?: object): string | null {
+  let refused = false;
+  const filled = path.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const value = params !== undefined && Object.hasOwn(params, name) ? params[name] : undefined;
+    if (value === undefined || !safeSegment(value)) refused = true;
+    return encodeURIComponent(value ?? '');
+  });
+  if (refused) return null;
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query ?? {})) {
-    if (typeof value === 'string' || typeof value === 'number') search.append(name, String(value));
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      search.append(name, String(value));
+    }
   }
   const text = search.toString();
   return text === '' ? filled : `${filled}?${text}`;
@@ -123,34 +154,72 @@ function sleep(clock: Clock, ms: number, signal?: AbortSignal): Promise<boolean>
   });
 }
 
+function subscribe<L>(listeners: Set<L>, listener: L): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function createClient(overrides: Partial<ClientDeps> = {}): Client {
   const deps: ClientDeps = {
     fetch: (input, init) => fetch(input, init),
     clock: systemClock,
     random: Math.random,
-    build: BUILD,
     ...overrides,
   };
   const expired = new Set<() => void>();
   const builds = new Set<(build: string) => void>();
-  const seenBuilds = new Set<string>([deps.build]);
+  const unknowns = new Set<(route: RouteKey, notes: readonly Note[]) => void>();
+  const seenBuilds = new Set<string>();
   let sessionExpired = false;
 
-  /** Raises the events of an answer. Listeners run as their own tasks, so one that throws fails no request. */
-  function watch(response: Response): void {
+  /**
+   * Raises the events of an answer. The first `Lf-Build` is this tab's: a
+   * reload then serves the bundle of that build, so a later one is new and
+   * a reload clears it. A `2xx` under `/api/v1` re-arms `session-expired`:
+   * the user may have signed in again in another tab.
+   */
+  function watch(response: Response, target: string): void {
     const build = response.headers.get('lf-build');
     if (build !== null && !seenBuilds.has(build)) {
+      if (seenBuilds.size > 0) for (const listener of builds) queueMicrotask(() => listener(build));
       seenBuilds.add(build);
-      for (const listener of builds) queueMicrotask(() => listener(build));
     }
-    if (response.status === 401 && !sessionExpired) {
+    if (response.status === 401 || response.type === 'opaqueredirect') {
+      if (!sessionExpired) for (const listener of expired) queueMicrotask(listener);
       sessionExpired = true;
-      for (const listener of expired) queueMicrotask(listener);
+    } else if (response.ok && target.startsWith('/api/v1/')) {
+      sessionExpired = false;
     }
   }
 
+  async function answer(route: RouteKey, response: Response, options: Loose, signal: AbortSignal): Promise<Result<unknown>> {
+    const etag = response.headers.get('etag');
+    if (response.type === 'opaqueredirect') return failure(0, clientError('unauthenticated', 'redirected'));
+    if (response.status === 304) {
+      if (options.cached === undefined) return failure(304, clientError('malformed', '304 to a request without If-None-Match'));
+      return { ok: true, value: options.cached.value, etag: etag ?? options.cached.etag, notModified: true };
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error) {
+      // A time-out or an abort while reading is the attempt's, not the body's.
+      if (signal.aborted) throw error;
+      if (response.ok) return failure(response.status, clientError('malformed', 'the answer is not JSON'));
+    }
+    if (!response.ok) {
+      return failure(response.status, answerError(response.status, body, response.headers, deps.clock.now()));
+    }
+    const decoded = decode<unknown>(ROUTES[route].answer, body);
+    if (!decoded.ok) return failure(response.status, clientError('malformed', `${route}: ${decoded.reason}`));
+    if (decoded.notes.length > 0) for (const listener of unknowns) queueMicrotask(() => listener(route, decoded.notes));
+    return { ok: true, value: decoded.value, etag, notModified: false };
+  }
+
   /** One attempt, under its own time-out. */
-  async function attempt(route: RouteKey, init: RequestInit, options: Loose): Promise<Result<unknown>> {
+  async function attempt(route: RouteKey, target: string, init: RequestInit, options: Loose): Promise<Result<unknown>> {
     const controller = new AbortController();
     let timedOut = false;
     const cancel = deps.clock.after(TIMEOUT_MS, () => {
@@ -161,25 +230,9 @@ export function createClient(overrides: Partial<ClientDeps> = {}): Client {
     options.signal?.addEventListener('abort', abort, { once: true });
     try {
       if (options.signal?.aborted === true) return failure(0, clientError('aborted', 'aborted before sending'));
-      const target = url(ROUTES[route].path, options.params, options.query);
       const response = await deps.fetch(target, { ...init, signal: controller.signal });
-      watch(response);
-      const etag = response.headers.get('etag');
-      if (response.status === 304 && options.cached !== undefined) {
-        return { ok: true, value: options.cached.value, etag: etag ?? options.cached.etag, notModified: true };
-      }
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch (error) {
-        if (controller.signal.aborted) throw error;
-        body = undefined;
-      }
-      if (!response.ok || response.status === 304) {
-        return failure(response.status, answerError(response.status, body, response.headers, deps.clock.now()));
-      }
-      if (ROUTES[route].answer(body)) return { ok: true, value: body, etag, notModified: false };
-      return failure(response.status, clientError('malformed', `the answer is not ${route}`));
+      watch(response, target);
+      return await answer(route, response, options, controller.signal);
     } catch {
       if (timedOut) return failure(0, clientError('timeout', `no answer in ${TIMEOUT_MS} ms`));
       if (options.signal?.aborted === true) return failure(0, clientError('aborted', 'aborted'));
@@ -192,6 +245,8 @@ export function createClient(overrides: Partial<ClientDeps> = {}): Client {
 
   async function send(route: RouteKey, options: Loose): Promise<Result<unknown>> {
     const spec = ROUTES[route];
+    const target = url(spec.path, options.params, options.query);
+    if (target === null) return failure(0, clientError('invalid', `${route}: a path parameter is not a safe segment`));
     const write = spec.method !== 'GET';
     const headers: Record<string, string> = { accept: 'application/json' };
     if (write) {
@@ -205,14 +260,14 @@ export function createClient(overrides: Partial<ClientDeps> = {}): Client {
       headers,
       credentials: 'same-origin',
       mode: 'same-origin',
-      redirect: 'error',
+      redirect: 'manual',
       cache: 'no-store',
     };
     if (options.body !== undefined) init.body = JSON.stringify(options.body);
     const retryable = !write || spec.keyed;
 
     for (let tries = 0; ; tries += 1) {
-      const result = await attempt(route, init, options);
+      const result = await attempt(route, target, init, options);
       if (result.ok || !retryable || tries >= RETRIES || !transient(result)) return result;
       const after = result.error.retryAfterMs ?? 0;
       if (after > MAX_RETRY_AFTER_MS) return result;
@@ -230,17 +285,8 @@ export function createClient(overrides: Partial<ClientDeps> = {}): Client {
 
   return {
     request,
-    onSessionExpired(listener) {
-      expired.add(listener);
-      return () => {
-        expired.delete(listener);
-      };
-    },
-    onNewBuild(listener) {
-      builds.add(listener);
-      return () => {
-        builds.delete(listener);
-      };
-    },
+    onSessionExpired: (listener) => subscribe(expired, listener),
+    onNewBuild: (listener) => subscribe(builds, listener),
+    onUnknown: (listener) => subscribe(unknowns, listener),
   };
 }

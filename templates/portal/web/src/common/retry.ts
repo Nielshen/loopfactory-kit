@@ -13,14 +13,16 @@ export function fullJitter(attempt: number, random: () => number, baseMs = 300, 
 
 /**
  * A `Retry-After` value in milliseconds from `now`: whole seconds, or an
- * HTTP date such as `Wed, 21 Oct 2026 07:28:00 GMT` (a past one is 0).
- * `null` when the header is absent or unreadable.
+ * HTTP date in any of RFC 9110's three forms (IMF-fixdate such as
+ * `Wed, 21 Oct 2026 07:28:00 GMT`, RFC 850, asctime, which is UTC without
+ * saying so). A past date is 0. `null` when the header is absent or
+ * unreadable.
  */
 export function retryAfterMs(header: string | null, now: number): number | null {
   if (header === null) return null;
   const value = header.trim();
   if (/^\d{1,9}$/.test(value)) return Number(value) * 1000;
-  if (!/^[A-Za-z]{3}, /.test(value)) return null;
-  const at = Date.parse(value);
+  if (!/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(value)) return null;
+  const at = Date.parse(value.endsWith('GMT') ? value : `${value} GMT`);
   return Number.isNaN(at) ? null : Math.max(0, at - now);
 }

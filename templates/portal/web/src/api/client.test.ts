@@ -1,26 +1,46 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_RETRY_AFTER_MS, RETRIES, TIMEOUT_MS, actionKey, createClient, url, type ClientDeps } from '@/api/client';
-import type { Guard } from '@/api/guards';
-import { ROUTES } from '@/api/routes';
+import { decode, type Decoder, type Note } from '@/api/guards';
+import { ROUTES, type RouteKey } from '@/api/routes';
 import { fakeClock, fakeFetch, json, text, type FakeFetch, type Step } from '../../test/fake-http';
 
 const FIXTURES = join(import.meta.dir, '../../../fixtures/api/v1/default');
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8'));
-function typed<T>(guard: Guard<T>, name: string): T {
-  const value = fixture(name);
-  if (!guard(value)) throw new Error(`${name}.json does not pass its guard`);
-  return value;
+function typed<T>(decoder: Decoder<T>, name: string): T {
+  const decoded = decode(decoder, fixture(name));
+  if (!decoded.ok) throw new Error(`${name}.json does not decode: ${decoded.reason}`);
+  return decoded.value;
 }
 const SESSION = typed(ROUTES.session.answer, 'session');
 const GLANCE = typed(ROUTES.glance.answer, 'glance');
 const ERROR = fixture('error');
 
-function setup(steps: Step[], deps: Partial<ClientDeps> = {}) {
+/** A copy of `value` with `key` of the object at `path` set to `to`. */
+function edit(value: unknown, path: (string | number)[], key: string, to: unknown): unknown {
+  const copy: unknown = JSON.parse(JSON.stringify(value));
+  let target: unknown = copy;
+  for (const step of path) {
+    target = Array.isArray(target) ? target[Number(step)] : typeof target === 'object' && target !== null ? Object.getOwnPropertyDescriptor(target, step)?.value : undefined;
+  }
+  if (typeof target === 'object' && target !== null) Object.defineProperty(target, key, { value: to, enumerable: true });
+  return copy;
+}
+
+/** Values of a later build no test asked for: a drop is never silent, in tests either. */
+let unexpected: { route: RouteKey; notes: readonly Note[] }[] = [];
+afterEach(() => {
+  const heard = unexpected;
+  unexpected = [];
+  expect(heard).toEqual([]);
+});
+
+function setup(steps: Step[], deps: Partial<ClientDeps> = {}, expectNotes = false) {
   const time = fakeClock();
   const http: FakeFetch = fakeFetch(...steps);
-  const client = createClient({ fetch: http.fetch, clock: time.clock, random: () => 0.5, build: 'b1', ...deps });
+  const client = createClient({ fetch: http.fetch, clock: time.clock, random: () => 0.5, ...deps });
+  if (!expectNotes) client.onUnknown((route, notes) => unexpected.push({ route, notes }));
   return { client, http, time };
 }
 
@@ -35,7 +55,7 @@ describe('a successful request', () => {
       method: 'GET',
       credentials: 'same-origin',
       mode: 'same-origin',
-      redirect: 'error',
+      redirect: 'manual',
       cache: 'no-store',
     });
     expect(call?.init.body).toBeUndefined();
@@ -51,9 +71,31 @@ describe('a successful request', () => {
 
   test('fills path parameters and the query, encoded, without absent fields', async () => {
     const { client, http, time } = setup([json(200, fixture('deployments'))]);
-    await time.settle(client.request('deployments', { params: { id: 'a/b c' }, query: { env: 'prod', limit: 20 } }));
-    expect(http.calls[0]?.url).toBe('/api/v1/projects/a%2Fb%20c/deployments?env=prod&limit=20');
+    await time.settle(client.request('deployments', { params: { id: 'a b+c' }, query: { env: 'prod', limit: 20 } }));
+    expect(http.calls[0]?.url).toBe('/api/v1/projects/a%20b%2Bc/deployments?env=prod&limit=20');
     expect(url('/api/v1/offen', undefined, { after: undefined })).toBe('/api/v1/offen');
+    expect(url('/api/v1/offen', undefined, { on: true, n: 0 })).toBe('/api/v1/offen?on=true&n=0');
+  });
+
+  test.each(['', '.', '..', 'a/b', 'a\\b', '%2e', '%2E%2e', '%2f', '%252e%252e', '..%2f', '%'])(
+    'refuses the path parameter %p before sending',
+    async (id) => {
+      const { client, http, time } = setup([json(200, fixture('project'))]);
+      const result = await time.settle(client.request('project', { params: { id } }));
+      if (id === '%') {
+        // Not a valid encoding: sent as the literal text it is.
+        expect(http.calls[0]?.url).toBe('/api/v1/projects/%25');
+        return;
+      }
+      expect(result).toMatchObject({ ok: false, status: 0, error: { code: 'invalid' } });
+      expect(http.calls).toHaveLength(0);
+    },
+  );
+
+  test('a dotted id that is not a path step is sent, encoded', async () => {
+    const { client, http, time } = setup([json(200, fixture('project'))]);
+    await time.settle(client.request('project', { params: { id: 'v1.2..3' } }));
+    expect(http.calls[0]?.url).toBe('/api/v1/projects/v1.2..3');
   });
 });
 
@@ -74,10 +116,10 @@ describe('conditional requests', () => {
     expect(result).toEqual({ ok: true, value: changed, etag: '"b1.u.8"', notModified: false });
   });
 
-  test('a 304 nobody asked for is an error, not an empty value', async () => {
+  test('a 304 nobody asked for is malformed, not an empty value', async () => {
     const { client, time } = setup([new Response(null, { status: 304 })]);
     const result = await time.settle(client.request('glance'));
-    expect(result).toMatchObject({ ok: false, status: 304 });
+    expect(result).toMatchObject({ ok: false, status: 304, error: { code: 'malformed' } });
   });
 });
 
@@ -127,10 +169,17 @@ describe('errors', () => {
   });
 
   test('a 2xx body its guard refuses is malformed, and not retried', async () => {
-    const { client, http, time } = setup([json(200, { ...SESSION, roles: ['root'] })]);
+    const { client, http, time } = setup([json(200, { ...SESSION, roles: 'owner' })]);
     const result = await time.settle(client.request('session'));
     expect(result).toMatchObject({ ok: false, status: 200, error: { code: 'malformed' } });
     expect(http.calls).toHaveLength(1);
+  });
+
+  test('a forbidden key under a field this build does not know refuses the answer', async () => {
+    const body = JSON.stringify({ ...GLANCE, meta: { deeper: [{ marker: 1 }] } }).replace('"marker":1', '"__proto__":{"x":1}');
+    const { client, time } = setup([text(200, body, { 'content-type': 'application/json' })]);
+    const result = await time.settle(client.request('glance'));
+    expect(result).toMatchObject({ ok: false, status: 200, error: { code: 'malformed' } });
   });
 
   test('a 2xx body that is not JSON is malformed', async () => {
@@ -152,7 +201,7 @@ describe('events', () => {
     expect(http.calls).toHaveLength(2);
   });
 
-  test('an Lf-Build other than the bundle’s raises new-build once per build', async () => {
+  test('an Lf-Build other than the first one seen raises new-build once per build', async () => {
     const { client, time } = setup([
       json(200, SESSION, { 'lf-build': 'b1' }),
       json(200, SESSION, { 'lf-build': 'b2' }),
@@ -169,7 +218,7 @@ describe('events', () => {
   });
 
   test('a listener that throws fails no request', async () => {
-    const { client, http, time } = setup([json(401, ERROR, { 'lf-build': 'b2' })]);
+    const { client, http, time } = setup([json(200, SESSION, { 'lf-build': 'b1' }), json(401, ERROR, { 'lf-build': 'b2' })]);
     const thrown: unknown[] = [];
     const original = globalThis.queueMicrotask;
     globalThis.queueMicrotask = (run) =>
@@ -187,13 +236,60 @@ describe('events', () => {
       client.onNewBuild(() => {
         throw new Error('listener');
       });
+      await time.settle(client.request('session'));
       const result = await time.settle(client.request('session'));
       expect(result).toMatchObject({ ok: false, status: 401, error: { code: 'unauthenticated' } });
-      expect(http.calls).toHaveLength(1);
+      expect(http.calls).toHaveLength(2);
       expect(thrown).toHaveLength(2);
     } finally {
       globalThis.queueMicrotask = original;
     }
+  });
+
+  test('a 2xx under /api/v1 re-arms session-expired: 401, 200, 401 raises it twice', async () => {
+    const { client, time } = setup([json(401, ERROR), json(200, SESSION), json(401, ERROR)]);
+    let raised = 0;
+    client.onSessionExpired(() => (raised += 1));
+    for (let i = 0; i < 3; i += 1) await time.settle(client.request('session'));
+    expect(raised).toBe(2);
+  });
+
+  test('a 2xx outside /api/v1 does not re-arm it', async () => {
+    const { client, time } = setup([json(401, ERROR), json(200, fixture('auth.logout')), json(401, ERROR)]);
+    let raised = 0;
+    client.onSessionExpired(() => (raised += 1));
+    await time.settle(client.request('session'));
+    await time.settle(client.request('auth.logout'));
+    await time.settle(client.request('session'));
+    expect(raised).toBe(1);
+  });
+
+  test('a redirect (an auth proxy, say) is unauthenticated, raises session-expired and is not retried', async () => {
+    const redirect = new Response(null, { status: 200 });
+    Object.defineProperty(redirect, 'type', { value: 'opaqueredirect' });
+    Object.defineProperty(redirect, 'status', { value: 0 });
+    Object.defineProperty(redirect, 'ok', { value: false });
+    Object.defineProperty(redirect, 'clone', { value: () => redirect });
+    const { client, http, time } = setup([redirect]);
+    let raised = 0;
+    client.onSessionExpired(() => (raised += 1));
+    const result = await time.settle(client.request('session'));
+    expect(result).toMatchObject({ ok: false, status: 0, error: { code: 'unauthenticated' } });
+    expect(http.calls).toHaveLength(1);
+    expect(http.calls[0]?.init.redirect).toBe('manual');
+    expect(raised).toBe(1);
+  });
+
+  test('values of a later build raise unknown with their notes', async () => {
+    const later = edit(GLANCE, ['projects', 0], 'health', 'degraded');
+    const { client, time } = setup([json(200, later)], {}, true);
+    const heard: { route: RouteKey; notes: readonly Note[] }[] = [];
+    client.onUnknown((route, notes) => heard.push({ route, notes }));
+    const result = await time.settle(client.request('glance'));
+    expect(result.ok && result.value.projects[0]?.health).toBe('unknown');
+    expect(heard).toEqual([
+      { route: 'glance', notes: [{ path: 'projects.0.health', kind: 'fallback', value: 'degraded' }] },
+    ]);
   });
 
   test('an unsubscribed listener hears nothing', async () => {
@@ -244,7 +340,7 @@ describe('retries', () => {
     const time = fakeClock();
     const at = new Date(time.clock.now() + 3000).toUTCString();
     const http = fakeFetch(json(503, ERROR, { 'retry-after': at }), json(200, SESSION));
-    const client = createClient({ fetch: http.fetch, clock: time.clock, random: () => 0, build: 'b1' });
+    const client = createClient({ fetch: http.fetch, clock: time.clock, random: () => 0 });
     expect((await time.settle(client.request('session'))).ok).toBe(true);
     expect(time.elapsed()).toBe(3000);
   });

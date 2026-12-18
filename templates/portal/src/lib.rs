@@ -32,10 +32,6 @@ pub mod assets;
 pub mod http;
 pub mod kit;
 pub mod log;
-#[expect(
-    missing_docs,
-    reason = "the capability protocol's wire types and op specs: packages/console-protocol (ops.v1.json, the scenario fixtures) documents each field, variant and op; a comment here says what the protocol does not"
-)]
 pub mod platform;
 pub mod settings;
 

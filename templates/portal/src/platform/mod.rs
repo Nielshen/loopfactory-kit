@@ -31,10 +31,18 @@
 //! only, never `axum`, the API types or the host, so it can move into its
 //! own crate unchanged once the kit is one (`tests/platform.rs` checks
 //! it).
+//!
+//! **Docs.** Only the wire types go without doc comments: [`wire`] and
+//! each capability's request and answer types, each with its own
+//! `#[expect(missing_docs)]`. `packages/console-protocol` documents them.
 
 pub mod delivery;
 pub mod identity;
 pub mod insight;
+#[expect(
+    missing_docs,
+    reason = "the capability protocol's wire types and op specs: packages/console-protocol (ops.v1.json, the scenario fixtures) documents each field, variant and op; a comment here says what the protocol does not"
+)]
 pub mod wire;
 
 use std::fmt;

@@ -1,3 +1,6 @@
 /target
 /web/dist
 /web/node_modules
+# insta's pending snapshots, written outside CI; accept a change with
+# INSTA_UPDATE=always and review the .snap in the diff
+*.snap.new

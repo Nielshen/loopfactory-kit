@@ -27,6 +27,9 @@ portal-api = { path = "crates/api" }
 # No default features: they pull in hyper and tokio. `matched-path` names
 # the route template in the log line.
 axum = { version = "=0.8.9", default-features = false, features = ["matched-path"] }
+# Inflates a gzip asset for a client that does not accept gzip. Default
+# features: the pure-Rust backend (miniz_oxide), no C zlib.
+flate2 = "=1.1.11"
 # Validation of the API's inputs; `derive` only (no regex, url or email).
 garde = { version = "=0.23.0", default-features = false, features = ["derive"] }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -40,6 +43,7 @@ wit-bindgen = { version = "=0.60.0", features = ["async-spawn"] }
 [dependencies]
 portal-api.workspace = true
 axum.workspace = true
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tower-service.workspace = true

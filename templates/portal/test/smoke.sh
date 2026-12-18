@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the component and runs it under `wash dev`, then runs
-# test/smoke.ts, checks the component's size against its budget, and
+# test/smoke.ts, checks the size budgets (scripts/size.ts), and
 # compares its real imports and exports with test/component.wit.snapshot.
 # No cluster, no credentials: a local nats-server stands in for the
 # platform's, with no responder on the capability subjects yet. Needs on
@@ -10,7 +10,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 component=target/wasm32-wasip2/release/portal.wasm
-budget=$((4 * 1024 * 1024))
 
 work="$(mktemp -d)"
 pids=()
@@ -33,12 +32,9 @@ if ! bun test/smoke.ts http://127.0.0.1:8000; then
   exit 1
 fi
 
-size=$(wc -c <"$component" | tr -d ' ')
-echo "component: ${size} bytes (budget ${budget})"
-if [ "$size" -gt "$budget" ]; then
-  echo "the component is over its size budget" >&2
-  exit 1
-fi
+# The size budgets: the component, scripts, CSS and fonts, each with its
+# change against scripts/size.json; fails over a hard limit.
+bun scripts/size.ts
 
 # A new import is reviewed like a new grant: update the snapshot with
 #   wash inspect target/wasm32-wasip2/release/portal.wasm > test/component.wit.snapshot

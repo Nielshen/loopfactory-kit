@@ -4,15 +4,25 @@
 //! gets `index.html`, except under `/assets/`, where a missing file stays
 //! missing. `/api` and everything below it is never a file: an API path no
 //! route matched is a JSON 404, also when it was percent-encoded.
+//!
+//! A file stored as gzip goes out as it is, with `Content-Encoding: gzip`,
+//! to a client whose `Accept-Encoding` allows gzip, and inflated to any
+//! other; either way with `Vary: Accept-Encoding`, so a cache keeps the two
+//! apart. `index.html` always goes out inflated, since the nonce is written
+//! into it per response.
+
+use std::borrow::Cow;
 
 use axum::body::Body;
-use axum::http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{HeaderValue, Method, Request, StatusCode};
+use axum::http::header::{
+    ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, VARY,
+};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use super::error::ApiError;
 use super::security::{NONCE_PLACEHOLDER, StyleNonce};
-use crate::assets::Asset;
+use crate::assets::{Asset, Encoding};
 
 /// `Cache-Control` of the content-hashed files Vite writes to `/assets/`.
 pub const CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -56,33 +66,104 @@ pub fn serve(assets: &[Asset], request: &Request<Body>) -> Response {
         return ApiError::not_found().into_response();
     };
 
-    let (cache, body) = if asset.path == "/index.html" {
-        let nonce = request.extensions().get::<StyleNonce>();
-        (CACHE_NO_STORE, with_nonce(asset.body, nonce))
+    let index = asset.path == "/index.html";
+    let cache = if index {
+        CACHE_NO_STORE
     } else if asset.path.starts_with("/assets/") {
-        (CACHE_IMMUTABLE, Body::from(asset.body))
+        CACHE_IMMUTABLE
     } else {
-        (CACHE_REVALIDATE, Body::from(asset.body))
+        CACHE_REVALIDATE
     };
+    let gzip = asset.encoding == Encoding::Gzip && !index;
+    let send_gzip = gzip && accepts_gzip(request.headers());
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
-        body
+        let bytes = if send_gzip {
+            Cow::Borrowed(asset.body)
+        } else {
+            match asset.decoded() {
+                Ok(bytes) => bytes,
+                Err(_) => return ApiError::internal().into_response(),
+            }
+        };
+        if index {
+            with_nonce(bytes, request.extensions().get::<StyleNonce>())
+        } else {
+            Body::from(bytes)
+        }
     };
     let mut response = Response::new(body);
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    if send_gzip {
+        headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    if gzip {
+        headers.append(VARY, HeaderValue::from_static("accept-encoding"));
+    }
     response
 }
 
 /// `index.html` with the response's nonce in place of the placeholder.
-fn with_nonce(html: &'static [u8], nonce: Option<&StyleNonce>) -> Body {
-    match (std::str::from_utf8(html), nonce) {
+fn with_nonce(html: Cow<'static, [u8]>, nonce: Option<&StyleNonce>) -> Body {
+    match (std::str::from_utf8(&html), nonce) {
         (Ok(text), Some(nonce)) if text.contains(NONCE_PLACEHOLDER) => {
             Body::from(text.replace(NONCE_PLACEHOLDER, nonce.as_str()))
         }
         _ => Body::from(html),
+    }
+}
+
+/// Whether the request's `Accept-Encoding` allows gzip (RFC 9110, section
+/// 12.5.3): `gzip` or `x-gzip` with a weight above zero, or, when neither
+/// is named, `*` with one. No header, an empty one, or a malformed weight:
+/// no. A coding named twice counts as allowed when either names a weight
+/// above zero.
+pub fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let mut gzip = None;
+    let mut any = None;
+    for value in headers.get_all(ACCEPT_ENCODING) {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        for item in value.split(',') {
+            let mut parts = item.split(';');
+            let coding = parts.next().unwrap_or_default().trim();
+            let slot =
+                if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
+                    &mut gzip
+                } else if coding == "*" {
+                    &mut any
+                } else {
+                    continue;
+                };
+            let mut allowed = true;
+            for parameter in parts {
+                if let Some((name, weight)) = parameter.split_once('=')
+                    && name.trim().eq_ignore_ascii_case("q")
+                {
+                    allowed = positive_weight(weight.trim());
+                }
+            }
+            *slot = Some(slot.unwrap_or(false) || allowed);
+        }
+    }
+    gzip.or(any).unwrap_or(false)
+}
+
+/// A `qvalue` above zero: `1` (`1.` with up to three zeros), or `0.` with a
+/// non-zero digit among at most three.
+fn positive_weight(weight: &str) -> bool {
+    let (whole, fraction) = weight.split_once('.').unwrap_or((weight, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    match whole {
+        "1" => fraction.bytes().all(|b| b == b'0'),
+        "0" => fraction.bytes().any(|b| b != b'0'),
+        _ => false,
     }
 }
 

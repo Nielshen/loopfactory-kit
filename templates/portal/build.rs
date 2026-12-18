@@ -2,9 +2,16 @@
 //!
 //! Standard library only, and it reads only `web/dist`. A component build
 //! (`wasm32`) without `web/dist` fails, so no component ships without its
-//! frontend; a native build (`cargo test`) embeds nothing and tests bring
-//! their own files.
+//! frontend; a native build (`cargo test`) embeds what `web/dist` holds, or
+//! nothing, and the route tests bring their own files.
+//!
+//! Each file is embedded once. Where the frontend build left `<file>.gz`
+//! beside `<file>` (`web/scripts/compress.ts`), only the gzip is embedded,
+//! under `<file>`'s path and content type, as `Encoding::Gzip`. A `.gz`
+//! without its original is an ordinary file. Source maps (`.map`) are
+//! never embedded.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -21,11 +28,8 @@ fn main() {
         println!("cargo::error=web/dist is missing: run `bun run --cwd web build` first");
         return;
     }
-    files.sort();
 
-    let mut out = String::from(
-        "/// Every file of `web/dist`, sorted by path.\npub static ASSETS: &[Asset] = &[\n",
-    );
+    let mut rels = BTreeSet::new();
     for file in &files {
         let Ok(rel) = file.strip_prefix(dist) else {
             continue;
@@ -37,14 +41,36 @@ fn main() {
             );
             return;
         };
-        let url = format!("/{}", rel.replace('\\', "/"));
-        let Ok(abs) = fs::canonicalize(file) else {
+        rels.insert(rel.replace('\\', "/"));
+    }
+
+    let mut out = String::from(
+        "/// Every file of `web/dist` once, sorted by path.\npub static ASSETS: &[Asset] = &[\n",
+    );
+    for rel in &rels {
+        if rel.ends_with(".map") || rel.ends_with(".map.gz") {
+            continue;
+        }
+        if rel
+            .strip_suffix(".gz")
+            .is_some_and(|original| rels.contains(original))
+        {
+            continue;
+        }
+        let gzip = format!("{rel}.gz");
+        let (stored, encoding) = if rels.contains(&gzip) {
+            (gzip.as_str(), "Gzip")
+        } else {
+            (rel.as_str(), "Identity")
+        };
+        let Ok(abs) = fs::canonicalize(dist.join(stored)) else {
             continue;
         };
         let Some(abs) = abs.to_str() else { continue };
+        let url = format!("/{rel}");
         let _ = writeln!(
             out,
-            "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}) }},",
+            "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}), encoding: Encoding::{encoding} }},",
             content_type(&url)
         );
     }
@@ -82,7 +108,7 @@ fn content_type(path: &str) -> &'static str {
         Some("html") => "text/html; charset=utf-8",
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
-        Some("json" | "map") => "application/json",
+        Some("json") => "application/json",
         Some("webmanifest") => "application/manifest+json",
         Some("txt") => "text/plain; charset=utf-8",
         Some("svg") => "image/svg+xml",

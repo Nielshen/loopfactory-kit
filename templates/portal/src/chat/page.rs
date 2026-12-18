@@ -1,4 +1,4 @@
-//! A channel's page as stored under `page.<channel>`, and as the API
+//! A channel's page as stored under `page.<org>.<channel>`, and as the API
 //! answers it.
 //!
 //! The record is the domain's [`Window`] of [`Entry`]s, in JSON:

@@ -26,27 +26,34 @@
 //! A read cursor never moves back, nor past the channel's last position.
 //!
 //! **A send** ([`ChatStore::send`]): the window answers a retry it holds at
-//! once (a message id of another sender or channel is
-//! [`ChatError::IdTaken`]), and refuses one it let go of
-//! ([`Sent::AgedOut`]). Otherwise the user's send count goes up (30 a
-//! minute, a retried id counted once, by compare-and-set on
-//! `cursor.<org>.<user>`), the message is published, joins the window by
-//! compare-and-set, and the pulse record takes its position. A send that
-//! fails after the publish is safe to retry with the same id: the stream
-//! answers the first sequence and the window takes the message then. A
-//! send refused as `IdTaken` after its publish has used one of the 30.
+//! once (the id of another sender's message is [`ChatError::IdTaken`]), and
+//! refuses one it let go of ([`Sent::AgedOut`]). Otherwise the user's send
+//! count goes up (30 a minute per user and organisation, a retried id
+//! counted once, by compare-and-set on `cursor.<org>.<user>`), the message
+//! is published, joins the window by compare-and-set, and the pulse record
+//! takes its position. A send that fails after the publish is safe to retry
+//! with the same id: the stream answers the first sequence and the window
+//! takes the message then. A send refused as `IdTaken` after its publish
+//! has used one of the 30. Between two attempts of a compare-and-set the
+//! store pauses ([`Backoff`]; [`Jittered`] on the host's clock).
+//!
+//! **Message ids.** A message is its organisation, its channel and the
+//! client's id: the stream gets [`stream_id`], so the same client id in
+//! another channel or organisation is another message. Within one channel
+//! an id posts once while the window holds it or remembers it (the last
+//! 200 it let go of), or within the stream's duplicate window; after all
+//! three it can post again. The platform sets the duplicate window when it
+//! creates the stream; it must be at least a minute
+//! ([`SEND_WINDOW_MS`](portal_domain::chat::SEND_WINDOW_MS)), or a key the
+//! send count lets through as a retry could post again.
 //!
 //! **Interim.** The engine runs in tenant code and moves behind the
 //! platform's `messaging` capability before the first outside tenant; its
-//! history is declared discardable. A message id posts once while the
-//! window holds it or remembers it, or within the stream's duplicate
-//! window. The platform sets that window when it creates the stream; it
-//! must be at least a minute
-//! ([`SEND_WINDOW_MS`](portal_domain::chat::SEND_WINDOW_MS)), or a key the send count
-//! lets through as a retry could post again.
+//! history is declared discardable.
 //!
-//! **Layering.** This module uses `crate::kit`, the API's chat types,
-//! `portal_domain`, `serde` and `serde_json`, never `axum` or the host.
+//! **Layering.** This module uses `crate::kit`, `crate::ambient` (for the
+//! pause), the API's chat types, `portal_domain`, `serde` and
+//! `serde_json`, never `axum` or the host.
 
 pub mod page;
 pub mod store;
@@ -56,7 +63,7 @@ use std::fmt;
 use portal_domain::chat::token;
 
 pub use self::page::PageRead;
-pub use self::store::{ChatStore, Draft, PulseRecord, Sent};
+pub use self::store::{Backoff, ChatStore, Draft, Jittered, NoBackoff, PulseRecord, Sent};
 use crate::kit::KitError;
 
 /// The stream of every message, as `app.toml` names it under
@@ -73,7 +80,8 @@ pub const CAS_ATTEMPTS: usize = 8;
 /// What can go wrong in the chat store. Messages are for logs only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatError {
-    /// An id is empty: it cannot name a key or a subject.
+    /// An id is empty, or a message id is not 1 to 128 of
+    /// `A-Z a-z 0-9 . _ : -`.
     Invalid(&'static str),
     /// The message, encoded, is larger than
     /// [`MESSAGE_MAX_BYTES`](portal_domain::chat::MESSAGE_MAX_BYTES).
@@ -156,6 +164,17 @@ pub fn cursor_key(org: &str, user: &str) -> Result<String, ChatError> {
     ))
 }
 
+/// The message id an organisation's channel's message is published with:
+/// the client's id, scoped, so that the stream, which drops a repeated id
+/// stream-wide, never takes one channel's message for another's.
+pub fn stream_id(org: &str, channel: &str, id: &str) -> Result<String, ChatError> {
+    Ok(format!(
+        "{}.{}.{id}",
+        checked("organisation", org)?,
+        checked("channel", channel)?
+    ))
+}
+
 /// The key of an organisation's pulse record.
 pub fn pulse_key(org: &str) -> Result<String, ChatError> {
     Ok(format!("pulse.{}", checked("organisation", org)?))
@@ -172,6 +191,7 @@ mod tests {
         assert_eq!(page_key("o-1", "c-shop").unwrap(), "page.o-1.c-shop");
         assert_eq!(cursor_key("o-1", "user:1").unwrap(), "cursor.o-1.user=3A1");
         assert_eq!(pulse_key("o-1").unwrap(), "pulse.o-1");
+        assert_eq!(stream_id("o-1", "c-shop", "m1").unwrap(), "o-1.c-shop.m1");
         assert_eq!(page_key("o-1", ""), Err(ChatError::Invalid("channel")));
         assert_eq!(page_key("", "c"), Err(ChatError::Invalid("organisation")));
         assert_eq!(cursor_key("o-1", ""), Err(ChatError::Invalid("user")));

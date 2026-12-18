@@ -283,7 +283,7 @@ pub fn later(current: Option<u64>, new: u64) -> u64 {
 
 /// One send in a [`SendLog`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Send {
+pub struct LoggedSend {
     /// When, in Unix milliseconds.
     pub at_ms: u64,
     /// The client's message id.
@@ -292,17 +292,17 @@ pub struct Send {
 
 /// The sends of one user in the last [`SEND_WINDOW_MS`], oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SendLog(Vec<Send>);
+pub struct SendLog(Vec<LoggedSend>);
 
 impl SendLog {
     /// The log of stored sends, in any order.
-    pub fn new(mut sends: Vec<Send>) -> Self {
+    pub fn new(mut sends: Vec<LoggedSend>) -> Self {
         sends.sort_by_key(|send| send.at_ms);
         Self(sends)
     }
 
     /// The sends, oldest first.
-    pub fn sends(&self) -> &[Send] {
+    pub fn sends(&self) -> &[LoggedSend] {
         &self.0
     }
 
@@ -327,13 +327,45 @@ impl SendLog {
         let at = self.0.partition_point(|send| send.at_ms <= now_ms);
         self.0.insert(
             at,
-            Send {
+            LoggedSend {
                 at_ms: now_ms,
                 key: key.to_string(),
             },
         );
         Ok(())
     }
+}
+
+/// The longest message id: the API's id token.
+pub const ID_MAX: usize = 128;
+
+/// Whether `id` is a message id the store takes: 1 to [`ID_MAX`] of
+/// `A-Z a-z 0-9 . _ : -`, as the API validates it. The store checks again,
+/// so that what it remembers of each message stays small.
+pub fn is_message_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= ID_MAX
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+/// The first pause after a lost compare-and-set, in nanoseconds.
+pub const BACKOFF_BASE_NS: u64 = 2_000_000;
+
+/// The longest pause after a lost compare-and-set, in nanoseconds.
+pub const BACKOFF_MAX_NS: u64 = 50_000_000;
+
+/// How long to wait after the `attempt`-th lost compare-and-set (from 0),
+/// with `random` from the host: "full jitter", a share of
+/// `BACKOFF_BASE_NS · 2^attempt`, capped at [`BACKOFF_MAX_NS`], so that
+/// writers who lost together do not try again together.
+pub fn backoff_ns(attempt: usize, random: u16) -> u64 {
+    let shift = u32::try_from(attempt).unwrap_or(u32::MAX).min(16);
+    let ceiling = BACKOFF_BASE_NS
+        .saturating_mul(1u64 << shift)
+        .min(BACKOFF_MAX_NS);
+    ceiling.saturating_mul(u64::from(random)) / u64::from(u16::MAX)
 }
 
 /// `name` as one token of a NATS subject and a key-value key: letters,
@@ -569,13 +601,32 @@ mod tests {
     #[test]
     fn a_time_ahead_counts_as_now() {
         let sends = (0..30)
-            .map(|i| Send {
+            .map(|i| LoggedSend {
                 at_ms: 200_000 + i,
                 key: format!("k{i}"),
             })
             .collect();
         let mut log = SendLog::new(sends);
         assert_eq!(log.record(100_000, "new"), Err(SEND_WINDOW_MS));
+    }
+
+    #[test]
+    fn a_message_id_is_a_short_token() {
+        assert!(is_message_id("01JF-x.y_z:1"));
+        assert!(is_message_id(&"a".repeat(ID_MAX)));
+        for bad in ["", "a b", "a/b", "ä", &"a".repeat(ID_MAX + 1)] {
+            assert!(!is_message_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_backoff_grows_is_capped_and_jittered() {
+        assert_eq!(backoff_ns(0, u16::MAX), BACKOFF_BASE_NS);
+        assert_eq!(backoff_ns(1, u16::MAX), 2 * BACKOFF_BASE_NS);
+        assert_eq!(backoff_ns(0, 0), 0);
+        assert_eq!(backoff_ns(20, u16::MAX), BACKOFF_MAX_NS);
+        assert_eq!(backoff_ns(usize::MAX, u16::MAX), BACKOFF_MAX_NS);
+        assert!(backoff_ns(3, u16::MAX / 2) < backoff_ns(3, u16::MAX));
     }
 
     #[test]

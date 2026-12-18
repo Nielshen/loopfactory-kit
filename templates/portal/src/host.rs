@@ -192,6 +192,10 @@ impl Ambient for WasmCloud {
         drop(stderr.write_all(line.as_bytes()));
         drop(stderr.write_all(b"\n"));
     }
+
+    async fn pause(&self, ns: u64) {
+        monotonic_clock::wait_for(ns).await;
+    }
 }
 
 impl Host for WasmCloud {

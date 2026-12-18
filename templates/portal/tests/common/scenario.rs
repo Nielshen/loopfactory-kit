@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -445,6 +445,10 @@ impl Ambient for ScenarioHost {
 
     fn log(&self, line: &str) {
         lock(&self.lines).push(line.to_string());
+    }
+
+    fn pause(&self, _ns: u64) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
     }
 }
 

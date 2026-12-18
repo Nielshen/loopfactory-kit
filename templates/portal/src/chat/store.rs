@@ -7,15 +7,22 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::future::Future;
 
 use portal_api::{Actor, ChannelId, Message, MessageBody, MessageId, Timestamp};
-use portal_domain::chat::{Admission, MESSAGE_MAX_BYTES, Placed, Send, SendLog, Window, later};
+use portal_domain::chat::{
+    Admission, LoggedSend, MESSAGE_MAX_BYTES, Placed, SendLog, Window, backoff_ns, is_message_id,
+    later,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::page::{self, Entry, PageRead, StoredMessage};
-use super::{BUCKET, CAS_ATTEMPTS, ChatError, STREAM, cursor_key, page_key, pulse_key, subject};
+use super::{
+    BUCKET, CAS_ATTEMPTS, ChatError, STREAM, cursor_key, page_key, pulse_key, stream_id, subject,
+};
+use crate::ambient::Ambient;
 use crate::kit::{Host, KitError, Kv, Stream};
 
 /// A message to send.
@@ -60,8 +67,8 @@ pub struct PulseRecord {
     other: Map<String, Value>,
 }
 
-/// A user's record under `cursor.<user>`: the read cursor per channel and
-/// their sends of the last minute. Fields this build does not know are
+/// A user's record under `cursor.<org>.<user>`: the read cursor per
+/// channel of the organisation and their sends there in the last minute. Fields this build does not know are
 /// kept as they are.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,13 +86,14 @@ struct UserRecord {
 struct SentAt {
     /// Unix milliseconds.
     at: u64,
-    /// The client's message id.
+    /// The message's [`stream_id`].
     id: String,
 }
 
 /// `IdTaken` unless `first`, stored under a message id, and `retry`, sent
 /// with it, come from the same sender to the same channel. The text may
-/// differ: the first one stands.
+/// differ: the first one stands. (The organisation is in the page's key and
+/// in the subject, which the caller compares.)
 fn same_send(first: &StoredMessage, retry: &StoredMessage) -> Result<(), ChatError> {
     if first.channel == retry.channel && first.author.id == retry.author.id {
         Ok(())
@@ -94,18 +102,51 @@ fn same_send(first: &StoredMessage, retry: &StoredMessage) -> Result<(), ChatErr
     }
 }
 
-/// The chat store of one request.
-pub struct ChatStore<H: Host> {
-    kv: H::Kv,
-    stream: H::Stream,
+/// What the store does between two attempts of a compare-and-set.
+pub trait Backoff: Send + Sync {
+    /// Waits after the `attempt`-th lost write, counted from 0.
+    fn pause(&self, attempt: usize) -> impl Future<Output = ()> + Send;
 }
 
-impl<H: Host> fmt::Debug for ChatStore<H> {
+/// No pause: tries again at once. For tests and tools.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoBackoff;
+
+impl Backoff for NoBackoff {
+    fn pause(&self, _attempt: usize) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+}
+
+/// A pause of [`backoff_ns`] on the host's clock, jittered with its
+/// randomness (half the ceiling when it has none).
+#[derive(Debug)]
+pub struct Jittered<'a, A>(pub &'a A);
+
+impl<A: Ambient> Backoff for Jittered<'_, A> {
+    fn pause(&self, attempt: usize) -> impl Future<Output = ()> + Send {
+        let mut bytes = [0u8; 2];
+        let random = match self.0.fill_random(&mut bytes) {
+            Ok(()) => u16::from_le_bytes(bytes),
+            Err(_) => u16::MAX / 2,
+        };
+        self.0.pause(backoff_ns(attempt, random))
+    }
+}
+
+/// The chat store of one request.
+pub struct ChatStore<H: Host, B = NoBackoff> {
+    kv: H::Kv,
+    stream: H::Stream,
+    backoff: B,
+}
+
+impl<H: Host, B> fmt::Debug for ChatStore<H, B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChatStore")
             .field("bucket", &BUCKET)
             .field("stream", &STREAM)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -116,18 +157,43 @@ struct Read<T> {
 }
 
 impl<H: Host> ChatStore<H> {
-    /// The store on `host`'s bucket [`BUCKET`] and stream [`STREAM`].
+    /// The store on `host`'s bucket [`BUCKET`] and stream [`STREAM`],
+    /// trying a lost compare-and-set again at once.
     pub fn new(host: &H) -> Self {
         Self {
             kv: host.kv(BUCKET),
             stream: host.stream(STREAM),
+            backoff: NoBackoff,
+        }
+    }
+}
+
+impl<H: Host, B: Backoff> ChatStore<H, B> {
+    /// The same store, pausing with `backoff` between two attempts of a
+    /// compare-and-set; a request handler passes [`Jittered`] on its host.
+    pub fn with_backoff<C: Backoff>(self, backoff: C) -> ChatStore<H, C> {
+        ChatStore {
+            kv: self.kv,
+            stream: self.stream,
+            backoff,
         }
     }
 
     /// Sends `draft` at `now_ms` (Unix milliseconds). See the
     /// [module](super) for the steps.
     pub async fn send(&self, draft: Draft, now_ms: u64) -> Result<Sent, ChatError> {
+        if !is_message_id(draft.id.as_str()) {
+            return Err(ChatError::Invalid("message id"));
+        }
+        if draft
+            .reply_to
+            .as_ref()
+            .is_some_and(|parent| !is_message_id(parent.as_str()))
+        {
+            return Err(ChatError::Invalid("reply"));
+        }
         let subject = subject(&draft.org, draft.channel.as_str())?;
+        let msg_id = stream_id(&draft.org, draft.channel.as_str(), draft.id.as_str())?;
         let page_key = page_key(&draft.org, draft.channel.as_str())?;
         let cursor_key = cursor_key(&draft.org, draft.author.id.as_str())?;
         let pulse_key = pulse_key(&draft.org)?;
@@ -158,17 +224,16 @@ impl<H: Host> ChatStore<H> {
         if current.value.admit(draft_id.as_str()) == Admission::AgedOut {
             return Ok(Sent::AgedOut);
         }
-        self.count_send(&cursor_key, draft_id.as_str(), now_ms)
-            .await?;
+        self.count_send(&cursor_key, &msg_id, now_ms).await?;
 
-        let published = self
-            .stream
-            .publish(&subject, draft_id.as_str(), body)
-            .await?;
+        let published = self.stream.publish(&subject, &msg_id, body).await?;
         let message = if published.duplicate {
             let Some(first) = self.stream.get(published.seq).await? else {
                 return Ok(Sent::AgedOut);
             };
+            if first.subject != subject {
+                return Err(ChatError::IdTaken);
+            }
             let first: StoredMessage = serde_json::from_slice(&first.body)
                 .map_err(|e| ChatError::Corrupt(format!("stream message: {e}")))?;
             same_send(&first, &stored)?;
@@ -237,7 +302,7 @@ impl<H: Host> ChatStore<H> {
     /// Moves the user's read cursor of the organisation's `channel` to
     /// `seq`, never back and never past the channel's last position;
     /// returns the cursor as it stands. Two key-value reads; without a
-    /// change, nothing is written.
+    /// change, or in a channel without messages, nothing is written.
     pub async fn mark_read(
         &self,
         org: &str,
@@ -251,6 +316,11 @@ impl<H: Host> ChatStore<H> {
             .await?
             .value
             .last();
+        if last == 0 {
+            // No message, nothing to have read: no entry for a channel id
+            // that may not even exist.
+            return Ok(0);
+        }
         let channel = channel.as_str();
         let mut cursor = 0;
         self.change(&key, |record: &mut UserRecord| {
@@ -273,7 +343,7 @@ impl<H: Host> ChatStore<H> {
         self.change(key, |record: &mut UserRecord| {
             let sends = std::mem::take(&mut record.sent)
                 .into_iter()
-                .map(|sent| Send {
+                .map(|sent| LoggedSend {
                     at_ms: sent.at,
                     key: sent.id,
                 })
@@ -317,7 +387,7 @@ impl<H: Host> ChatStore<H> {
         entry: Entry,
     ) -> Result<(Sent, Option<u64>), ChatError> {
         let id = entry.message.id.clone();
-        for _ in 0..CAS_ATTEMPTS {
+        for attempt in 0..CAS_ATTEMPTS {
             let window = &mut current.value;
             match window.admit(id.as_str()) {
                 Admission::Present(seq) => {
@@ -344,7 +414,10 @@ impl<H: Host> ChatStore<H> {
             let bytes = page::encode(window)?;
             match self.write(key, bytes, current.revision).await {
                 Ok(()) => return Ok((Sent::Posted(posted), Some(seq))),
-                Err(KitError::RevisionMismatch(_)) => current = self.read_page(key).await?,
+                Err(KitError::RevisionMismatch(_)) => {
+                    self.backoff.pause(attempt).await;
+                    current = self.read_page(key).await?;
+                }
                 Err(other) => return Err(other.into()),
             }
         }
@@ -401,7 +474,7 @@ impl<H: Host> ChatStore<H> {
         T: Serialize + DeserializeOwned + Default,
         F: FnMut(&mut T) -> Result<bool, ChatError>,
     {
-        for _ in 0..CAS_ATTEMPTS {
+        for attempt in 0..CAS_ATTEMPTS {
             let Read {
                 mut value,
                 revision,
@@ -413,7 +486,7 @@ impl<H: Host> ChatStore<H> {
                 .map_err(|e| ChatError::Corrupt(format!("{key}: {e}")))?;
             match self.write(key, bytes, revision).await {
                 Ok(()) => return Ok(()),
-                Err(KitError::RevisionMismatch(_)) => {}
+                Err(KitError::RevisionMismatch(_)) => self.backoff.pause(attempt).await,
                 Err(other) => return Err(other.into()),
             }
         }

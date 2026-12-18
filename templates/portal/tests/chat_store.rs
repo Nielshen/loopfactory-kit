@@ -3,20 +3,27 @@
 //! the send rate.
 
 use std::fs;
+use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use portal::ambient::fake::TestHost;
 use portal::chat::page::StoredMessage;
 use portal::chat::{
-    BUCKET, ChatError, ChatStore, Draft, STREAM, Sent, cursor_key, page_key, subject,
+    BUCKET, Backoff, ChatError, ChatStore, Draft, Jittered, STREAM, Sent, cursor_key, page_key,
+    stream_id, subject,
 };
-use portal::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv, FakeStream, KvOp, block_on};
+use portal::kit::fake::{
+    FakeBus, FakeConfig, FakeHost, FakeKv, FakeStream, KvOp, StreamOp, block_on,
+};
 use portal::kit::{Entry, Host, KitError, Kv, Stream};
 use portal_api::{
     Actor, ActorKind, ChannelId, Message, MessageBody, MessageId, MessagePage, Seq, Timestamp,
     UserId,
 };
-use portal_domain::chat::{SEND_WINDOW_MS, SENDS_PER_WINDOW, WINDOW_MESSAGES};
+use portal_domain::chat::{
+    BACKOFF_BASE_NS, ID_MAX, SEND_WINDOW_MS, SENDS_PER_WINDOW, WINDOW_MESSAGES, backoff_ns,
+};
 
 /// 2026-12-18T09:30:00.250Z
 const NOW: u64 = 1_797_586_200_250;
@@ -205,6 +212,59 @@ fn a_writer_that_loses_the_compare_and_set_rereads_and_loses_nothing() {
     }
 }
 
+/// A backoff that records the attempts it paused after.
+#[derive(Debug, Default, Clone)]
+struct Recorded(Arc<Mutex<Vec<usize>>>);
+
+impl Backoff for Recorded {
+    fn pause(&self, attempt: usize) -> impl Future<Output = ()> + Send {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(attempt);
+        std::future::ready(())
+    }
+}
+
+#[test]
+fn a_lost_compare_and_set_pauses_before_it_tries_again() {
+    let kit = Arc::new(host());
+    let host = Overtaken {
+        kit: Arc::clone(&kit),
+        other: Arc::new(Mutex::new(Some(draft("m-b", "u-b", "von B")))),
+    };
+    let recorded = Recorded::default();
+    let store = ChatStore::new(&host).with_backoff(recorded.clone());
+    posted(block_on(store.send(draft("m-a", "u-a", "von A"), NOW)));
+    let pauses = recorded.0.lock().unwrap().clone();
+    assert_eq!(pauses, [0], "one lost page write, one pause");
+}
+
+#[test]
+fn the_jittered_backoff_pauses_on_the_hosts_clock() {
+    let test_host = TestHost::new(FakeHost::new());
+    block_on(Jittered(&test_host).pause(0));
+    block_on(Jittered(&test_host).pause(3));
+    // The test host's "random" bytes are 0, 1, then 2, 3.
+    assert_eq!(
+        test_host.pauses(),
+        [
+            backoff_ns(0, u16::from_le_bytes([0, 1])),
+            backoff_ns(3, u16::from_le_bytes([2, 3]))
+        ]
+    );
+    assert!(
+        test_host
+            .pauses()
+            .iter()
+            .all(|&ns| ns <= 8 * BACKOFF_BASE_NS)
+    );
+
+    let dry = TestHost::new(FakeHost::new()).with_entropy(0);
+    block_on(Jittered(&dry).pause(0));
+    assert_eq!(dry.pauses(), [backoff_ns(0, u16::MAX / 2)]);
+}
+
 #[test]
 fn writers_on_threads_lose_nothing() {
     let host = host();
@@ -260,22 +320,88 @@ fn a_replayed_key_posts_once_and_keeps_the_first_text() {
 }
 
 #[test]
-fn a_message_id_of_another_sender_or_channel_is_taken() {
+fn a_message_id_of_another_sender_is_taken() {
     let host = host();
     let store = ChatStore::new(&host);
     posted(block_on(store.send(draft("m1", "u-a", "Hallo"), NOW)));
-
     let other_sender = block_on(store.send(draft("m1", "u-b", "meins"), NOW));
     assert_eq!(other_sender, Err(ChatError::IdTaken));
+    assert_eq!(host.stream_messages(STREAM).len(), 1);
+}
 
-    let mut elsewhere = draft("m1", "u-a", "Hallo");
+#[test]
+fn one_client_id_in_two_channels_or_organisations_is_two_messages() {
+    let host = host();
+    let store = ChatStore::new(&host);
+    posted(block_on(store.send(draft("m1", "u-a", "bei A"), NOW)));
+
+    let mut elsewhere = draft("m1", "u-a", "anderer Kanal");
     elsewhere.channel = ChannelId::from("c-other");
+    let in_channel = posted(block_on(store.send(elsewhere, NOW)));
+    assert_eq!(text(&in_channel), "anderer Kanal");
+
+    let mut other_org = draft("m1", "u-a", "bei B");
+    other_org.org = "o-other".into();
+    let in_org = posted(block_on(store.send(other_org, NOW)));
+    assert_eq!(text(&in_org), "bei B", "never org A's text");
+
+    let a = block_on(store.page(ORG, &shop(), None, 50)).unwrap();
+    let b = block_on(store.page("o-other", &shop(), None, 50)).unwrap();
+    assert_eq!(a.page.items.iter().map(text).collect::<Vec<_>>(), ["bei A"]);
+    assert_eq!(b.page.items.iter().map(text).collect::<Vec<_>>(), ["bei B"]);
+    let ids: Vec<String> = host
+        .stream_calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            StreamOp::Publish { msg_id, .. } => Some(msg_id),
+            StreamOp::Get { .. } => None,
+        })
+        .collect();
     assert_eq!(
-        block_on(store.send(elsewhere, NOW)),
-        Err(ChatError::IdTaken)
+        ids,
+        [
+            "o-worldformers.c-shop.m1",
+            "o-worldformers.c-other.m1",
+            "o-other.c-shop.m1"
+        ]
     );
-    let other = block_on(store.page(ORG, &ChannelId::from("c-other"), None, 50)).unwrap();
-    assert_eq!(other.page.items, []);
+}
+
+#[test]
+fn a_stream_duplicate_on_another_subject_is_taken() {
+    let host = host();
+    let store = ChatStore::new(&host);
+    // Whatever stored this, it is not this channel's message.
+    let stray = serde_json::to_vec(&serde_json::json!({ "x": 1 })).unwrap();
+    let msg_id = stream_id(ORG, SHOP, "m1").unwrap();
+    block_on(
+        host.stream(STREAM)
+            .publish("chat.elsewhere.msg", &msg_id, stray),
+    )
+    .unwrap();
+    let sent = block_on(store.send(draft("m1", "u-a", "Hallo"), NOW));
+    assert_eq!(sent, Err(ChatError::IdTaken));
+    let read = block_on(store.page(ORG, &shop(), None, 50)).unwrap();
+    assert_eq!(read.page.items, []);
+}
+
+#[test]
+fn a_message_id_must_be_a_short_token() {
+    let host = host();
+    let store = ChatStore::new(&host);
+    for bad in [String::new(), "a b".into(), "x".repeat(ID_MAX + 1)] {
+        let sent = block_on(store.send(draft(&bad, "u-a", "x"), NOW));
+        assert_eq!(sent, Err(ChatError::Invalid("message id")), "{bad:?}");
+    }
+    let mut reply = draft("ok", "u-a", "x");
+    reply.reply_to = Some(MessageId::from("a/b"));
+    assert_eq!(
+        block_on(store.send(reply, NOW)),
+        Err(ChatError::Invalid("reply"))
+    );
+    posted(block_on(
+        store.send(draft(&"x".repeat(ID_MAX), "u-a", "x"), NOW),
+    ));
     assert_eq!(host.stream_messages(STREAM).len(), 1);
 }
 
@@ -310,7 +436,8 @@ fn a_send_that_died_after_its_publish_joins_once_on_its_retry() {
     };
     let bytes = serde_json::to_vec(&stored).unwrap();
     let stream = host.stream(STREAM);
-    block_on(stream.publish(&subject(ORG, SHOP).unwrap(), "m1", bytes)).unwrap();
+    let msg_id = stream_id(ORG, SHOP, "m1").unwrap();
+    block_on(stream.publish(&subject(ORG, SHOP).unwrap(), &msg_id, bytes)).unwrap();
 
     let retried = posted(block_on(
         store.send(draft("m1", "u-a", "zweiter Versuch"), NOW),
@@ -366,7 +493,7 @@ fn a_send_whose_join_failed_joins_on_its_retry_after_the_window_moved_on() {
     let stream = host.stream(STREAM);
     block_on(stream.publish(
         &subject(ORG, SHOP).unwrap(),
-        "lost",
+        &stream_id(ORG, SHOP, "lost").unwrap(),
         serde_json::to_vec(&stored).unwrap(),
     ))
     .unwrap();
@@ -482,6 +609,19 @@ fn positions_and_read_cursors_only_move_forward() {
     let cursors = block_on(store.cursors(ORG, "u-a")).unwrap();
     assert_eq!(cursors.get(SHOP), Some(&5));
     assert_eq!(block_on(store.pulse(ORG)).unwrap().channels[SHOP], 5);
+
+    let calls = host.kv_calls().len();
+    let empty = ChannelId::from("c-leer");
+    assert_eq!(block_on(store.mark_read(ORG, "u-a", &empty, 9)), Ok(0));
+    let writes = host.kv_calls()[calls..]
+        .iter()
+        .filter(|c| !matches!(c.op, KvOp::Get | KvOp::GetRevision))
+        .count();
+    assert_eq!(writes, 0, "no entry for a channel without messages");
+    assert_eq!(
+        block_on(store.cursors(ORG, "u-a")).unwrap().get("c-leer"),
+        None
+    );
 }
 
 #[test]

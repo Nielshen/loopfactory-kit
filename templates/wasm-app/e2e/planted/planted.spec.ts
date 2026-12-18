@@ -3,10 +3,21 @@ import { firstJourney } from '../journeys/first.ts';
 
 /**
  * Proves the guard: each fault, planted into the `index.html` the component
- * serves (its headers, the CSP among them, unchanged), must turn the first
- * journey red with the expected finding.
+ * serves, must turn the first journey red with the expected finding. The
+ * component's headers, the CSP among them, stay as they are unless a plant
+ * widens the CSP (`csp`) to reach a detector behind it.
  */
-const plants: { name: string; plant: (html: string) => string; kind: FindingKind; detail: string }[] = [
+interface Plant {
+  name: string;
+  plant: (html: string) => string;
+  csp?: (policy: string) => string;
+  kind: FindingKind;
+  detail: string;
+}
+
+const image = '<img src="https://example.com/planted.png" alt="planted"><div id="root">';
+
+const plants: Plant[] = [
   {
     name: 'an inline script',
     plant: (html) => html.replace('</head>', '<script>document.title = "planted";</script></head>'),
@@ -21,13 +32,22 @@ const plants: { name: string; plant: (html: string) => string; kind: FindingKind
   },
   {
     name: 'an image from another origin',
-    plant: (html) => html.replace('<div id="root">', '<img src="https://example.com/planted.png" alt="planted"><div id="root">'),
+    plant: (html) => html.replace('<div id="root">', image),
+    kind: 'foreign-request',
+    detail: 'example.com',
+  },
+  {
+    // With the CSP widened, the request reaches the guard's route, which
+    // records it and stops it there.
+    name: 'an image from another origin the CSP allows',
+    plant: (html) => html.replace('<div id="root">', image),
+    csp: (policy) => policy.replace("img-src 'self'", "img-src 'self' https://example.com"),
     kind: 'foreign-request',
     detail: 'example.com',
   },
 ];
 
-for (const { name, plant, kind, detail } of plants) {
+for (const { name, plant, csp, kind, detail } of plants) {
   test(`${name} turns the first journey red`, async ({ page, guard }, testInfo) => {
     await page.route(
       (url) => url.pathname === '/',
@@ -36,12 +56,19 @@ for (const { name, plant, kind, detail } of plants) {
         const html = await response.text();
         const planted = plant(html);
         expect(planted, 'the plant changed the page').not.toBe(html);
-        await route.fulfill({ response, body: planted });
+        const headers = response.headers();
+        const policy = headers['content-security-policy'] ?? '';
+        if (csp) {
+          headers['content-security-policy'] = csp(policy);
+          expect(headers['content-security-policy'], 'the plant widened the CSP').not.toBe(policy);
+        }
+        await route.fulfill({ response, headers, body: planted });
       },
     );
     await firstJourney(page, guard, 'planted');
     const found = guard.take();
     await testInfo.attach('planted.json', { body: JSON.stringify(found, null, 2), contentType: 'application/json' });
     expect(found.filter((finding) => finding.kind === kind && finding.detail.includes(detail)), JSON.stringify(found)).not.toEqual([]);
+    if (csp) expect(found.filter((finding) => finding.kind === 'csp'), 'the widened CSP let it through').toEqual([]);
   });
 }

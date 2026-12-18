@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JSONReport, JSONReportSuite } from '@playwright/test/reporter';
+import type { Subprocess } from 'bun';
 import { type MiniNats, playPlatform, waitForApp } from '../test/platform.ts';
 
 const root = join(import.meta.dir, '..');
@@ -80,7 +81,8 @@ function journeys(report: JSONReport): Journey[] {
         all.push({
           title: spec.title,
           project: result.projectName,
-          ok: spec.ok,
+          // Per project: `spec.ok` is false for all projects if one failed.
+          ok: result.status === 'expected' || result.status === 'flaky',
           status: last?.status ?? 'not run',
           ms: last?.duration ?? 0,
           browser: browser ?? null,
@@ -101,20 +103,28 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 const work = await mkdtemp(join(tmpdir(), 'verify-'));
 
-const natsServer = Bun.spawn(['nats-server', '-js', '-a', '127.0.0.1', '-p', '4222', '-sd', join(work, 'js'), '-l', join(out, 'nats.log')]);
-const washDev = Bun.spawn(['wash', 'dev', '--non-interactive'], {
-  cwd: root,
-  stdout: Bun.file(join(out, 'wash.log')),
-  stderr: Bun.file(join(out, 'wash.err.log')),
-});
-const children = [natsServer, washDev];
-
+const children: Subprocess[] = [];
 let nats: MiniNats | undefined;
+let natsError: string | undefined;
 let ran: Journey[] = [];
 try {
+  children.push(
+    Bun.spawn(['nats-server', '-js', '-a', '127.0.0.1', '-p', '4222', '-sd', join(work, 'js'), '-l', join(out, 'nats.log')]),
+  );
+  const washDev = Bun.spawn(['wash', 'dev', '--non-interactive'], {
+    cwd: root,
+    stdout: Bun.file(join(out, 'wash.log')),
+    stderr: Bun.file(join(out, 'wash.err.log')),
+  });
+  children.push(washDev);
   const up = await step('build and start', async () => {
     // Kept up for the browser journeys; the smoke test plays it once more.
-    nats = await playPlatform(natsAddress);
+    // A -ERR from nats-server fails the run here instead of exiting, so
+    // the cleanup below still runs.
+    nats = await playPlatform(natsAddress, (line) => {
+      natsError ??= `nats-server answered ${line}`;
+      console.error(`FAIL ${natsError}`);
+    });
     // The first build compiles every crate; a failed one ends `wash dev`.
     const ended = washDev.exited.then((code) =>
       Promise.reject(new Error(`wash dev exited with ${code}; see artifacts/verify/wash.log and wash.err.log`)),
@@ -133,6 +143,9 @@ try {
     const report = Bun.file(join(out, 'playwright.json'));
     if (await report.exists()) ran = journeys((await report.json()) as JSONReport);
   }
+} catch (error) {
+  // Such as a missing `wash` or `nats-server`: recorded, then cleaned up.
+  steps.push({ name: 'start', ok: false, ms: 0, detail: error instanceof Error ? error.message : String(error) });
 } finally {
   nats?.close();
   // Only the processes this script started.
@@ -141,6 +154,7 @@ try {
   await rm(work, { recursive: true, force: true });
 }
 
+if (natsError !== undefined) steps.push({ name: 'platform', ok: false, ms: 0, detail: natsError });
 const ok = steps.length === 3 && steps.every((s) => s.ok) && ran.length > 0 && ran.every((j) => j.ok);
 const { name: app } = (await Bun.file(join(root, 'package.json')).json()) as { name: string };
 const summary = {

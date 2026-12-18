@@ -132,8 +132,9 @@ A journey fails, besides on its own assertions, when the guard in
 - a request or WebSocket to another origin (it is also stopped).
 
 `e2e/planted/` proves the guard: it plants an inline script, an unlabeled
-button and an image from another origin into the served page, each of
-which must turn the first journey red. Add a journey as a file in
+button and an image from another origin (once under the CSP, once with
+the CSP widened to allow it) into the served page, each of which must
+turn the first journey red. Add a journey as a file in
 `e2e/journeys/` that uses `test` from `e2e/fixtures.ts`.
 
 Playwright needs a Chromium headless shell. Locally, install it once with

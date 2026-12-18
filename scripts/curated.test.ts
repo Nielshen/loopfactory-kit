@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from 'bun:test';
 
 const dir = new URL('../curated/', import.meta.url);
@@ -59,7 +60,7 @@ test('every dependency of a template is on the curated npm list, with its use', 
   const toml = Bun.TOML.parse(await text('npm.toml')) as { package?: (Named & { use?: string })[] };
   const use = new Map((toml.package ?? []).map((entry) => [entry.name, entry.use]));
   const unlisted: string[] = [];
-  const root = new URL('..', dir).pathname;
+  const root = fileURLToPath(new URL('..', dir));
   const seen: string[] = [];
   for (const pattern of ['templates/*/package.json', 'templates/*/web/package.json']) {
     for await (const path of new Bun.Glob(pattern).scan(root)) seen.push(path);

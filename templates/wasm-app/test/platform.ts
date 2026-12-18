@@ -15,6 +15,9 @@ export class MiniNats {
   private handlers = new Map<string, (subject: string, replyTo: string | undefined, body: string) => void>();
   private socket!: Awaited<ReturnType<typeof Bun.connect>>;
 
+  /** `onError` gets a `-ERR` line; by default the process exits with 1. */
+  constructor(private readonly onError: (line: string) => void = exitOnError) {}
+
   async connect(host: string, port: number): Promise<void> {
     let ready!: () => void;
     const connected = new Promise<void>((resolve) => (ready = resolve));
@@ -55,8 +58,8 @@ export class MiniNats {
       } else if (line.startsWith('-ERR')) {
         // Thrown here, in the socket callback, it would reach no awaiting
         // code and the test would fail later on a timeout instead.
-        console.error(`FAIL nats-server answered ${line}`);
-        process.exit(1);
+        this.buffer = this.buffer.subarray(end + 2);
+        this.onError(line);
       } else {
         this.buffer = this.buffer.subarray(end + 2);
       }
@@ -91,11 +94,16 @@ export class MiniNats {
   }
 }
 
+function exitOnError(line: string): void {
+  console.error(`FAIL nats-server answered ${line}`);
+  process.exit(1);
+}
+
 /** Connects once nats-server listens; it may still be starting. */
-async function connectNats(host: string, port: number): Promise<MiniNats> {
+async function connectNats(host: string, port: number, onError: (line: string) => void): Promise<MiniNats> {
   const deadline = Date.now() + 30_000;
   for (;;) {
-    const nats = new MiniNats();
+    const nats = new MiniNats(onError);
     try {
       await nats.connect(host, port);
       return nats;
@@ -109,10 +117,11 @@ async function connectNats(host: string, port: number): Promise<MiniNats> {
 /**
  * Plays the platform and the app `greeter` on the nats-server at
  * `address` (host:port) until the returned connection is closed.
+ * `onError` gets a `-ERR` from nats-server; by default the process exits.
  */
-export async function playPlatform(address: string): Promise<MiniNats> {
+export async function playPlatform(address: string, onError: (line: string) => void = exitOnError): Promise<MiniNats> {
   const [host = '127.0.0.1', port = '4222'] = address.split(':');
-  const nats = await connectNats(host, Number(port));
+  const nats = await connectNats(host, Number(port), onError);
 
   // The platform creates the buckets an app names; here we do.
   const created = JSON.parse(

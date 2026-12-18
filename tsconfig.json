@@ -3,6 +3,7 @@
   "include": [
     "packages/*/src",
     "codemods",
-    "scripts"
+    "scripts",
+    "templates/portal/scripts"
   ]
 }

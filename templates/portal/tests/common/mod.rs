@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request};
 use portal::ambient::fake::TestHost;
-use portal::assets::Asset;
+use portal::assets::{Asset, Encoding};
 use portal::kit::fake::{FakeHost, block_on};
 use serde_json::Value;
 
@@ -20,31 +20,37 @@ pub const ASSETS: &[Asset] = &[
         path: "/index.html",
         content_type: "text/html; charset=utf-8",
         body: INDEX,
+        encoding: Encoding::Identity,
     },
     Asset {
         path: "/assets/index-abc123.js",
         content_type: "text/javascript; charset=utf-8",
         body: b"js",
+        encoding: Encoding::Identity,
     },
     Asset {
         path: "/assets/index-def456.css",
         content_type: "text/css; charset=utf-8",
         body: b"css",
+        encoding: Encoding::Identity,
     },
     Asset {
         path: "/favicon.svg",
         content_type: "image/svg+xml",
         body: b"<svg/>",
+        encoding: Encoding::Identity,
     },
     Asset {
         path: "/theme.js",
         content_type: "text/javascript; charset=utf-8",
         body: b"theme",
+        encoding: Encoding::Identity,
     },
     Asset {
         path: "/read me.txt",
         content_type: "text/plain; charset=utf-8",
         body: b"spaced",
+        encoding: Encoding::Identity,
     },
 ];
 

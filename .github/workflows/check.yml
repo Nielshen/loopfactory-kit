@@ -88,6 +88,10 @@ jobs:
       - run: test/copied.sh
         if: matrix.template == 'portal'
       - run: bun run --cwd web build
+      # Now with web/dist embedded: each file once, each gzip inflating with
+      # flate2 to the bytes Bun's zlib compressed.
+      - run: cargo test --locked --test assets
+        if: matrix.template == 'portal'
       - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
       - name: wash and nats-server, checksums verified
         working-directory: ${{ runner.temp }}

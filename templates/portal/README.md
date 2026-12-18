@@ -24,7 +24,9 @@ capabilities it will call are in `src/platform/`.
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
 | `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
-| `src/assets.rs`, `build.rs` | `web/dist` embedded at build time; standard library only |
+| `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
+| `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |
+| `scripts/size.ts`, `scripts/size.json` | the size budgets, each size printed with its change against the committed baseline; fails over a hard limit |
 | `crates/api/` | the wire types of `/api/v1`: the error envelope and the types of every route of the console plan, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
 | `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
@@ -34,7 +36,7 @@ capabilities it will call are in `src/platform/`.
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
 | `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
-| `test/smoke.sh` | the component under `wash dev` against a local nats-server, its size budget, and its real WIT against `test/component.wit.snapshot` |
+| `test/smoke.sh` | the component under `wash dev` against a local nats-server, the size budgets, and its real WIT against `test/component.wit.snapshot` |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
 ## Run
@@ -46,6 +48,7 @@ bun run --cwd web dev          # the UI alone, http://localhost:5173
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
 cargo test --workspace         # the frame, the files, the crates; native
 wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
+bun scripts/size.ts            # the size budgets; --update writes scripts/size.json
 test/smoke.sh                  # the component under wash dev; needs wash, nats-server, bun, cargo
 ```
 
@@ -94,6 +97,25 @@ request:
 Content-hashed files under `/assets/` are cached for a year (`immutable`);
 a missing one is a 404, never `index.html`. `index.html` is never stored,
 since it carries the nonce; every other file is revalidated (`no-cache`).
+
+**Compression.** `bun run --cwd web build` gzips each text file that
+shrinks (`web/scripts/compress.ts`, Bun's zlib at level 9), except
+`index.html`, which gets its nonce per response. The component embeds
+only the gzip and serves it as it is, with `Content-Encoding: gzip`, to a
+client whose `Accept-Encoding` allows gzip; any other client gets it
+inflated with `flate2`, byte for byte the original. Both answers carry
+`Vary: Accept-Encoding`. Brotli would save more but needs a decoder that
+is not on the curated list. The platform's Gateway does not compress for
+the portal: it is Cilium's Gateway API implementation (Envoy), Gateway API
+has no compression setting, and the platform adds no Envoy filter, so the
+component's `Content-Encoding` passes through unchanged (read from the
+configuration, not yet measured on a cluster).
+
+**Size budgets** (`scripts/size.ts`): the release component at most 4 MiB
+(target 1.5 MiB); the JavaScript `index.html` loads, gzip, at most 250 kB
+(target 150 kB); each lazily loaded chunk at most 60 kB; all CSS 30 kB;
+fonts 60 kB. `test/smoke.sh` runs it after the release build, and in CI
+the table goes to the job summary.
 
 **Headers on every response:** a content security policy without
 `'unsafe-inline'` (`default-src 'none'`, scripts, styles, fonts, images and

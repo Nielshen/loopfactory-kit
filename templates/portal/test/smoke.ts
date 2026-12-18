@@ -87,6 +87,31 @@ check(
   `${asset?.status} ${asset?.headers.get('cache-control')}`,
 );
 
+// Through the real host: the stored gzip with its headers, and the same
+// bytes inflated for a client without gzip.
+const packed = script
+  ? await fetch(`${appUrl}${script}`, { headers: { 'accept-encoding': 'gzip' }, decompress: false } as RequestInit)
+  : undefined;
+const raw = new Uint8Array((await packed?.arrayBuffer()) ?? new ArrayBuffer(0));
+const plain = script ? await fetch(`${appUrl}${script}`, { headers: { 'accept-encoding': 'identity' } }) : undefined;
+const inflatedText = new Uint8Array((await plain?.arrayBuffer()) ?? new ArrayBuffer(0));
+check(
+  'the hashed script goes out as gzip to a gzip client',
+  packed?.headers.get('content-encoding') === 'gzip' && packed.headers.get('vary') === 'accept-encoding',
+  `${packed?.headers.get('content-encoding')} ${packed?.headers.get('vary')}`,
+);
+let sameBytes = false;
+try {
+  sameBytes = inflatedText.length > 0 && Buffer.from(Bun.gunzipSync(raw)).equals(Buffer.from(inflatedText));
+} catch {
+  // not gzip
+}
+check(
+  'and inflated to the same bytes for a client without gzip',
+  plain?.headers.get('content-encoding') === null && sameBytes,
+  `${plain?.headers.get('content-encoding')} ${raw.length} ${inflatedText.length}`,
+);
+
 const route = await fetch(`${appUrl}/projekte/shop/monitoring`);
 check('a UI route gets index.html', route.status === 200 && (await route.text()).includes('<div id="root">'));
 

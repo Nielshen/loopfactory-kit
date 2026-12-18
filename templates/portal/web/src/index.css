@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Build scripts are no source of class names. */
+@source not "../scripts";
 /* The Loopfactory tokens: shadcn/ui names plus ok, warn, bad, info and agent. Override any variable below to restyle. */
 @import "@loopfactory/tokens/tokens.css";
 

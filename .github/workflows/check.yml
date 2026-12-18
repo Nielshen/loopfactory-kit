@@ -32,6 +32,8 @@ jobs:
 
   # The component templates: Rust tests, the component build, and a smoke
   # test of the component under `wash dev` against a local nats-server.
+  # For wasm-app, `bun run verify` runs the smoke test and the browser
+  # journeys on one pinned Chromium headless shell.
   component:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -48,6 +50,12 @@ jobs:
       # channel in the templates' rust-toolchain.toml; change them together
       # (scripts/templates.test.ts checks that the templates share one).
       RUST_MANIFEST_SHA256: 5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273
+      # The Chrome for Testing headless shell that the pinned @playwright/test
+      # drives, and the sha256 of its linux64 zip. A Playwright bump fails
+      # the install step below until both move with it.
+      CHROMIUM_VERSION: 160.0.8195.19
+      CHROMIUM_SHA256: 0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     defaults:
       run:
         working-directory: templates/${{ matrix.template }}
@@ -104,7 +112,30 @@ jobs:
           tar -xzf nats.tar.gz --strip-components=1 -C bin "nats-server-v${NATS_VERSION}-linux-amd64/nats-server"
           chmod +x bin/wash bin/nats-server
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+      - name: Chromium headless shell for Playwright, version and checksum pinned
+        if: matrix.template == 'wasm-app'
+        run: |
+          wanted="$(bun x --bun playwright install --dry-run --only-shell chromium | sed -n 's/^Chrome Headless Shell \([0-9.]*\) .*/\1/p')"
+          if [ "$wanted" != "$CHROMIUM_VERSION" ]; then
+            echo "Playwright drives Chrome Headless Shell '${wanted}', the workflow pins ${CHROMIUM_VERSION}" >&2
+            exit 1
+          fi
+          zip="${RUNNER_TEMP}/chrome-headless-shell.zip"
+          curl -fsSL -o "$zip" "https://storage.googleapis.com/chrome-for-testing-public/${CHROMIUM_VERSION}/linux64/chrome-headless-shell-linux64.zip"
+          echo "${CHROMIUM_SHA256}  ${zip}" | sha256sum -c -
+          unzip -q "$zip" -d "${RUNNER_TEMP}/chromium"
+          echo "CHROMIUM_PATH=${RUNNER_TEMP}/chromium/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
       - run: test/smoke.sh
+        if: matrix.template == 'portal'
+      - run: bun run verify
+        if: matrix.template == 'wasm-app'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.template == 'wasm-app'
+        with:
+          name: verify-wasm-app
+          path: templates/wasm-app/artifacts/verify
+          retention-days: 14
+          if-no-files-found: ignore
 
   cla:
     if: github.event_name == 'pull_request'

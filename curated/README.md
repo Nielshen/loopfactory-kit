@@ -164,9 +164,10 @@ procedural macro; four have a `build.rs` (`getrandom`, `libc`,
 
 ## npm packages
 
-The list is the direct dependencies of the kit's console template
-(`templates/portal`), at its pins. The kit's own workspace packages
-(`@loopfactory/*`) are always allowed.
+The list is the direct dependencies of the kit's templates, at their
+pins; `scripts/curated.test.ts` fails on a template dependency that is
+not listed. The kit's own workspace packages (`@loopfactory/*`) are
+always allowed.
 
 Shipped to the browser:
 
@@ -187,8 +188,31 @@ Build and test only:
 | `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event` | component tests |
 | `@happy-dom/global-registrator` | a DOM for the tests |
 | `axe-core` | accessibility checks in the tests |
+| `@playwright/test` | the browser journeys against the running component; see [the amendment](#amendment-2026-12-18-playwright) |
+| `@axe-core/playwright` | accessibility checks in the browser journeys |
 
 shadcn/ui is not a package: its components are copied into the app
 (`components/ui/`) and belong to it. There is no schema or validation
 library, no data-fetching library, no router and no state library on the
 list: an app writes its fetch client, its guards and its routing itself.
+
+### Amendment 2026-12-18: Playwright
+
+A component's frontend is checked in a browser before it ships: every
+journey fails on an accessibility finding, a content security policy
+violation, a console error or a request to another origin. Unit tests in
+a simulated DOM cannot see the policy the component sends, nor colour
+contrast in each theme. An app writing its own browser driver is no
+option, so the owner approved two `dev` packages (question Q6 of the
+console plan):
+
+- `@playwright/test` `1.66.0`: the test runner and the browser driver.
+  It brings `playwright` and `playwright-core` at the same version.
+- `@axe-core/playwright` `4.14.1`: runs `axe-core`, already listed, in
+  the page under test.
+
+Neither ships to the browser, and neither downloads a browser on
+install. A browser is never fetched at test time in CI: the workflow
+installs one Chromium headless shell build, pinned by version and
+sha256, and Playwright moves only together with that pin. A template's
+`bun run verify` runs the journeys; see `templates/wasm-app/README.md`.

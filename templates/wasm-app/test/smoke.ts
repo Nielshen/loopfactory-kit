@@ -5,98 +5,13 @@
  *
  *   bun test/smoke.ts [app-url] [nats-host:port]
  *
- * It plays the platform's part: creates the `notes` bucket the app names in
- * app.toml, and answers `greeter.greet` as the app `greeter` would.
+ * test/platform.ts plays the platform's part: the `notes` bucket the app
+ * names in app.toml, and `greeter.greet` answered as the app `greeter` would.
  */
+
+import { playPlatform, waitForApp } from './platform.ts';
 
 const appUrl = process.argv[2] ?? 'http://127.0.0.1:8000';
-const [natsHost = '127.0.0.1', natsPort = '4222'] = (process.argv[3] ?? '127.0.0.1:4222').split(':');
-
-/**
- * Just enough of the NATS text protocol: CONNECT, SUB, PUB, MSG, PING.
- * It buffers bytes, since MSG gives its payload size in bytes.
- */
-class MiniNats {
-  private buffer: Buffer = Buffer.alloc(0);
-  private nextSid = 1;
-  private handlers = new Map<string, (subject: string, replyTo: string | undefined, body: string) => void>();
-  private socket!: Awaited<ReturnType<typeof Bun.connect>>;
-
-  async connect(host: string, port: number): Promise<void> {
-    let ready!: () => void;
-    const connected = new Promise<void>((resolve) => (ready = resolve));
-    this.socket = await Bun.connect({
-      hostname: host,
-      port,
-      socket: {
-        data: (_socket, chunk) => {
-          this.buffer = Buffer.concat([this.buffer, chunk]);
-          this.drain(ready);
-        },
-      },
-    });
-    await connected;
-    this.socket.write(`CONNECT {"verbose":false,"pedantic":false,"headers":false,"name":"smoke"}\r\nPING\r\n`);
-  }
-
-  private drain(ready: () => void): void {
-    for (;;) {
-      const end = this.buffer.indexOf('\r\n');
-      if (end < 0) return;
-      const line = this.buffer.toString('utf8', 0, end);
-      if (line.startsWith('INFO ')) {
-        this.buffer = this.buffer.subarray(end + 2);
-        ready();
-      } else if (line === 'PING') {
-        this.buffer = this.buffer.subarray(end + 2);
-        this.socket.write('PONG\r\n');
-      } else if (line.startsWith('MSG ')) {
-        const parts = line.split(' ');
-        const size = Number(parts[parts.length - 1]);
-        if (this.buffer.length < end + 2 + size + 2) return;
-        const body = this.buffer.toString('utf8', end + 2, end + 2 + size);
-        this.buffer = this.buffer.subarray(end + 2 + size + 2);
-        const [, subject = '', sid = '', maybeReply] = parts;
-        const replyTo = parts.length === 5 ? maybeReply : undefined;
-        this.handlers.get(sid)?.(subject, replyTo, body);
-      } else if (line.startsWith('-ERR')) {
-        // Thrown here, in the socket callback, it would reach no awaiting
-        // code and the test would fail later on a timeout instead.
-        console.error(`FAIL nats-server answered ${line}`);
-        process.exit(1);
-      } else {
-        this.buffer = this.buffer.subarray(end + 2);
-      }
-    }
-  }
-
-  subscribe(subject: string, handler: (subject: string, replyTo: string | undefined, body: string) => void): void {
-    const sid = String(this.nextSid++);
-    this.handlers.set(sid, handler);
-    this.socket.write(`SUB ${subject} ${sid}\r\n`);
-  }
-
-  publish(subject: string, body: string, replyTo?: string): void {
-    const size = Buffer.byteLength(body);
-    this.socket.write(`PUB ${subject}${replyTo ? ` ${replyTo}` : ''} ${size}\r\n${body}\r\n`);
-  }
-
-  request(subject: string, body: string, timeoutMs = 2000): Promise<string> {
-    const inbox = `_INBOX.smoke.${crypto.randomUUID()}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`no reply on ${subject}`)), timeoutMs);
-      this.subscribe(inbox, (_s, _r, reply) => {
-        clearTimeout(timer);
-        resolve(reply);
-      });
-      this.publish(subject, body, inbox);
-    });
-  }
-
-  close(): void {
-    this.socket.end();
-  }
-}
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -104,64 +19,9 @@ function check(name: string, ok: boolean, detail = ''): void {
   if (!ok) failures++;
 }
 
-async function waitForApp(): Promise<void> {
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${appUrl}/api/hello`);
-      if (res.status === 200) return;
-    } catch {
-      // not up yet
-    }
-    await Bun.sleep(500);
-  }
-  throw new Error(`the app at ${appUrl} did not come up`);
-}
+const nats = await playPlatform(process.argv[3] ?? '127.0.0.1:4222');
 
-/** Connects once nats-server listens; it may still be starting. */
-async function connectNats(): Promise<MiniNats> {
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    const nats = new MiniNats();
-    try {
-      await nats.connect(natsHost, Number(natsPort));
-      return nats;
-    } catch (error) {
-      if (Date.now() > deadline) throw error;
-      await Bun.sleep(250);
-    }
-  }
-}
-
-const nats = await connectNats();
-
-// The platform creates the buckets an app names; here we do.
-const created = JSON.parse(
-  await nats.request(
-    '$JS.API.STREAM.CREATE.KV_notes',
-    JSON.stringify({
-      name: 'KV_notes',
-      subjects: ['$KV.notes.>'],
-      max_msgs_per_subject: 1,
-      discard: 'new',
-      allow_rollup_hdrs: true,
-      deny_delete: true,
-      allow_direct: true,
-      num_replicas: 1,
-      storage: 'memory',
-    }),
-  ),
-) as { error?: { err_code?: number; description?: string } };
-// 10058: the stream exists already, from an earlier run.
-if (created.error && created.error.err_code !== 10058) throw new Error(`bucket: ${created.error.description}`);
-
-// The app `greeter`, answering on its subject.
-nats.subscribe('greeter.greet', (_subject, replyTo, body) => {
-  const { name } = JSON.parse(body) as { name: string };
-  if (replyTo) nats.publish(replyTo, JSON.stringify({ greeting: `Hi ${name}` }));
-});
-
-await waitForApp();
+await waitForApp(appUrl);
 
 const index = await fetch(`${appUrl}/`);
 const html = await index.text();

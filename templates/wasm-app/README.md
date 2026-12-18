@@ -22,6 +22,9 @@ the only module that sees the bindings. Another host needs only another
 | `.wash/config.yaml` | the build, and the local grants for `wash dev` |
 | `tests/app.rs` | the app against the fakes |
 | `test/smoke.sh` | the component under `wash dev` against a local NATS |
+| `test/platform.ts` | the platform's part for a local run: the bucket, and the app `greeter` |
+| `e2e/` | the browser journeys (Playwright, axe), at two widths and in two themes |
+| `scripts/verify.ts` | `bun run verify`: the component under `wash dev`, the smoke test and the journeys |
 
 ## Routes
 
@@ -90,7 +93,10 @@ change both together (`scripts/templates.test.ts` fails if they differ).
 
 Pinned: Rust 1.100.1 (`rust-toolchain.toml`, with the `wasm32-wasip2`
 target), `wit-bindgen` 0.60.0, `serde` 1.0.230, `serde_json` 1.0.157,
-`Cargo.lock` committed; wash 2.14.0 and nats-server 2.15.4 in CI.
+`Cargo.lock` committed; wash 2.14.0 and nats-server 2.15.4 in CI;
+`@playwright/test` 1.66.0 and `@axe-core/playwright` 4.14.1
+(`package.json`), driving Chrome Headless Shell 160.0.8195.19, which CI
+installs by version and sha256.
 
 ```sh
 cargo test                                   # the app against the fakes, native
@@ -98,6 +104,7 @@ bun run --cwd web build                      # the frontend into web/dist
 cargo build --release --target wasm32-wasip2 # target/wasm32-wasip2/release/wasm_app.wasm
 wash build                                   # both steps, as .wash/config.yaml says
 test/smoke.sh                                # needs wash, nats-server, bun, cargo
+bun run verify                               # the same, then the browser journeys
 ```
 
 `wash dev` serves the app on port 8000 against `nats-server -js` on
@@ -105,6 +112,34 @@ test/smoke.sh                                # needs wash, nats-server, bun, car
 `greeter.greet`, as the platform and the other app would. For the
 frontend with hot reload, run `bun run --cwd web dev` beside `wash dev`:
 Vite sends `/api` to port 8000.
+
+## Browser journeys
+
+`bun run verify` builds the component, starts it under `wash dev` with a
+local NATS, plays the platform's part (`test/platform.ts`), and runs
+`test/smoke.ts` and then Playwright on `e2e/`. Each journey runs at
+390 px and 1280 px, in the light and the dark theme, in Chromium. It
+writes `artifacts/verify/`: `summary.json` (each step and each journey
+with its result, its time and what the guard found), Playwright's JSON
+report, the logs, and a trace and a screenshot for each failure.
+
+A journey fails, besides on its own assertions, when the guard in
+`e2e/fixtures.ts` finds any of these:
+
+- an axe violation of WCAG 2.2 A or AA, at each `guard.axe()` step;
+- a content security policy violation;
+- a console error or an uncaught exception;
+- a request or WebSocket to another origin (it is also stopped).
+
+`e2e/planted/` proves the guard: it plants an inline script, an unlabeled
+button and an image from another origin (once under the CSP, once with
+the CSP widened to allow it) into the served page, each of which must
+turn the first journey red. Add a journey as a file in
+`e2e/journeys/` that uses `test` from `e2e/fixtures.ts`.
+
+Playwright needs a Chromium headless shell. Locally, install it once with
+`bunx playwright install --only-shell chromium`; or set `CHROMIUM_PATH`
+to one, as CI does. Playwright never downloads a browser by itself.
 
 ## On the platform
 

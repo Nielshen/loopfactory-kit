@@ -1,5 +1,5 @@
-# The curated npm packages a tenant app's frontend may depend on: the
-# direct dependencies of the kit's console template. Policy and reasons:
+# The curated npm packages a tenant app may depend on: the direct
+# dependencies of the kit's templates. Policy and reasons:
 # README.md in this directory. Nothing outside this list may be added.
 #
 # use = "runtime" ships to the browser; use = "dev" is build and test only.
@@ -113,3 +113,13 @@ purpose = "a DOM for the tests"
 name = "axe-core"
 use = "dev"
 purpose = "accessibility checks in the tests"
+
+[[package]]
+name = "@playwright/test"
+use = "dev"
+purpose = "the browser journeys against the component under wash dev"
+
+[[package]]
+name = "@axe-core/playwright"
+use = "dev"
+purpose = "accessibility checks in the browser journeys"

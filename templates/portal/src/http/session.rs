@@ -99,24 +99,18 @@ pub fn is_cookie_value(value: &str) -> bool {
 /// one pair that is not ASCII (another host of the parent domain may set
 /// such a cookie) is skipped alone and does not hide the others.
 pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let mut found = None;
-    for header in headers.get_all(COOKIE) {
-        for pair in header.as_bytes().split(|b| *b == b';') {
-            let Ok(pair) = std::str::from_utf8(pair) else {
-                continue;
-            };
-            let Some((key, value)) = pair.trim().split_once('=') else {
-                continue;
-            };
-            if key == name {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(value.to_string());
-            }
-        }
+    let mut values = headers
+        .get_all(COOKIE)
+        .iter()
+        .flat_map(|header| header.as_bytes().split(|b| *b == b';'))
+        .filter_map(|pair| std::str::from_utf8(pair).ok())
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter(|(key, _)| *key == name)
+        .map(|(_, value)| value);
+    match (values.next(), values.next()) {
+        (Some(value), None) => Some(value.to_owned()),
+        _ => None,
     }
-    found
 }
 
 /// The session handle from the cookie, if it is well formed. A malformed
@@ -142,7 +136,7 @@ pub fn user_initiated(headers: &HeaderMap) -> bool {
 pub fn caller(headers: &HeaderMap, request_id: &str) -> Caller {
     Caller {
         session: session_handle(headers),
-        request_id: request_id.to_string(),
+        request_id: request_id.to_owned(),
         user_initiated: user_initiated(headers),
     }
 }

@@ -149,7 +149,7 @@ fn single(headers: &HeaderMap, name: impl AsHeaderName) -> Result<Option<&str>, 
     let mut values = headers.get_all(name).iter();
     match (values.next(), values.next()) {
         (None, _) => Ok(None),
-        (Some(value), None) => value.to_str().map(Some).map_err(|_| ()),
+        (Some(value), None) => value.to_str().map(Some).map_err(|_not_visible_ascii| ()),
         (Some(_), Some(_)) => Err(()),
     }
 }

@@ -79,6 +79,39 @@ struct SentAt {
     id: String,
 }
 
+/// `draft` as the stream keeps it, sent at `now_ms`, and its JSON: at most
+/// [`MESSAGE_MAX_BYTES`].
+fn encode(draft: Draft, now_ms: u64) -> Result<(StoredMessage, Vec<u8>), ChatError> {
+    let stored = StoredMessage {
+        id: draft.id,
+        channel: draft.channel,
+        author: draft.author,
+        at: Timestamp(crate::log::rfc3339_ms(now_ms)),
+        reply_to: draft.reply_to,
+        body: draft.body,
+    };
+    let body =
+        serde_json::to_vec(&stored).map_err(|e| ChatError::Corrupt(format!("message: {e}")))?;
+    if body.len() > MESSAGE_MAX_BYTES {
+        return Err(ChatError::TooLarge { bytes: body.len() });
+    }
+    Ok((stored, body))
+}
+
+/// The answer to `entry` when `window` holds its id at `seq` already: a
+/// replay of the same send, aged out when the window no longer holds it.
+fn replayed(
+    window: &Window<Entry>,
+    entry: &Entry,
+    seq: u64,
+) -> Result<(Sent, Option<u64>), ChatError> {
+    let Some(placed) = window.find(entry.message.id.as_str()) else {
+        return Ok((Sent::AgedOut, None));
+    };
+    same_send(&placed.item.message, &entry.message)?;
+    Ok((Sent::Replayed(page::message(placed)), Some(seq)))
+}
+
 /// `IdTaken` unless `first`, stored under a message id, and `retry`, sent
 /// with it, come from the same sender to the same channel. The text may
 /// differ: the first one stands. (The organisation is in the page's key and
@@ -160,6 +193,10 @@ impl<H: Host> ChatStore<H> {
     }
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "the chat store's methods sit with their part: the export in export.rs, the pulse record in pulse.rs"
+)]
 impl<H: Host, B: Backoff> ChatStore<H, B> {
     /// The same store, pausing with `backoff` between two attempts of a
     /// compare-and-set; a request handler passes [`Jittered`] on its host.
@@ -190,19 +227,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         let cursor_key = cursor_key(&draft.org, draft.author.id.as_str())?;
         let pulse_key = pulse_key(&draft.org)?;
         let draft_id = draft.id.clone();
-        let stored = StoredMessage {
-            id: draft.id,
-            channel: draft.channel,
-            author: draft.author,
-            at: Timestamp(crate::log::rfc3339_ms(now_ms)),
-            reply_to: draft.reply_to,
-            body: draft.body,
-        };
-        let body =
-            serde_json::to_vec(&stored).map_err(|e| ChatError::Corrupt(format!("message: {e}")))?;
-        if body.len() > MESSAGE_MAX_BYTES {
-            return Err(ChatError::TooLarge { bytes: body.len() });
-        }
+        let (stored, body) = encode(draft, now_ms)?;
 
         let current = self.read_page(&page_key).await?;
         if let Some(placed) = current.value.find(draft_id.as_str()) {
@@ -225,15 +250,9 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
 
         let published = self.stream.publish(&subject, &msg_id, body).await?;
         let message = if published.duplicate {
-            let Some(first) = self.stream.get(published.seq).await? else {
+            let Some(first) = self.first_send(published.seq, &subject, &stored).await? else {
                 return Ok(Sent::AgedOut);
             };
-            if first.subject != subject {
-                return Err(ChatError::IdTaken);
-            }
-            let first: StoredMessage = serde_json::from_slice(&first.body)
-                .map_err(|e| ChatError::Corrupt(format!("stream message: {e}")))?;
-            same_send(&first, &stored)?;
             first
         } else {
             stored
@@ -250,6 +269,27 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
                 .await?;
         }
         Ok(sent)
+    }
+
+    /// The message the stream holds at `seq` for a publish it took as a
+    /// duplicate: the first send of the id, which must be on `subject` and
+    /// the same as `stored`; `None` once it aged out.
+    async fn first_send(
+        &self,
+        seq: u64,
+        subject: &str,
+        stored: &StoredMessage,
+    ) -> Result<Option<StoredMessage>, ChatError> {
+        let Some(first) = self.stream.get(seq).await? else {
+            return Ok(None);
+        };
+        if first.subject != subject {
+            return Err(ChatError::IdTaken);
+        }
+        let first: StoredMessage = serde_json::from_slice(&first.body)
+            .map_err(|e| ChatError::Corrupt(format!("stream message: {e}")))?;
+        same_send(&first, stored)?;
+        Ok(Some(first))
     }
 
     /// The newest `limit` messages of the organisation's `channel`, or with
@@ -335,7 +375,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
             cursor = later(current, seq.min(last));
             moved = current != Some(cursor);
             if moved {
-                record.reads.insert(channel.to_string(), cursor);
+                record.reads.insert(channel.to_owned(), cursor);
             }
             Ok(moved)
         })
@@ -394,7 +434,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
             if current == Some(last) && stream == record.stream {
                 return Ok(false);
             }
-            record.channels.insert(channel.to_string(), last);
+            record.channels.insert(channel.to_owned(), last);
             record.stream = stream;
             Ok(true)
         })
@@ -413,13 +453,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         for attempt in 0..CAS_ATTEMPTS {
             let window = &mut current.value;
             match window.admit(id.as_str()) {
-                Admission::Present(seq) => {
-                    let Some(placed) = window.find(id.as_str()) else {
-                        return Ok((Sent::AgedOut, None));
-                    };
-                    same_send(&placed.item.message, &entry.message)?;
-                    return Ok((Sent::Replayed(page::message(placed)), Some(seq)));
-                }
+                Admission::Present(seq) => return replayed(window, &entry, seq),
                 Admission::AgedOut => return Ok((Sent::AgedOut, None)),
                 Admission::Join => {}
             }

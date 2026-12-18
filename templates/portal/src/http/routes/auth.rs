@@ -206,7 +206,7 @@ async fn logout<H: Host + Ambient>(
 pub fn return_to(candidate: Option<&str>) -> String {
     candidate
         .filter(|path| is_safe_return_to(path))
-        .map_or_else(|| HOME.to_string(), str::to_string)
+        .map_or_else(|| HOME.to_owned(), str::to_owned)
 }
 
 fn is_safe_return_to(value: &str) -> bool {
@@ -257,7 +257,7 @@ fn platform<H: Host + Ambient>(
 ) -> Platform<H> {
     let caller = Caller {
         session,
-        request_id: request_id.as_str().to_string(),
+        request_id: request_id.as_str().to_owned(),
         user_initiated: true,
     };
     let budget = Budget::handler(Ambient::monotonic_ns(&**host));

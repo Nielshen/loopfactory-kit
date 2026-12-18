@@ -35,8 +35,33 @@ private = { ignore = true }
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = false
-# product: crates it never takes, { crate = "name", reason = "..." }
-deny = []
+# The HTTP frame and the WASI runtime and bindings belong to the component
+# crate (wasm-app). Each crate below is banned with `wrappers`: only the
+# component and the crates that bring it in the component's own tree may
+# depend on it. axum brings axum-core, tower, tower-layer, tower-service,
+# http-body, http-body-util and hyper; getrandom brings wasi, wasip2 and
+# wasip3; wstd brings wasip2 and wasip3; those bring wit-bindgen, which
+# brings wit-bindgen-rt and wit-bindgen-rust-macro. The list names crates; it
+# is not a closed set (the WIT import snapshot is the backstop). A product
+# adds the crates it never takes after these entries,
+# { crate = "name", reason = "..." }; the shape's entries stay.
+deny = [
+  { crate = "wstd", wrappers = ["wasm-app"], reason = "the WASI runtime (clock, sockets, HTTP client) belongs to the component crate; elsewhere it reaches around the kit traits" },
+  { crate = "wasi", wrappers = ["wasm-app", "getrandom"], reason = "the WASI bindings belong to the component crate; elsewhere they reach around the kit traits" },
+  { crate = "wasip2", wrappers = ["wasm-app", "getrandom", "wstd"], reason = "the WASI bindings belong to the component crate; elsewhere they reach around the kit traits" },
+  { crate = "wasip3", wrappers = ["wasm-app", "getrandom", "wstd"], reason = "the WASI bindings belong to the component crate; elsewhere they reach around the kit traits" },
+  { crate = "wit-bindgen", wrappers = ["wasm-app", "wasi", "wasip2", "wasip3"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "wit-bindgen-rt", wrappers = ["wasm-app", "wasi", "wit-bindgen"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "wit-bindgen-rust-macro", wrappers = ["wasm-app", "wit-bindgen"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "axum", wrappers = ["wasm-app"], reason = "the HTTP frame belongs to the component crate; domain, api and kit stay free of it" },
+  { crate = "axum-core", wrappers = ["wasm-app", "axum"], reason = "the HTTP frame belongs to the component crate" },
+  { crate = "hyper", wrappers = ["wasm-app", "axum"], reason = "the HTTP server and client belong to the component crate" },
+  { crate = "http-body", wrappers = ["wasm-app", "axum", "axum-core", "http-body-util", "hyper"], reason = "the request frame belongs to the component crate" },
+  { crate = "http-body-util", wrappers = ["wasm-app", "axum", "axum-core"], reason = "the request frame belongs to the component crate" },
+  { crate = "tower", wrappers = ["wasm-app", "axum"], reason = "the request frame belongs to the component crate" },
+  { crate = "tower-layer", wrappers = ["wasm-app", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
+  { crate = "tower-service", wrappers = ["wasm-app", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
+]
 # product: accepted duplicates, { crate = "name@version", reason = "..." }
 skip = [
   { crate = "syn@2.0.119", reason = "serde_derive 1.0.230 is on syn 3; wit-bindgen's macros are still on syn 2. Proc macros: build time only, never in the component" },

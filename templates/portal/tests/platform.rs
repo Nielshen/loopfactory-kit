@@ -94,7 +94,7 @@ fn resolve(scenario: &str, spec: &OpSpec) -> (Value, u64) {
     let dir = protocol().join("scenarios");
     let meta = read_json(&dir.join(scenario).join("scenario.json"));
     let delay = meta["delayMs"].as_u64().unwrap_or(0);
-    let mut from = scenario.to_string();
+    let mut from = scenario.to_owned();
     loop {
         let file = dir.join(&from).join(op_file(spec));
         if file.is_file() {
@@ -104,7 +104,7 @@ fn resolve(scenario: &str, spec: &OpSpec) -> (Value, u64) {
         from = base["base"]
             .as_str()
             .unwrap_or_else(|| panic!("{scenario}: no fixture for {}", spec.id()))
-            .to_string();
+            .to_owned();
     }
 }
 
@@ -195,30 +195,39 @@ fn every_scenario_reply_round_trips_through_the_rust_wire_types() {
     let mut checked = 0;
     for scenario in scenarios() {
         for spec in stable_ops() {
-            let file = protocol()
-                .join("scenarios")
-                .join(&scenario)
-                .join(op_file(spec));
-            if !file.is_file() {
-                continue;
-            }
-            for (i, exchange) in exchanges(&read_json(&file)).iter().enumerate() {
-                if is_malformed(exchange) {
-                    continue;
-                }
-                let request = exchange.get("request");
-                if let Err(why) = round_trip_op(spec, request, &exchange["reply"]) {
-                    failures.push(format!(
-                        "{scenario}/{} exchanges[{i}]: {why}",
-                        op_file(spec)
-                    ));
-                }
-                checked += 1;
-            }
+            checked += round_trip_file(&scenario, spec, &mut failures);
         }
     }
     assert_eq!(failures, Vec::<String>::new());
     assert!(checked > 100, "only {checked} exchanges");
+}
+
+/// Round-trips the exchanges of `spec`'s own op file in `scenario`, but
+/// the malformed ones; adds each failure to `failures`. How many it
+/// checked.
+fn round_trip_file(scenario: &str, spec: &OpSpec, failures: &mut Vec<String>) -> usize {
+    let file = protocol()
+        .join("scenarios")
+        .join(scenario)
+        .join(op_file(spec));
+    if !file.is_file() {
+        return 0;
+    }
+    let mut checked = 0;
+    for (i, exchange) in exchanges(&read_json(&file)).iter().enumerate() {
+        if is_malformed(exchange) {
+            continue;
+        }
+        let request = exchange.get("request");
+        if let Err(why) = round_trip_op(spec, request, &exchange["reply"]) {
+            failures.push(format!(
+                "{scenario}/{} exchanges[{i}]: {why}",
+                op_file(spec)
+            ));
+        }
+        checked += 1;
+    }
+    checked
 }
 
 // ---------------------------------------------------------------------------
@@ -312,16 +321,13 @@ fn app_toml_platform() -> Vec<String> {
     list.split('"')
         .skip(1)
         .step_by(2)
-        .map(str::to_string)
+        .map(str::to_owned)
         .collect()
 }
 
 #[test]
 fn app_toml_matches_the_constants() {
-    let ours: Vec<String> = CAPABILITIES
-        .iter()
-        .map(|c| c.as_str().to_string())
-        .collect();
+    let ours: Vec<String> = CAPABILITIES.iter().map(|c| c.as_str().to_owned()).collect();
     assert_eq!(app_toml_platform(), ours);
 }
 
@@ -413,10 +419,10 @@ impl Bus for ScenarioBus {
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
         lock(&self.calls).push(SeenCall {
-            subject: subject.to_string(),
+            subject: subject.to_owned(),
             headers: headers
                 .iter()
-                .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
                 .collect(),
             timeout,
         });
@@ -493,7 +499,7 @@ impl ScenarioHost {
         Self {
             kit: FakeHost::new(),
             bus: ScenarioBus {
-                scenario: scenario.to_string(),
+                scenario: scenario.to_owned(),
                 clock: clock.clone(),
                 calls: Mutex::default(),
             },
@@ -539,8 +545,8 @@ const ANYONE: &str = "fx-walk-anyone-0001";
 
 fn caller(session: Option<&str>) -> Caller {
     Caller {
-        session: session.map(str::to_string),
-        request_id: "fx-request-1".to_string(),
+        session: session.map(str::to_owned),
+        request_id: "fx-request-1".to_owned(),
         user_initiated: false,
     }
 }
@@ -567,6 +573,10 @@ fn typed<T: DeserializeOwned>(request: &Value) -> T {
 
 /// Calls the op `id` through its client trait; the answer as JSON in the
 /// envelope's shape for a read, the bare value otherwise.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "an op without a client is a broken test, not an error the walk compares"
+)]
 fn call_op<H: Host + Clock>(
     platform: &Platform<H>,
     id: &str,
@@ -609,11 +619,11 @@ fn any_request(spec: &OpSpec) -> Value {
 /// What the client must make of an exchange's reply.
 fn expected(spec: &OpSpec, exchange: &Value) -> Result<Value, String> {
     if is_malformed(exchange) {
-        return Err("malformed".to_string());
+        return Err("malformed".to_owned());
     }
     let reply = &exchange["reply"];
     if let Some(code) = reply["error"]["code"].as_str() {
-        return Err(code.to_string());
+        return Err(code.to_owned());
     }
     Ok(if spec.kind == OpKind::Read {
         reply.clone()
@@ -625,8 +635,8 @@ fn expected(spec: &OpSpec, exchange: &Value) -> Result<Value, String> {
 fn outcome(result: &Result<Value, PlatformError>) -> Result<Value, String> {
     match result {
         Ok(value) => Ok(value.clone()),
-        Err(PlatformError::Malformed(_)) => Err("malformed".to_string()),
-        Err(PlatformError::Refused { code, .. }) => Err(code.as_str().to_string()),
+        Err(PlatformError::Malformed(_)) => Err("malformed".to_owned()),
+        Err(PlatformError::Refused { code, .. }) => Err(code.as_str().to_owned()),
         Err(other) => Err(format!("{other}")),
     }
 }
@@ -641,59 +651,67 @@ fn every_scenario_exchange_reaches_the_client_as_documented() {
     let mut walked = 0;
     for scenario in scenarios() {
         for spec in stable_ops() {
-            let (fixture, _) = resolve(&scenario, spec);
-            let host = Arc::new(ScenarioHost::new(&scenario));
-            if let Some(fault) = fixture["fault"].as_str() {
-                let session = spec.session.then_some(ANYONE);
-                let result = call_op(
-                    &platform_for(&host, session),
-                    &spec.id(),
-                    &any_request(spec),
-                );
-                let want = if fault == "timeout" {
-                    PlatformError::Timeout
-                } else {
-                    PlatformError::Unavailable("no responders".into())
-                };
-                if result != Err(want) {
-                    failures.push(format!("{scenario} {}: {fault} gave {result:?}", spec.id()));
-                }
-                walked += 1;
-                continue;
-            }
-            let all = exchanges(&fixture);
-            for (i, exchange) in all.iter().enumerate() {
-                let session = spec
-                    .session
-                    .then(|| exchange["session"].as_str().unwrap_or(ANYONE));
-                let request = exchange
-                    .get("request")
-                    .cloned()
-                    .unwrap_or_else(|| any_request(spec));
-                let at = format!("{scenario} {} exchanges[{i}]", spec.id());
-                if matching(&all, session, &request) != Some(i) {
-                    failures.push(format!("{at}: not reachable"));
-                    continue;
-                }
-                let got = outcome(&call_op(
-                    &platform_for(&host, session),
-                    &spec.id(),
-                    &request,
-                ));
-                let want = expected(spec, exchange);
-                let same = match (&got, &want) {
-                    (Ok(a), Ok(b)) => json_eq(a, b),
-                    (a, b) => a == b,
-                };
-                if !same {
-                    failures.push(format!("{at}: got {got:?}, want {want:?}"));
-                }
-                walked += 1;
-            }
+            walked += walk_op(&scenario, spec, &mut failures);
         }
     }
     assert_eq!(failures, Vec::<String>::new());
     assert!(walked > 150, "only {walked} exchanges walked");
+}
+
+/// Walks the fault of `spec` in `scenario`, or each of its exchanges,
+/// through the client; adds what differs from the documented outcome to
+/// `failures`. How many it walked.
+fn walk_op(scenario: &str, spec: &OpSpec, failures: &mut Vec<String>) -> usize {
+    let (fixture, _) = resolve(scenario, spec);
+    let host = Arc::new(ScenarioHost::new(scenario));
+    if let Some(fault) = fixture["fault"].as_str() {
+        let session = spec.session.then_some(ANYONE);
+        let result = call_op(
+            &platform_for(&host, session),
+            &spec.id(),
+            &any_request(spec),
+        );
+        let want = if fault == "timeout" {
+            PlatformError::Timeout
+        } else {
+            PlatformError::Unavailable("no responders".into())
+        };
+        if result != Err(want) {
+            failures.push(format!("{scenario} {}: {fault} gave {result:?}", spec.id()));
+        }
+        return 1;
+    }
+    let all = exchanges(&fixture);
+    let mut walked = 0;
+    for (i, exchange) in all.iter().enumerate() {
+        let session = spec
+            .session
+            .then(|| exchange["session"].as_str().unwrap_or(ANYONE));
+        let request = exchange
+            .get("request")
+            .cloned()
+            .unwrap_or_else(|| any_request(spec));
+        let at = format!("{scenario} {} exchanges[{i}]", spec.id());
+        if matching(&all, session, &request) != Some(i) {
+            failures.push(format!("{at}: not reachable"));
+            continue;
+        }
+        let got = outcome(&call_op(
+            &platform_for(&host, session),
+            &spec.id(),
+            &request,
+        ));
+        let want = expected(spec, exchange);
+        let same = match (&got, &want) {
+            (Ok(a), Ok(b)) => json_eq(a, b),
+            (a, b) => a == b,
+        };
+        if !same {
+            failures.push(format!("{at}: got {got:?}, want {want:?}"));
+        }
+        walked += 1;
+    }
+    walked
 }
 
 /// The problem `parse_reply` finds in a reply of `spec`, if any.
@@ -926,7 +944,7 @@ fn session_reply() -> Vec<u8> {
 }
 
 fn test_host(bus: FakeBus) -> Arc<TestHost> {
-    Arc::new(TestHost::new(FakeHost::new().bus(bus)))
+    Arc::new(TestHost::new(FakeHost::new().with_bus(bus)))
 }
 
 fn headers_of(host: &TestHost) -> Vec<Vec<(String, String)>> {
@@ -935,7 +953,7 @@ fn headers_of(host: &TestHost) -> Vec<Vec<(String, String)>> {
 
 fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter()
-        .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+        .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
         .collect()
 }
 

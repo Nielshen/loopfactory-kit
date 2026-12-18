@@ -224,7 +224,7 @@ fn a_body_above_the_cap_is_refused_before_routing() {
 #[test]
 fn a_malformed_setting_answers_500_without_its_value() {
     let host = Arc::new(TestHost::new(
-        FakeHost::new().config("origin", "https://secret-value.example/"),
+        FakeHost::new().with_config("origin", "https://secret-value.example/"),
     ));
     let res = send_to(&host, request(Method::GET, "/"));
     assert_error(&res, 500, "internal");
@@ -243,7 +243,7 @@ fn a_malformed_setting_answers_500_without_its_value() {
 #[test]
 fn a_valid_setting_lets_the_request_through() {
     let host = Arc::new(TestHost::new(
-        FakeHost::new().config("origin", "https://portal.example.com"),
+        FakeHost::new().with_config("origin", "https://portal.example.com"),
     ));
     assert_eq!(send_to(&host, request(Method::GET, "/")).status, 200);
 }

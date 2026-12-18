@@ -619,9 +619,9 @@ pub(super) fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
 async fn action_request(body: Body) -> Result<OffenActionRequest, ApiError> {
     let bytes = to_bytes(body, MAX_BODY_BYTES)
         .await
-        .map_err(|_| ApiError::too_large())?;
+        .map_err(|_unread| ApiError::too_large())?;
     let request: OffenActionRequest = serde_json::from_slice(&bytes)
-        .map_err(|_| invalid("body", "not an action of Offen", "body"))?;
+        .map_err(|_unparsed| invalid("body", "not an action of Offen", "body"))?;
     request.validate().map_err(|report| {
         ApiError::new(ErrorCode::Invalid, "invalid request")
             .with_fields(

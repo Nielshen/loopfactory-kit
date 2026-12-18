@@ -41,7 +41,7 @@ use crate::log::rfc3339_ms;
 use crate::platform::delivery::{
     Deployment, DeploymentOutcome, Deployments, DeploymentsRequest, Projects,
 };
-use crate::platform::insight::{AlertState, Alerts, AlertsRequest, TaskKind, Tasks};
+use crate::platform::insight::{Alert, AlertState, Alerts, AlertsRequest, TaskKind, Tasks};
 use crate::platform::wire::{
     DELIVERY_DEPLOYMENTS, DELIVERY_PROJECTS, ErrorCode, INSIGHT_ALERTS, INSIGHT_TASKS, OpSpec,
     Read, ReadRequest,
@@ -196,6 +196,46 @@ pub fn compose(
     tasks: Option<&Tasks>,
     deploys: &[Deployment],
 ) -> api::Glance {
+    let (list, counts) = project_health(projects);
+
+    let open: Vec<_> = alerts
+        .items
+        .iter()
+        .filter(|alert| matches!(alert.state, AlertState::Pending | AlertState::Firing))
+        .collect();
+    let worst = worst_alert(&open);
+
+    let items = tasks.map_or(&[][..], |tasks| tasks.items.as_slice());
+    let overdue = count(
+        items
+            .iter()
+            .filter(|t| t.kind == TaskKind::SecretRotationOverdue),
+    );
+
+    api::Glance {
+        projects: list,
+        health: counts,
+        alerts: api::GlanceAlerts {
+            open: count(open.iter()),
+            worst,
+        },
+        deploys: api::GlanceDeploys {
+            today: count(deploys.iter()),
+            failed: count(
+                deploys
+                    .iter()
+                    .filter(|d| d.outcome == DeploymentOutcome::Failed),
+            ),
+        },
+        tasks: api::GlanceTasks {
+            due: count(items.iter()).saturating_sub(overdue),
+            overdue,
+        },
+    }
+}
+
+/// Each project's health, worst first, and how many there are of each.
+fn project_health(projects: Projects) -> (Vec<api::ProjectHealth>, api::HealthCounts) {
     let mut counts = api::HealthCounts {
         ok: 0,
         warn: 0,
@@ -236,14 +276,12 @@ pub fn compose(
         *count = count.saturating_add(1);
     }
     list.sort_by_key(|project| rank(project.health));
+    (list, counts)
+}
 
-    let open: Vec<_> = alerts
-        .items
-        .iter()
-        .filter(|alert| matches!(alert.state, AlertState::Pending | AlertState::Firing))
-        .collect();
-    let worst = open
-        .iter()
+/// The most severe of the `open` alerts, the longest firing on a tie.
+fn worst_alert(open: &[&Alert]) -> Option<api::WorstAlert> {
+    open.iter()
         .copied()
         .reduce(|worst, alert| {
             let (a, w) = (severity(alert.severity), severity(worst.severity));
@@ -260,35 +298,7 @@ pub fn compose(
             project: alert.project.as_deref().map(Into::into),
             env: alert.env.clone(),
             since: alert.since.as_str().into(),
-        });
-
-    let items = tasks.map_or(&[][..], |tasks| tasks.items.as_slice());
-    let overdue = count(
-        items
-            .iter()
-            .filter(|t| t.kind == TaskKind::SecretRotationOverdue),
-    );
-
-    api::Glance {
-        projects: list,
-        health: counts,
-        alerts: api::GlanceAlerts {
-            open: count(open.iter()),
-            worst,
-        },
-        deploys: api::GlanceDeploys {
-            today: count(deploys.iter()),
-            failed: count(
-                deploys
-                    .iter()
-                    .filter(|d| d.outcome == DeploymentOutcome::Failed),
-            ),
-        },
-        tasks: api::GlanceTasks {
-            due: count(items.iter()).saturating_sub(overdue),
-            overdue,
-        },
-    }
+        })
 }
 
 fn count<T>(items: impl Iterator<Item = T>) -> u32 {

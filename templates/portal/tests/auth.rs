@@ -76,7 +76,7 @@ fn identity(complete_return_to: impl Into<String>) -> FakeBus {
 
 fn host_with(bus: FakeBus) -> Arc<TestHost> {
     Arc::new(TestHost::new(
-        FakeHost::new().config("origin", ORIGIN).bus(bus),
+        FakeHost::new().with_config("origin", ORIGIN).with_bus(bus),
     ))
 }
 
@@ -490,12 +490,7 @@ fn the_handle_never_reaches_a_log_line_a_url_or_a_body() {
     assert!(set_cookies(&answers[1])[0].contains(HANDLE));
 
     for answer in &answers {
-        assert!(!answer.text().contains(HANDLE), "{}", answer.text());
-        for (name, value) in &answer.headers {
-            if name != "set-cookie" {
-                assert!(!value.to_str().unwrap().contains(HANDLE), "{name}");
-            }
-        }
+        assert_no_handle_in(answer);
     }
     let lines = host.lines();
     assert_eq!(lines.len(), answers.len());
@@ -503,6 +498,22 @@ fn the_handle_never_reaches_a_log_line_a_url_or_a_body() {
         assert!(!line.contains(HANDLE), "{line}");
         assert!(!line.contains("owner-0001"), "{line}");
     }
+    assert_handle_only_in_lf_session(&host);
+}
+
+/// The answer's body and its headers but `Set-Cookie` do not hold the
+/// handle.
+fn assert_no_handle_in(answer: &Answer) {
+    assert!(!answer.text().contains(HANDLE), "{}", answer.text());
+    for (name, value) in &answer.headers {
+        if name != "set-cookie" {
+            assert!(!value.to_str().unwrap().contains(HANDLE), "{name}");
+        }
+    }
+}
+
+/// No bus call holds the handle but in its `Lf-Session` header.
+fn assert_handle_only_in_lf_session(host: &TestHost) {
     for call in host.kit.bus.calls() {
         assert!(!call.subject.contains(HANDLE), "{}", call.subject);
         assert!(!String::from_utf8_lossy(&call.body).contains(HANDLE));
@@ -616,7 +627,7 @@ proptest! {
         let res = send_to(&host, request);
         if res.status == 303 {
             let calls = calls_to(&host, &IDENTITY_LOGIN_BEGIN);
-            let sent = body(&calls[0])["returnTo"].as_str().unwrap_or_default().to_string();
+            let sent = body(&calls[0])["returnTo"].as_str().unwrap_or_default().to_owned();
             prop_assert!(stays_on_this_origin(&sent), "{uri:?} -> {sent:?}");
             if encoded {
                 prop_assert!(sent == candidate || sent == HOME, "{candidate:?} -> {sent:?}");

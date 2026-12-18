@@ -65,7 +65,9 @@ impl Asset {
 fn inflate(gzip: &[u8]) -> Result<Vec<u8>, InflateError> {
     let mut decoder = GzDecoder::new(gzip);
     let mut out = Vec::with_capacity(gzip.len().saturating_mul(4));
-    decoder.read_to_end(&mut out).map_err(|_| InflateError)?;
+    decoder
+        .read_to_end(&mut out)
+        .map_err(|_corrupt| InflateError)?;
     if decoder.into_inner().is_empty() {
         Ok(out)
     } else {

@@ -72,21 +72,27 @@ fn allowed(cell: Cell, configured: Option<&str>) -> bool {
 }
 
 fn cells() -> impl Iterator<Item = Cell> {
-    METHODS.into_iter().flat_map(|method| {
-        SITES.into_iter().flat_map(move |site| {
-            ORIGINS.into_iter().flat_map(move |origin| {
-                CSRF.into_iter().flat_map(move |csrf| {
-                    TYPES.into_iter().map(move |content_type| Cell {
-                        method,
-                        site,
-                        origin,
-                        csrf,
-                        content_type,
-                    })
-                })
+    METHODS
+        .into_iter()
+        .flat_map(|method| SITES.into_iter().map(move |site| (method, site)))
+        .flat_map(|(method, site)| {
+            ORIGINS
+                .into_iter()
+                .map(move |origin| (method, site, origin))
+        })
+        .flat_map(|(method, site, origin)| {
+            CSRF.into_iter()
+                .map(move |csrf| (method, site, origin, csrf))
+        })
+        .flat_map(|(method, site, origin, csrf)| {
+            TYPES.into_iter().map(move |content_type| Cell {
+                method,
+                site,
+                origin,
+                csrf,
+                content_type,
             })
         })
-    })
 }
 
 fn request(path: &str, cell: Cell, cookie: Option<&str>) -> Request<Body> {
@@ -123,9 +129,9 @@ fn identity() -> FakeBus {
 }
 
 fn host(configured: Option<&str>) -> Arc<TestHost> {
-    let kit = FakeHost::new().bus(identity());
+    let kit = FakeHost::new().with_bus(identity());
     let kit = match configured {
-        Some(origin) => kit.config("origin", origin),
+        Some(origin) => kit.with_config("origin", origin),
         None => kit,
     };
     Arc::new(TestHost::new(kit))

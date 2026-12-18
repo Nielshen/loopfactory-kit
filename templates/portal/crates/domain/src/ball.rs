@@ -23,7 +23,9 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use crate::reason::{ALERT_RECHECK_MS, Mark, Reason, Settle, Status, TASK_RECHECK_MS, status};
+use crate::reason::{
+    ALERT_RECHECK_MS, Mark, Reason, Settle, Source, Status, TASK_RECHECK_MS, status,
+};
 
 /// What an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -349,14 +351,13 @@ pub fn project(
                 Holder::Viewer => ledger.mark(&finding.id),
                 Holder::Other(_) => None,
             };
-            match status(
-                finding.reason,
-                finding.opened_ms,
-                finding.since_ms,
-                finding.kind.recheck_ms(),
-                mark.as_ref(),
-                now_ms,
-            ) {
+            let source = Source {
+                reason: finding.reason,
+                opened_ms: finding.opened_ms,
+                since_ms: finding.since_ms,
+                recheck_ms: finding.kind.recheck_ms(),
+            };
+            match status(source, mark.as_ref(), now_ms) {
                 Status::Open { reason, at_ms } => Some(Item {
                     finding,
                     reason,
@@ -451,6 +452,21 @@ pub fn page<'a>(
 
 /// The most actions a [`Ledger`] keeps; the oldest go first.
 pub const LEDGER_MAX: usize = 500;
+
+/// An action to take on an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Act {
+    /// The request's `Idempotency-Key`: 1 to 128 of `A-Z a-z 0-9 . _ : -`.
+    pub key: String,
+    /// The item.
+    pub item: String,
+    /// What to do.
+    pub verb: Verb,
+    /// Now, in Unix milliseconds.
+    pub at_ms: u64,
+    /// The item's source fires since then, in Unix milliseconds.
+    pub since_ms: u64,
+}
 
 /// What a holder did.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -579,11 +595,10 @@ impl Ledger {
         self.actions.iter().find(|action| action.key == key)
     }
 
-    /// Takes `verb` on `item` with `key` at `at_ms`, the item's source
-    /// firing since `since_ms`. A key used before answers what it did.
-    pub fn take(&mut self, key: &str, item: &str, verb: Verb, at_ms: u64, since_ms: u64) -> Taken {
-        if let Some(action) = self.by_key(key) {
-            return if action.item == item && action.verb == verb {
+    /// Takes `act`. A key used before answers what it did.
+    pub fn take(&mut self, act: &Act) -> Taken {
+        if let Some(action) = self.by_key(&act.key) {
+            return if action.item == act.item && action.verb == act.verb {
                 Taken::Replayed(action.id.clone())
             } else {
                 Taken::KeyReused
@@ -593,11 +608,11 @@ impl Ledger {
         self.next = self.next.saturating_add(1);
         self.actions.push(Action {
             id: id.clone(),
-            key: key.to_owned(),
-            item: item.to_owned(),
-            verb,
-            at_ms,
-            since_ms,
+            key: act.key.clone(),
+            item: act.item.clone(),
+            verb: act.verb.clone(),
+            at_ms: act.at_ms,
+            since_ms: act.since_ms,
             undone: false,
         });
         self.trim();
@@ -609,14 +624,19 @@ impl Ledger {
     /// item), then the oldest of all.
     fn trim(&mut self) {
         while self.actions.len() > LEDGER_MAX {
-            let spare = self.actions.iter().enumerate().position(|(at, action)| {
-                action.undone
-                    || self.actions.get(at + 1..).is_some_and(|later| {
-                        later.iter().any(|l| l.item == action.item && !l.undone)
-                    })
-            });
+            let spare = (0..self.actions.len()).position(|at| self.is_spare(at));
             self.actions.remove(spare.unwrap_or(0));
         }
+    }
+
+    /// Whether the action at `at` is no item's mark: taken back, or
+    /// followed by a newer action on its item that is not.
+    fn is_spare(&self, at: usize) -> bool {
+        let Some(action) = self.actions.get(at) else {
+            return false;
+        };
+        let later = self.actions.get(at + 1..).unwrap_or_default();
+        action.undone || later.iter().any(|l| l.item == action.item && !l.undone)
     }
 
     /// Takes back the action `id` on `item`.
@@ -678,30 +698,33 @@ pub fn unix_ms(text: &str) -> Option<u64> {
         millis = first.parse::<i64>().ok()? * 10_i64.pow(3 - u32::try_from(first.len()).ok()?);
         rest = fraction.get(len..)?;
     }
-    let offset_min = match rest {
-        "Z" | "z" => 0,
-        _ => {
-            let sign = match rest.as_bytes().first() {
-                Some(b'+') => 1,
-                Some(b'-') => -1,
-                _ => return None,
-            };
-            if rest.len() != 6 || rest.as_bytes().get(3) != Some(&b':') {
-                return None;
-            }
-            let (h, m) = (
-                rest.get(1..3)?.parse::<i64>().ok()?,
-                rest.get(4..6)?.parse::<i64>().ok()?,
-            );
-            if h > 23 || m > 59 {
-                return None;
-            }
-            sign * (h * 60 + m)
-        }
-    };
+    let offset_min = offset_minutes(rest)?;
     let days = days_from_civil(year, month, day);
     let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset_min * 60;
     u64::try_from(seconds * 1000 + millis).ok()
+}
+
+/// The minutes east of UTC of an RFC 3339 offset: `Z`, `z` or `±hh:mm`.
+fn offset_minutes(offset: &str) -> Option<i64> {
+    if matches!(offset, "Z" | "z") {
+        return Some(0);
+    }
+    let sign = match offset.as_bytes().first() {
+        Some(b'+') => 1,
+        Some(b'-') => -1,
+        _ => return None,
+    };
+    if offset.len() != 6 || offset.as_bytes().get(3) != Some(&b':') {
+        return None;
+    }
+    let (h, m) = (
+        offset.get(1..3)?.parse::<i64>().ok()?,
+        offset.get(4..6)?.parse::<i64>().ok()?,
+    );
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some(sign * (h * 60 + m))
 }
 
 fn days_in_month(year: i64, month: i64) -> i64 {
@@ -783,19 +806,29 @@ mod tests {
         }
     }
 
+    fn act(key: &str, item: &str, verb: Verb, at_ms: u64, since_ms: u64) -> Act {
+        Act {
+            key: key.to_owned(),
+            item: item.to_owned(),
+            verb,
+            at_ms,
+            since_ms,
+        }
+    }
+
     #[test]
     fn trimming_keeps_the_marks_longest() {
         let mut ledger = Ledger::default();
-        ledger.take("keep", "kept", Verb::Ignore, 0, 0);
+        ledger.take(&act("keep", "kept", Verb::Ignore, 0, 0));
         for i in 0..LEDGER_MAX {
-            ledger.take(&format!("k{i}"), "busy", Verb::Done, 1, 0);
+            ledger.take(&act(&format!("k{i}"), "busy", Verb::Done, 1, 0));
         }
         assert_eq!(ledger.actions().len(), LEDGER_MAX);
         assert!(ledger.mark("kept").is_some(), "the only mark of its item");
         assert_eq!(ledger.latest("busy").map(|a| a.key.as_str()), Some("k499"));
         let mut marks = Ledger::default();
         for i in 0..=LEDGER_MAX {
-            marks.take(&format!("k{i}"), &format!("i{i}"), Verb::Done, 1, 0);
+            marks.take(&act(&format!("k{i}"), &format!("i{i}"), Verb::Done, 1, 0));
         }
         assert!(
             marks.mark("i0").is_none(),
@@ -808,14 +841,14 @@ mod tests {
     fn the_ledger_never_gives_an_id_twice() {
         let mut ledger = Ledger::default();
         assert_eq!(
-            ledger.take("k1", "i", Verb::Done, 1, 1),
+            ledger.take(&act("k1", "i", Verb::Done, 1, 1)),
             Taken::New("a0".into())
         );
         let stored = Ledger::from_parts(0, ledger.actions().to_vec());
         assert_eq!(stored.next(), 1);
         let mut stored = stored;
         assert_eq!(
-            stored.take("k2", "i", Verb::Ignore, 2, 1),
+            stored.take(&act("k2", "i", Verb::Ignore, 2, 1)),
             Taken::New("a1".into())
         );
     }

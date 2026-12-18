@@ -36,6 +36,7 @@
 //! [`STALE_MS`]. `cursor` is the version of
 //! the view, the same that is in the `ETag`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -46,7 +47,7 @@ use axum::http::request::Parts;
 use axum::response::Response;
 use axum::routing::get;
 use portal_api::{self as api, PulseQuery, SectionState};
-use portal_domain::ball::{self, Kind};
+use portal_domain::ball::{self, Kind, Ledger};
 use serde::Serialize;
 
 use super::super::error::ApiError;
@@ -160,36 +161,7 @@ async fn pulse<H: Host + Ambient>(host: &Arc<H>, parts: &Parts) -> Result<Respon
         return Ok(etag::not_modified(&etag));
     }
     let reads = store.cursors(org, user).await.map_err(|e| chat_error(&e))?;
-    let pulse = api::Pulse {
-        cursor: api::Cursor(cursor),
-        build: BUILD.to_owned(),
-        offen: api::OffenCounts {
-            mine: view.mine,
-            others: view.others,
-            rev: api::Rev(view.offen.to_string()),
-        },
-        channels: view
-            .channels
-            .iter()
-            .map(|channel| {
-                let read = reads.get(&channel.id).copied().unwrap_or(0);
-                let unread = channel.last.unwrap_or(0).saturating_sub(read);
-                api::ChannelPulse {
-                    id: channel.id.as_str().into(),
-                    last_seq: channel.last.map(|seq| api::Seq(seq.to_string())),
-                    unread: u32::try_from(unread).unwrap_or(u32::MAX),
-                    waiting: channel.waiting,
-                }
-            })
-            .collect(),
-        revs: api::PulseRevs {
-            glance: view.glance.clone().map(api::Rev),
-            projects: view.projects.clone().map(api::Rev),
-        },
-        sections: view.sections,
-        poll_ms: view.poll_ms,
-    };
-    Ok(answer(&pulse, Some(&etag)))
+    Ok(answer(&view.answer(cursor, &reads), Some(&etag)))
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +307,21 @@ async fn count<H: Host>(
     }
     let items = ball::project(sources.findings(user), &ledger, now);
     let mine = items.iter().filter(|item| item.mine()).count();
+    // An item marked done comes back at its re-check: count again then.
+    let recheck = next_recheck(&ledger, now);
+    let until = now.saturating_add(COUNTS_MAX_AGE_MS);
+    Ok(Some(Counts {
+        mine: u32::try_from(mine).unwrap_or(u32::MAX),
+        others: u32::try_from(items.len() - mine).unwrap_or(u32::MAX),
+        waiting: waiting(&items, &sources),
+        basis: record.basis(),
+        at_ms: now,
+        until_ms: recheck.map_or(until, |at| at.min(until)),
+    }))
+}
+
+/// The channels the user's own items wait in, sorted, each once.
+fn waiting(items: &[ball::Item], sources: &Sources) -> Vec<String> {
     let mut waiting = Vec::new();
     for item in items.iter().filter(|item| item.mine()) {
         let finding = &item.finding;
@@ -352,8 +339,12 @@ async fn count<H: Host>(
     }
     waiting.sort();
     waiting.dedup();
-    // An item marked done comes back at its re-check: count again then.
-    let recheck = ledger
+    waiting
+}
+
+/// The first re-check after `now` of an action in `ledger` not taken back.
+fn next_recheck(ledger: &Ledger, now: u64) -> Option<u64> {
+    ledger
         .actions()
         .iter()
         .filter(|action| !action.undone)
@@ -362,16 +353,7 @@ async fn count<H: Host>(
             let at = action.at_ms.saturating_add(after);
             (at > now).then_some(at)
         })
-        .min();
-    let until = now.saturating_add(COUNTS_MAX_AGE_MS);
-    Ok(Some(Counts {
-        mine: u32::try_from(mine).unwrap_or(u32::MAX),
-        others: u32::try_from(items.len() - mine).unwrap_or(u32::MAX),
-        waiting,
-        basis: record.basis(),
-        at_ms: now,
-        until_ms: recheck.map_or(until, |at| at.min(until)),
-    }))
+        .min()
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +382,40 @@ struct ChannelView {
 }
 
 impl View {
+    /// The answer, with `cursor` (the view's digest) and the user's
+    /// `reads` for the unread counts.
+    fn answer(self, cursor: String, reads: &BTreeMap<String, u64>) -> api::Pulse {
+        api::Pulse {
+            cursor: api::Cursor(cursor),
+            build: BUILD.to_owned(),
+            offen: api::OffenCounts {
+                mine: self.mine,
+                others: self.others,
+                rev: api::Rev(self.offen.to_string()),
+            },
+            channels: self
+                .channels
+                .iter()
+                .map(|channel| {
+                    let read = reads.get(&channel.id).copied().unwrap_or(0);
+                    let unread = channel.last.unwrap_or(0).saturating_sub(read);
+                    api::ChannelPulse {
+                        id: channel.id.as_str().into(),
+                        last_seq: channel.last.map(|seq| api::Seq(seq.to_string())),
+                        unread: u32::try_from(unread).unwrap_or(u32::MAX),
+                        waiting: channel.waiting,
+                    }
+                })
+                .collect(),
+            revs: api::PulseRevs {
+                glance: self.glance.map(api::Rev),
+                projects: self.projects.map(api::Rev),
+            },
+            sections: self.sections,
+            poll_ms: self.poll_ms,
+        }
+    }
+
     fn of(record: &PulseRecord, session: &Session, now: u64) -> Self {
         let person = record.people.get(session.user.id.as_str());
         let counts = person.and_then(|p| p.counts.as_ref());

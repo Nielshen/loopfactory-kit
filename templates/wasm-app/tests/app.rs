@@ -52,7 +52,7 @@ fn host() -> FakeHost {
 #[test]
 fn hello_uses_the_configured_greeting() {
     let res = call(
-        &host().config("greeting", "Moin"),
+        &host().with_config("greeting", "Moin"),
         Request::new(Method::Get, "/api/hello"),
     );
     assert_eq!(res.status, 200);
@@ -201,14 +201,15 @@ fn the_handler_future_is_send() {
 #[test]
 fn greet_asks_the_greeter_over_the_bus() {
     let bus = FakeBus::default().on(GREETER_SUBJECT, |body| {
-        let request: Value = serde_json::from_slice(body).map_err(|_| KitError::Timeout)?;
+        let request: Value =
+            serde_json::from_slice(body).map_err(|e| KitError::Unavailable(e.to_string()))?;
         Ok(
             json!({ "greeting": format!("Hi {}", request["name"].as_str().unwrap_or("?")) })
                 .to_string()
                 .into_bytes(),
         )
     });
-    let host = host().bus(bus);
+    let host = host().with_bus(bus);
     let res = call(
         &host,
         Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#),
@@ -237,7 +238,7 @@ fn greet_maps_bus_errors() {
         (KitError::Denied("greeter.greet".into()), 500),
     ];
     for (error, status) in cases {
-        let host = host().bus(FakeBus::default().fail(GREETER_SUBJECT, error.clone()));
+        let host = host().with_bus(FakeBus::default().fail(GREETER_SUBJECT, error.clone()));
         let res = call(
             &host,
             Request::new(Method::Post, "/api/greet").with_body(r#"{"name":"Ada"}"#),
@@ -253,7 +254,8 @@ fn greet_maps_bus_errors() {
 
 #[test]
 fn greet_checks_its_input_and_the_reply() {
-    let host = host().bus(FakeBus::default().on(GREETER_SUBJECT, |_| Ok(b"not json".to_vec())));
+    let host =
+        host().with_bus(FakeBus::default().on(GREETER_SUBJECT, |_| Ok(b"not json".to_vec())));
     let bad = Request::new(Method::Post, "/api/greet").with_body(r#"{"name":""}"#);
     assert_eq!(call(&host, bad).status, 400);
     assert!(host.bus.calls().is_empty(), "{:?}", host.bus.calls());

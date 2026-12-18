@@ -165,7 +165,17 @@ fn the_default_scenario_shows_the_owner_s_firing_alerts_and_task() {
     // Oldest first: the error rate since 08:15, the latency since 08:40,
     // the task due on 7 March. The resolved alert is no item.
     assert_eq!(ids(&page), [error_rate(), latency(), task()]);
-    let rate = item(&page, &error_rate());
+    assert_error_rate_item(item(&page, &error_rate()));
+    assert_task_item(item(&page, &task()));
+    assert!(page.get("nextCursor").is_none());
+    // A plain read writes nothing.
+    assert_eq!(kv_writes(&host), 0);
+    let typed: OffenPage = serde_json::from_value(page).unwrap();
+    assert_eq!(typed.items.len(), 3);
+}
+
+/// The default scenario's error-rate alert, as Mara sees it.
+fn assert_error_rate_item(rate: &Value) {
     assert_eq!(rate["source"]["type"], "alert");
     assert_eq!(rate["source"]["alert"], "fx-a-2");
     assert_eq!(rate["source"]["severity"], "bad");
@@ -177,7 +187,10 @@ fn the_default_scenario_shows_the_owner_s_firing_alerts_and_task() {
     assert_eq!(rate["at"], "2026-03-02T08:15:00.000Z");
     assert_eq!(rate["doneTitle"], "Ausblenden, bis der Alarm wieder feuert");
     assert_eq!(rate["actions"], json!(["done", "ignore"]));
-    let task = item(&page, &task());
+}
+
+/// The default scenario's task, as Mara sees it.
+fn assert_task_item(task: &Value) {
     assert_eq!(task["reason"], "due");
     assert_eq!(task["source"]["kind"], "secret-rotation-due");
     assert_eq!(task["actions"], json!(["done"]));
@@ -185,11 +198,6 @@ fn the_default_scenario_shows_the_owner_s_firing_alerts_and_task() {
         task["link"]["url"],
         "https://dashboard.payments.example/keys"
     );
-    assert!(page.get("nextCursor").is_none());
-    // A plain read writes nothing.
-    assert_eq!(kv_writes(&host), 0);
-    let typed: OffenPage = serde_json::from_value(page).unwrap();
-    assert_eq!(typed.items.len(), 3);
 }
 
 #[test]
@@ -443,6 +451,18 @@ fn a_source_that_answers_empty_closes_its_items() {
 // ---------------------------------------------------------------------------
 // Mentions
 
+/// Mara's own mention of `m-1` in `c-shop`, from the ops agent.
+fn assert_own_mention(row: &Value) {
+    assert_eq!(row["reason"], "mentioned");
+    assert_eq!(row["from"]["id"], "a-ops");
+    assert_eq!(
+        row["anchor"],
+        json!({ "channel": "c-shop", "message": "m-1" })
+    );
+    assert_eq!(row["actions"], json!(["done", "ignore"]));
+    assert_eq!(row["doneTitle"], "Als beantwortet markieren");
+}
+
 #[test]
 fn mentions_are_mine_or_with_others_until_their_holder_settles_them() {
     let host = ScenarioHost::new("default");
@@ -460,15 +480,7 @@ fn mentions_are_mine_or_with_others_until_their_holder_settles_them() {
     let theirs = item_id(Kind::Mention, &["c-shop", "m-1", &jonas]);
     let page = offen(&host);
     assert_eq!(ids(&page), [mine.clone(), task(), theirs.clone()]);
-    let row = item(&page, &mine);
-    assert_eq!(row["reason"], "mentioned");
-    assert_eq!(row["from"]["id"], "a-ops");
-    assert_eq!(
-        row["anchor"],
-        json!({ "channel": "c-shop", "message": "m-1" })
-    );
-    assert_eq!(row["actions"], json!(["done", "ignore"]));
-    assert_eq!(row["doneTitle"], "Als beantwortet markieren");
+    assert_own_mention(item(&page, &mine));
     let other = item(&page, &theirs);
     assert_eq!(other["mine"], false);
     assert_eq!(other["holder"]["id"], jonas.as_str());

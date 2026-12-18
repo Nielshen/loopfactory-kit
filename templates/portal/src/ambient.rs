@@ -104,6 +104,25 @@ pub mod fake {
         entropy: Option<usize>,
     }
 
+    impl State {
+        /// The next `want` bytes; with an entropy limit, at most 4 and
+        /// only what is left of it.
+        fn next_bytes(&mut self, want: u64) -> Vec<u8> {
+            let mut n = usize::try_from(want).unwrap_or(usize::MAX);
+            if let Some(left) = self.entropy.as_mut() {
+                n = n.min(*left).min(4);
+                *left -= n;
+            }
+            (0..n)
+                .map(|_| {
+                    let byte = self.next_byte;
+                    self.next_byte = self.next_byte.wrapping_add(1);
+                    byte
+                })
+                .collect()
+        }
+    }
+
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -175,24 +194,11 @@ pub mod fake {
         /// the entropy set by [`TestHost::with_entropy`] runs out.
         fn fill_random(&self, buf: &mut [u8]) -> Result<(), NoRandomness> {
             let mut state = lock(&self.state);
-            fill_from(buf, |want| {
-                let mut n = usize::try_from(want).unwrap_or(usize::MAX);
-                if let Some(left) = state.entropy.as_mut() {
-                    n = n.min(*left).min(4);
-                    *left -= n;
-                }
-                (0..n)
-                    .map(|_| {
-                        let byte = state.next_byte;
-                        state.next_byte = state.next_byte.wrapping_add(1);
-                        byte
-                    })
-                    .collect()
-            })
+            fill_from(buf, |want| state.next_bytes(want))
         }
 
         fn log(&self, line: &str) {
-            lock(&self.lines).push(line.to_string());
+            lock(&self.lines).push(line.to_owned());
         }
 
         /// Records the pause and returns at once.

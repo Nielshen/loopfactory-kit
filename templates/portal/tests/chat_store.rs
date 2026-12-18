@@ -36,17 +36,17 @@ fn host() -> FakeHost {
 
 fn draft(id: &str, user: &str, text: &str) -> Draft {
     Draft {
-        org: ORG.to_string(),
+        org: ORG.to_owned(),
         channel: ChannelId::from(SHOP),
         id: MessageId::from(id),
         author: Actor {
             id: UserId::from(user),
             kind: ActorKind::Human,
-            name: user.to_string(),
+            name: user.to_owned(),
         },
         reply_to: None,
         body: MessageBody::Text {
-            text: text.to_string(),
+            text: text.to_owned(),
             mentions: Vec::new(),
         },
     }
@@ -265,6 +265,27 @@ fn the_jittered_backoff_pauses_on_the_hosts_clock() {
     assert_eq!(dry.pauses(), [backoff_ns(0, u16::MAX / 2)]);
 }
 
+/// Sends `draft` until the store holds it: a request that lost too often
+/// fails, and the client sends the same message again.
+fn send_until_stored<H: Host>(store: &ChatStore<H>, draft: &Draft) {
+    loop {
+        match block_on(store.send(draft.clone(), NOW)) {
+            Ok(Sent::Posted(_) | Sent::Replayed(_)) => return,
+            Err(ChatError::Contended) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Writer `w` sends `each` messages of its own.
+fn write_as(host: &FakeHost, w: usize, each: usize) {
+    let store = ChatStore::new(host);
+    for i in 0..each {
+        let draft = draft(&format!("m-{w}-{i}"), &format!("u-{w}"), "x");
+        send_until_stored(&store, &draft);
+    }
+}
+
 #[test]
 fn writers_on_threads_lose_nothing() {
     let host = host();
@@ -272,21 +293,7 @@ fn writers_on_threads_lose_nothing() {
     std::thread::scope(|scope| {
         for w in 0..writers {
             let host = &host;
-            scope.spawn(move || {
-                let store = ChatStore::new(host);
-                for i in 0..each {
-                    let draft = draft(&format!("m-{w}-{i}"), &format!("u-{w}"), "x");
-                    // A request that lost too often fails, and the client
-                    // sends the same message again.
-                    loop {
-                        match block_on(store.send(draft.clone(), NOW)) {
-                            Ok(Sent::Posted(_) | Sent::Replayed(_)) => break,
-                            Err(ChatError::Contended) => {}
-                            other => panic!("{other:?}"),
-                        }
-                    }
-                }
-            });
+            scope.spawn(move || write_as(host, w, each));
         }
     });
     let store = ChatStore::new(&host);
@@ -576,6 +583,12 @@ fn positions_and_read_cursors_only_move_forward() {
         last = seq;
     }
 
+    assert_pages_after_and_before(&store);
+    assert_read_cursors_only_move_forward(&host, &store);
+}
+
+/// Pages after a cursor and before a position, over the five messages.
+fn assert_pages_after_and_before(store: &ChatStore<FakeHost>) {
     let after = block_on(store.page(ORG, &shop(), Some(2), 2)).unwrap();
     assert_eq!(seqs(&after.page), ["3", "4"]);
     assert_eq!(after.page.next_cursor, Some(Seq::from("4")));
@@ -597,7 +610,11 @@ fn positions_and_read_cursors_only_move_forward() {
     assert_eq!(history.page.next_cursor, Some(Seq::from("2")));
     let start = block_on(store.history(ORG, &shop(), 2, 50)).unwrap();
     assert_eq!(start.page.next_cursor, None, "the start of the channel");
+}
 
+/// The read cursor of `u-a` over the five messages, and none for a
+/// channel without messages.
+fn assert_read_cursors_only_move_forward(host: &FakeHost, store: &ChatStore<FakeHost>) {
     assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 3)), Ok(3));
     assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 2)), Ok(3));
     assert_eq!(block_on(store.mark_read(ORG, "u-a", &shop(), 4)), Ok(4));
@@ -785,7 +802,7 @@ fn app_toml_list(name: &str, field: &str) -> Vec<String> {
     list.split('"')
         .skip(1)
         .step_by(2)
-        .map(str::to_string)
+        .map(str::to_owned)
         .collect()
 }
 

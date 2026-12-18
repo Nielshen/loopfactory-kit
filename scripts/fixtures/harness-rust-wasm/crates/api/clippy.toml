@@ -1,0 +1,50 @@
+# crates/api: the request and response types.
+# Clippy reads the nearest clippy.toml and merges nothing, so this file
+# repeats the root's settings and adds its crate's entries.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+avoid-breaking-exported-api = false
+doc-valid-idents = ["wasmCloud", "WebAssembly", "OpenAPI", ".."]
+# Caps: a function an agent can review in one read.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 5
+excessive-nesting-threshold = 4
+type-complexity-threshold = 200
+# The architecture's rules (docs/guides/rust.md). The shape's entries stay;
+# a product may add its own after them, each with its reason.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "time is an input: take it from the Host trait" },
+  { path = "std::time::Instant::now", reason = "time is an input: take it from the Host trait" },
+  { path = "std::env::var", reason = "config comes through kit Config, parsed once in settings.rs" },
+  { path = "std::env::var_os", reason = "config comes through kit Config, parsed once in settings.rs" },
+  { path = "std::env::vars", reason = "config comes through kit Config, parsed once in settings.rs" },
+  { path = "std::env::args", reason = "config comes through kit Config, parsed once in settings.rs" },
+  { path = "std::env::args_os", reason = "config comes through kit Config, parsed once in settings.rs" },
+  { path = "std::thread::spawn", reason = "a component has no threads or processes; no work after the response" },
+  { path = "std::thread::sleep", reason = "a component has no threads or processes; no work after the response" },
+  { path = "std::process::exit", reason = "a component has no threads or processes; no work after the response" },
+]
+disallowed-types = [
+  { path = "std::process::Command", reason = "a component has no threads or processes; no work after the response" },
+  { path = "std::fs::File", reason = "I/O goes through the kit traits" },
+  { path = "std::net::TcpStream", reason = "I/O goes through the kit traits" },
+  { path = "std::net::TcpListener", reason = "I/O goes through the kit traits" },
+  { path = "std::net::UdpSocket", reason = "I/O goes through the kit traits" },
+  { path = "std::sync::LazyLock", reason = "nothing lives between requests, and a lazy value is rebuilt on every request" },
+  { path = "std::sync::OnceLock", reason = "nothing lives between requests, and a lazy value is rebuilt on every request" },
+  { path = "std::cell::LazyCell", reason = "nothing lives between requests, and a lazy value is rebuilt on every request" },
+  { path = "std::cell::OnceCell", reason = "nothing lives between requests, and a lazy value is rebuilt on every request" },
+  { path = "std::collections::HashMap", reason = "use BTreeMap or BTreeSet: a stable order for golden fixtures, and no random seed import" },
+  { path = "std::collections::HashSet", reason = "use BTreeMap or BTreeSet: a stable order for golden fixtures, and no random seed import" },
+]
+disallowed-macros = [
+  { path = "std::print", reason = "one log function" },
+  { path = "std::println", reason = "one log function" },
+  { path = "std::eprint", reason = "one log function" },
+  { path = "std::eprintln", reason = "one log function" },
+  { path = "std::dbg", reason = "one log function" },
+]

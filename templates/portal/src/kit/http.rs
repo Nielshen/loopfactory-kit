@@ -39,11 +39,11 @@ impl Request {
     /// its first `?`, and a missing leading `/` is added.
     pub fn new(method: Method, path_with_query: &str) -> Self {
         let (path, query) = match path_with_query.split_once('?') {
-            Some((path, query)) => (path, Some(query.to_string())),
+            Some((path, query)) => (path, Some(query.to_owned())),
             None => (path_with_query, None),
         };
         let path = if path.starts_with('/') {
-            path.to_string()
+            path.to_owned()
         } else {
             format!("/{path}")
         };
@@ -96,7 +96,7 @@ impl Response {
     /// The response with the header `name: value` added.
     #[must_use]
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
-        self.headers.push((name.to_string(), value.to_string()));
+        self.headers.push((name.to_owned(), value.to_owned()));
         self
     }
 

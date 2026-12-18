@@ -72,6 +72,10 @@ macro_rules! export_all {
 
 /// `API_GEN=write` regenerates the tree. The tests that read the committed
 /// tree then skip, since the write runs beside them.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a native test, not the component: API_GEN is the switch that regenerates the committed tree"
+)]
 fn writing() -> bool {
     std::env::var("API_GEN").as_deref() == Ok("write")
 }
@@ -325,6 +329,15 @@ fn optional_fields_are_absent_not_null() {
     }
 }
 
+/// The serde attribute of `line` that makes a union other than one
+/// internally tagged on `type`, if any.
+fn banned_shape(line: &str) -> Option<&'static str> {
+    ["untagged", "flatten", "content =", "tag = \""]
+        .into_iter()
+        .filter(|banned| line.contains(banned))
+        .find(|banned| *banned != "tag = \"" || !line.contains("tag = \"type\""))
+}
+
 /// A data-carrying enum is internally tagged on `type`: a discriminated
 /// union in TypeScript. Untagged and flattened shapes are ambiguous to
 /// parse and to narrow.
@@ -332,14 +345,8 @@ fn optional_fields_are_absent_not_null() {
 fn unions_are_internally_tagged() {
     for (file, source) in sources() {
         for (number, line) in code_lines(&source) {
-            for banned in ["untagged", "flatten", "content =", "tag = \""] {
-                if banned == "tag = \"" && line.contains("tag = \"type\"") {
-                    continue;
-                }
-                assert!(
-                    !line.contains(banned),
-                    "{file}:{number}: {banned} is not allowed; tag on \"type\""
-                );
+            if let Some(banned) = banned_shape(line) {
+                panic!("{file}:{number}: {banned} is not allowed; tag on \"type\"");
             }
         }
     }

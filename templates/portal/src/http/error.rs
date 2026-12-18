@@ -139,9 +139,9 @@ impl ApiError {
         let envelope = ErrorEnvelope {
             error: ErrorBody {
                 code: self.code,
-                message: self.message.to_string(),
+                message: self.message.to_owned(),
                 fields: self.fields.clone(),
-                request_id: request_id.to_string(),
+                request_id: request_id.to_owned(),
             },
         };
         // Plain strings serialise; if that ever failed, a fixed envelope.

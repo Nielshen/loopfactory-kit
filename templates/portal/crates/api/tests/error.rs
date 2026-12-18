@@ -52,7 +52,7 @@ fn the_code_list_is_closed_and_kebab_case() {
                 .unwrap()
                 .as_str()
                 .unwrap()
-                .to_string()
+                .to_owned()
         })
         .collect();
     assert_eq!(

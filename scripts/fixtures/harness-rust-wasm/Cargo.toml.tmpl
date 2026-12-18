@@ -1,0 +1,150 @@
+[package]
+name = "{{app}}"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The project is a Cargo workspace of its own. The component (this crate)
+# wires the layers; Cargo refuses an import against their direction:
+# domain (pure rules) <- api (request and response types); kit (the host
+# traits and their fakes) stands alone.
+[workspace]
+members = ["crates/*"]
+
+# Crates only from the product's curated list, pinned exactly ("=x.y.z").
+[dependencies]
+api = { package = "{{app}}-api", path = "crates/api", version = "=0.1.0" }
+kit = { package = "{{app}}-kit", path = "crates/kit", version = "=0.1.0" }
+
+[dev-dependencies]
+
+# Warnings here, so a red test still compiles and cargo-mutants builds its
+# mutants; errors in `check` at `check.lint: 'error'` and in an agent's run.
+# Loosen only with #[expect(lint, reason = "...")] (docs/guides/rust.md in the
+# harness): `#[allow]` is denied at both levels, so a deny-by-default lint
+# cannot be silenced quietly.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+let_underscore_drop = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+single_use_lifetimes = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+redundant_lifetimes = "warn"
+unit_bindings = "warn"
+non_ascii_idents = "warn"
+unnameable_types = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+indexing_slicing = "warn"
+string_slice = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+wildcard_enum_match_arm = "warn"
+# The architecture's rules, listed with their reasons in clippy.toml: deny at
+# both levels, so a boundary holds in a `warn` repo too. The one module that
+# may use an item says so with #[expect(clippy::disallowed_…, reason = "…")].
+disallowed_methods = "deny"
+disallowed_types = "deny"
+disallowed_macros = "deny"
+# Nursery picks, precise in practice; the group stays off.
+use_self = "warn"
+or_fun_call = "warn"
+needless_collect = "warn"
+iter_with_drain = "warn"
+collection_is_never_read = "warn"
+debug_assert_with_mut_call = "warn"
+suspicious_operation_groupings = "warn"
+trait_duplication_in_bounds = "warn"
+type_repetition_in_bounds = "warn"
+derive_partial_eq_without_eq = "warn"
+equatable_if_let = "warn"
+fallible_impl_from = "warn"
+string_lit_as_bytes = "warn"
+clear_with_drain = "warn"
+significant_drop_in_scrutinee = "warn"
+cognitive_complexity = "warn"
+# Restriction picks: lossy or silent conversions.
+as_conversions = "warn"
+lossy_float_literal = "warn"
+float_cmp_const = "warn"
+# Restriction picks: results and errors that disappear.
+let_underscore_must_use = "warn"
+map_err_ignore = "warn"
+unused_result_ok = "warn"
+try_err = "warn"
+unwrap_in_result = "warn"
+panic_in_result_fn = "warn"
+get_unwrap = "warn"
+# Restriction picks: shared state, and no work after the response.
+rc_buffer = "warn"
+rc_mutex = "warn"
+clone_on_ref_ptr = "warn"
+mem_forget = "warn"
+infinite_loop = "warn"
+exit = "warn"
+# Restriction picks: one way to write a thing.
+if_then_some_else_none = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+same_name_method = "warn"
+str_to_string = "warn"
+empty_structs_with_brackets = "warn"
+unneeded_field_pattern = "warn"
+renamed_function_params = "warn"
+missing_assert_message = "warn"
+self_named_module_files = "warn"
+use_debug = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_inherent_impl = "warn"
+excessive_nesting = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+invalid_html_tags = "warn"
+unescaped_backticks = "warn"
+redundant_explicit_links = "warn"
+missing_crate_level_docs = "warn"
+
+[lints]
+workspace = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies optimised, the app's own code at opt-level 0. The prebuilt
+# dependency cache must be built with this same profile, or it misses.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+overflow-checks = true

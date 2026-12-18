@@ -11,8 +11,13 @@
 //! without its original is an ordinary file. Source maps (`.map`) are
 //! never embedded.
 
+#![expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a build script speaks to cargo on stdout and reads the environment cargo sets"
+)]
+
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -28,9 +33,25 @@ fn main() {
         println!("cargo::error=web/dist is missing: run `bun run --cwd web build` first");
         return;
     }
+    let Some(rels) = relative_paths(dist, &files) else {
+        return;
+    };
+    let out = assets_source(dist, &rels);
 
+    let Ok(out_dir) = env::var("OUT_DIR") else {
+        println!("cargo::error=OUT_DIR is not set");
+        return;
+    };
+    if let Err(e) = fs::write(Path::new(&out_dir).join("assets.rs"), out) {
+        println!("cargo::error=cannot write assets.rs: {e}");
+    }
+}
+
+/// Each file's path below `dist` with `/` as separator; `None` after an
+/// error for a non-UTF-8 name.
+fn relative_paths(dist: &Path, files: &[PathBuf]) -> Option<BTreeSet<String>> {
     let mut rels = BTreeSet::new();
-    for file in &files {
+    for file in files {
         let Ok(rel) = file.strip_prefix(dist) else {
             continue;
         };
@@ -39,20 +60,20 @@ fn main() {
                 "cargo::error=non-UTF-8 file name in web/dist: {}",
                 file.display()
             );
-            return;
+            return None;
         };
         rels.insert(rel.replace('\\', "/"));
     }
+    Some(rels)
+}
 
+/// The generated `ASSETS` table: every file once, its gzip in its place.
+fn assets_source(dist: &Path, rels: &BTreeSet<String>) -> String {
     let mut out = String::from(
         "/// Every file of `web/dist` once, sorted by path.\npub static ASSETS: &[Asset] = &[\n",
     );
-    for rel in &rels {
-        let unzipped = rel.strip_suffix(".gz").unwrap_or(rel);
-        if Path::new(unzipped)
-            .extension()
-            .is_some_and(|ext| ext == "map")
-        {
+    for rel in rels {
+        if is_source_map(rel) {
             continue;
         }
         if rel
@@ -71,22 +92,29 @@ fn main() {
             continue;
         };
         let Some(abs) = abs.to_str() else { continue };
-        let url = format!("/{rel}");
-        let _ = writeln!(
-            out,
-            "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}), encoding: Encoding::{encoding} }},",
-            content_type(&url)
-        );
+        out.push_str(&asset_line(&format!("/{rel}"), abs, encoding));
     }
     out.push_str("];\n");
+    out
+}
 
-    let Ok(out_dir) = env::var("OUT_DIR") else {
-        println!("cargo::error=OUT_DIR is not set");
-        return;
-    };
-    if let Err(e) = fs::write(Path::new(&out_dir).join("assets.rs"), out) {
-        println!("cargo::error=cannot write assets.rs: {e}");
-    }
+/// A source map, plain or gzipped: never embedded.
+fn is_source_map(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower
+        .strip_suffix(".gz")
+        .unwrap_or(&lower)
+        .strip_suffix(".map")
+        .is_some()
+}
+
+/// One entry of the table. `Debug` of a `str` is a Rust string literal with
+/// every character escaped, which is what the generated code needs.
+fn asset_line(url: &str, abs: &str, encoding: &str) -> String {
+    format!(
+        "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}), encoding: Encoding::{encoding} }},\n",
+        content_type(url)
+    )
 }
 
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) {

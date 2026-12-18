@@ -13,8 +13,6 @@
 //! Without secure randomness there is no id: the frame answers 500 with
 //! [`RequestId::NONE`].
 
-use std::fmt::Write as _;
-
 use axum::http::HeaderMap;
 
 use crate::Ambient;
@@ -44,7 +42,7 @@ impl RequestId {
 
     /// The id of a request that could not get one: [`Self::NONE`].
     pub fn none() -> Self {
-        Self(Self::NONE.to_string())
+        Self(Self::NONE.to_owned())
     }
 
     /// The id as text.
@@ -91,9 +89,14 @@ fn uuid_v7(unix_ms: u64, random: [u8; 10]) -> String {
         if matches!(i, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        let _ = write!(out, "{byte:02x}");
+        out.extend([byte >> 4, byte & 0x0f].map(hex_digit));
     }
     out
+}
+
+/// A nibble (`0..16`) as a lowercase hexadecimal digit.
+fn hex_digit(nibble: u8) -> char {
+    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
 
 /// `8-4-4-4-12` hexadecimal digits, any case.

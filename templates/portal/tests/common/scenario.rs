@@ -76,7 +76,7 @@ pub(crate) fn read_json(path: &Path) -> Value {
 pub(crate) fn resolve(scenario: &str, spec: &OpSpec) -> Value {
     let dir = protocol().join("scenarios");
     let file = format!("{}/{}.json", spec.cap.as_str(), spec.op);
-    let mut from = scenario.to_string();
+    let mut from = scenario.to_owned();
     loop {
         let path = dir.join(&from).join(&file);
         if path.is_file() {
@@ -86,7 +86,7 @@ pub(crate) fn resolve(scenario: &str, spec: &OpSpec) -> Value {
         from = meta["base"]
             .as_str()
             .unwrap_or_else(|| panic!("{scenario}: no fixture for {}", spec.id()))
-            .to_string();
+            .to_owned();
     }
 }
 
@@ -230,7 +230,7 @@ impl ScenarioBus {
     ) -> Result<Vec<u8>, KitError> {
         match lock(&self.overrides).get(&spec.id()) {
             Some(Override::Fail(error)) => return Err(error.clone()),
-            Some(Override::Reply(reply)) => return Ok(serde_json::to_vec(reply).unwrap()),
+            Some(Override::Reply(reply)) => return Ok(reply.to_string().into_bytes()),
             None => {}
         }
         let roles = session.and_then(|s| lock(&self.roles).get(s).cloned());
@@ -245,10 +245,11 @@ impl ScenarioBus {
                 ));
             }
             if !allowed(&table, &spec.id(), &roles) {
-                return Ok(serde_json::to_vec(&json!({
+                return Ok(json!({
                     "error": {"code": "forbidden", "message": "the roles do not allow it"}
-                }))
-                .unwrap());
+                })
+                .to_string()
+                .into_bytes());
             }
         }
         let fixture = resolve(&self.scenario, spec);
@@ -275,9 +276,11 @@ impl ScenarioBus {
         let reply = &exchange["reply"];
         let if_rev = request.get("ifRev");
         if if_rev.is_some() && reply.get("value").is_some() && reply.get("rev") == if_rev {
-            return Ok(serde_json::to_vec(&json!({ "rev": if_rev, "notModified": true })).unwrap());
+            return Ok(json!({ "rev": if_rev, "notModified": true })
+                .to_string()
+                .into_bytes());
         }
-        Ok(serde_json::to_vec(reply).unwrap())
+        Ok(reply.to_string().into_bytes())
     }
 
     /// The owner's session of `default` for another user, `u-<handle>`,
@@ -302,10 +305,10 @@ impl Bus for ScenarioBus {
     ) -> Result<Vec<u8>, KitError> {
         let request: Value = serde_json::from_slice(&body).unwrap();
         lock(&self.calls).push(SeenCall {
-            subject: subject.to_string(),
+            subject: subject.to_owned(),
             headers: headers
                 .iter()
-                .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
                 .collect(),
             body: request.clone(),
         });
@@ -352,7 +355,7 @@ impl ScenarioHost {
         Arc::new(Self {
             kit: FakeHost::new().bucket(BUCKET).with_stream(STREAM),
             bus: ScenarioBus {
-                scenario: scenario.to_string(),
+                scenario: scenario.to_owned(),
                 overrides: Mutex::default(),
                 roles: Mutex::default(),
                 calls: Mutex::default(),
@@ -400,8 +403,8 @@ impl ScenarioHost {
     /// The session `handle` has `roles`.
     pub(crate) fn roles(&self, handle: &str, roles: &[&str]) {
         lock(&self.bus.roles).insert(
-            handle.to_string(),
-            roles.iter().map(|r| (*r).to_string()).collect(),
+            handle.to_owned(),
+            roles.iter().map(|r| (*r).to_owned()).collect(),
         );
     }
 
@@ -539,7 +542,7 @@ impl Ambient for ScenarioHost {
     }
 
     fn log(&self, line: &str) {
-        lock(&self.lines).push(line.to_string());
+        lock(&self.lines).push(line.to_owned());
     }
 
     fn pause(&self, _ns: u64) -> impl Future<Output = ()> + Send {

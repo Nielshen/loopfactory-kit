@@ -189,7 +189,7 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
         writes.set(path, { kind: 'delete' });
         outcome('removed', pristine ? undefined : 'protected: removed with the kit, this copy changed it');
       } else {
-        if (c !== original) writes.set(path, { kind: 'write', text: c, executable: false });
+        if (c !== original) writes.set(path, { kind: 'write', text: c });
         if (locked === undefined) outcome('kept', 'not copied from the kit as it was; the kit removed its version');
         else outcome('conflict', 'the kit removed it and this copy changed it: keep it or remove it');
       }

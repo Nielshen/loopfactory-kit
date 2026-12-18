@@ -41,6 +41,7 @@ customer can do.
 bun install
 bun run check   # typecheck, lint, tests, template build
 bun run --cwd templates/portal dev   # the console template on mock data
+(cd templates/wasm-app && cargo test) # the component template, see its README
 ```
 
 ## Licence

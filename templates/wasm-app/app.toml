@@ -1,0 +1,13 @@
+# What the app asks the platform for; everything else is denied.
+# Checked by `bunx lf-manifest check` (@loopfactory/manifest).
+schema = 1
+
+[network]
+public = ["notes.example.com"]
+
+[capabilities]
+keyvalue = { buckets = ["notes"] }       # NOTES_BUCKET in src/app.rs
+
+[[call]]
+app = "greeter"
+subject = "greeter.greet"                # GREETER_SUBJECT in src/app.rs

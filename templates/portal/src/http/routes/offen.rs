@@ -59,6 +59,7 @@ use portal_domain::reason::Reason;
 
 use super::super::error::ApiError;
 use super::super::query;
+use super::chat::PLATFORM_VIEW;
 use super::projects::{link, severity};
 use super::{RouteSpec, allows, answer, checked, failed, join, platform, respond};
 use crate::chat::{Act, ChatError, Jittered, Mention, OffenStore};
@@ -294,10 +295,10 @@ async fn take_back<H: Host + Ambient>(
 
 /// What a request read. A source the session may not read is empty.
 #[derive(Debug, Default)]
-struct Sources {
-    alerts: Option<Alerts>,
-    tasks: Option<Tasks>,
-    mentions: Vec<Mention>,
+pub(super) struct Sources {
+    pub(super) alerts: Option<Alerts>,
+    pub(super) tasks: Option<Tasks>,
+    pub(super) mentions: Vec<Mention>,
 }
 
 /// The read an action needs, by the item's kind.
@@ -315,21 +316,27 @@ async fn read_source<H: Host + Ambient>(platform: &Platform<H>, kind: Kind) -> S
     }
 }
 
-async fn mentions_of<H: Host>(
+/// The organisation's mentions `session` may see: none without
+/// `console.chat.read`, and one in the platform project's channel only
+/// with `console.platform.view`, whoever holds it.
+pub(super) async fn mentions_of<H: Host>(
     store: &OffenStore<H, impl crate::chat::Backoff>,
     session: &Session,
 ) -> Result<Vec<Mention>, ChatError> {
-    if permits(session, CHAT_READ) {
-        store.mentions(&session.organisation.id).await
-    } else {
-        Ok(Vec::new())
+    if !permits(session, CHAT_READ) {
+        return Ok(Vec::new());
     }
+    let mut mentions = store.mentions(&session.organisation.id).await?;
+    if !permits(session, PLATFORM_VIEW) {
+        mentions.retain(|mention| !mention.platform);
+    }
+    Ok(mentions)
 }
 
 /// A source's value; `None` when the session may not read it or the
 /// capability refuses it as `forbidden` (it is the authority). A failure
 /// is the request's.
-fn source<V>(
+pub(super) fn source<V>(
     session: &Session,
     op: &OpSpec,
     read: Result<Read<V>, PlatformError>,
@@ -374,7 +381,7 @@ impl Sources {
     /// A time the projection cannot read breaks the protocol: an alert's
     /// `since` or a task's `due` that is not RFC 3339 fails the request
     /// as a malformed reply, never becomes 1970.
-    fn check_times(&self) -> Result<(), ApiError> {
+    pub(super) fn check_times(&self) -> Result<(), ApiError> {
         let malformed = |op: &OpSpec, what: &str| {
             failed(
                 op,
@@ -400,7 +407,7 @@ impl Sources {
 
     /// The findings of every source, for `viewer`. Each finding's `lead`
     /// is an index into its source's items.
-    fn findings(&self, viewer: &str) -> Vec<Finding> {
+    pub(super) fn findings(&self, viewer: &str) -> Vec<Finding> {
         let alerts: Vec<AlertFact> = self.alerts().iter().map(alert_fact).collect();
         let tasks: Vec<TaskFact> = self.tasks().iter().map(task_fact).collect();
         let mentions: Vec<_> = self.mentions.iter().map(Mention::fact).collect();
@@ -572,11 +579,11 @@ const fn offered(kind: Kind) -> &'static [OffenAction] {
 // Requests and answers
 
 /// Whether the session's permissions name the console action `id`.
-fn permits(session: &Session, id: &str) -> bool {
+pub(super) fn permits(session: &Session, id: &str) -> bool {
     session.permissions.iter().any(|p| p == id)
 }
 
-fn require(session: &Session, id: &'static str) -> Result<(), ApiError> {
+pub(super) fn require(session: &Session, id: &'static str) -> Result<(), ApiError> {
     if permits(session, id) {
         Ok(())
     } else {
@@ -584,14 +591,14 @@ fn require(session: &Session, id: &'static str) -> Result<(), ApiError> {
     }
 }
 
-fn invalid(field: &str, message: &str, cause: &'static str) -> ApiError {
+pub(super) fn invalid(field: &str, message: &str, cause: &'static str) -> ApiError {
     ApiError::new(ErrorCode::Invalid, "invalid request")
         .with_fields(BTreeMap::from([(field.to_owned(), message.to_owned())]))
         .with_cause(cause)
 }
 
 /// The one `Idempotency-Key`, if it is an id token.
-fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
+pub(super) fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
     let bad = || {
         invalid(
             "Idempotency-Key",

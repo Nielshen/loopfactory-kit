@@ -2,13 +2,15 @@
 //!
 //! `GET /api/v1/chat/channels`, `GET …/channels/{id}/messages?after=&limit=`
 //! (or `?before=` for history), `POST …/channels/{id}/messages` with the
-//! client's message id as `Idempotency-Key`, `PUT …/channels/{id}/read`.
+//! client's message id as `Idempotency-Key`, `PUT …/channels/{id}/read`,
+//! and the owner's `GET /api/v1/chat/export?after=` (NDJSON of
+//! [`ChatExportLine`]).
 
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 
 use crate::common::{Actor, Link};
-use crate::ids::{AlertId, ChannelId, MessageId, ProjectId, Seq, Timestamp, UserId};
+use crate::ids::{AlertId, ChannelId, Cursor, MessageId, ProjectId, Seq, Timestamp, UserId};
 use crate::projects::{AlertSeverity, AlertState, DeploymentOutcome};
 use crate::validate::{self, MAX_LIMIT, TEXT_MAX};
 
@@ -164,6 +166,11 @@ pub struct SendMessageRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(custom(validate::optional_message))]
     pub reply_to: Option<MessageId>,
+    /// The users the text mentions, at most 20 ids; each finds the message
+    /// in Offen. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(custom(validate::optional_mentions))]
+    pub mentions: Option<Vec<UserId>>,
 }
 
 /// The body of `PUT …/read`: the last sequence I read. The later
@@ -183,4 +190,55 @@ pub struct ReadCursorRequest {
 pub struct ReadCursor {
     pub channel: ChannelId,
     pub seq: Seq,
+}
+
+/// The query of `GET /api/v1/chat/export`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Validate)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatExportQuery {
+    /// The cursor of the previous page's `next` line; none on the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(custom(validate::cursor))]
+    pub after: Option<Cursor>,
+}
+
+/// One line of the export, which is newline-delimited JSON: the
+/// organisation's messages in the order the stream holds them, then
+/// `next` with the cursor of the following page, or `end` after the last.
+/// A page without its `next` or `end` line was cut off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        clippy::large_enum_variant,
+        reason = "a line is built, written and dropped one at a time; a box would only add an allocation"
+    )
+)]
+pub enum ChatExportLine {
+    /// A message as it was sent: a thread's position and reply count are
+    /// the page's, not the history's, and are not exported.
+    Message {
+        /// Its sequence in the stream, which orders the export.
+        stream_seq: Seq,
+        id: MessageId,
+        channel: ChannelId,
+        author: Actor,
+        at: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<MessageId>,
+        body: MessageBody,
+    },
+    /// A message the stream holds that this build cannot read.
+    Unreadable { stream_seq: Seq },
+    /// More follows: pass `cursor` as `after`.
+    Next { cursor: Cursor },
+    /// Nothing follows.
+    End,
 }

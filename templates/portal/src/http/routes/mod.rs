@@ -22,9 +22,11 @@
 //! 4. answers a type of `crates/api`, never ad-hoc JSON.
 
 pub mod auth;
+pub mod chat;
 pub mod glance;
 pub mod offen;
 pub mod projects;
+pub mod pulse;
 pub mod session;
 
 use std::future::{Future, poll_fn};

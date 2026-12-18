@@ -12,7 +12,9 @@
 //!   answers `forbidden`, as the capability kernel does.
 //! - The wall clock is the catalogue's `FIXTURE_NOW`, until a test moves
 //!   it on.
-//! - The kit's fake holds the chat's bucket and stream.
+//! - The kit's fake holds the chat's bucket and stream. A test may make
+//!   every key-value call yield once before it runs, so that two requests
+//!   joined in one test both read before either writes.
 
 #![allow(dead_code, reason = "each test binary uses only part of it")]
 
@@ -20,7 +22,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
@@ -31,7 +33,7 @@ use portal::Ambient;
 use portal::ambient::NoRandomness;
 use portal::chat::{BUCKET, STREAM};
 use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, FakeStream, block_on};
-use portal::kit::{Bus, Host, KitError};
+use portal::kit::{Bus, Entry, Host, KitError, Kv};
 use portal::platform::wire::{self, OPS, OpSpec};
 use serde_json::{Value, json};
 
@@ -342,6 +344,7 @@ pub(crate) struct ScenarioHost {
     monotonic_ns: Mutex<u64>,
     next_byte: Mutex<u8>,
     lines: Mutex<Vec<String>>,
+    kv_yields: Arc<AtomicBool>,
 }
 
 impl ScenarioHost {
@@ -360,6 +363,7 @@ impl ScenarioHost {
             monotonic_ns: Mutex::new(0),
             next_byte: Mutex::new(0),
             lines: Mutex::default(),
+            kv_yields: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -381,6 +385,11 @@ impl ScenarioHost {
     /// Moves the wall clock on by `ms`.
     pub(crate) fn advance(&self, ms: u64) {
         *lock(&self.now_ms) += ms;
+    }
+
+    /// Every key-value call yields once before it runs, from now on.
+    pub(crate) fn kv_yields(&self) {
+        self.kv_yields.store(true, Ordering::SeqCst);
     }
 
     /// The kit's fake: its bucket and stream, and their calls.
@@ -423,7 +432,7 @@ impl ScenarioHost {
 impl Host for ScenarioHost {
     type Config = FakeConfig;
     type Bus = ScenarioBus;
-    type Kv = FakeKv;
+    type Kv = ScenarioKv;
     type Stream = FakeStream;
 
     fn config(&self) -> &FakeConfig {
@@ -434,12 +443,78 @@ impl Host for ScenarioHost {
         &self.bus
     }
 
-    fn kv(&self, name: &str) -> FakeKv {
-        Host::kv(&self.kit, name)
+    fn kv(&self, name: &str) -> ScenarioKv {
+        ScenarioKv {
+            inner: Host::kv(&self.kit, name),
+            yields: Arc::clone(&self.kv_yields),
+        }
     }
 
     fn stream(&self, name: &str) -> FakeStream {
         Host::stream(&self.kit, name)
+    }
+}
+
+/// The kit's fake bucket, yielding once before each call when the host
+/// says so.
+#[derive(Debug, Clone)]
+pub(crate) struct ScenarioKv {
+    inner: FakeKv,
+    yields: Arc<AtomicBool>,
+}
+
+impl ScenarioKv {
+    async fn turn(&self) {
+        if !self.yields.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut yielded = false;
+        poll_fn(|_| {
+            if yielded {
+                Poll::Ready(())
+            } else {
+                yielded = true;
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+impl Kv for ScenarioKv {
+    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, KitError> {
+        self.turn().await;
+        self.inner.get(key).await
+    }
+
+    async fn get_revision(&self, key: &str) -> Result<Option<Entry>, KitError> {
+        self.turn().await;
+        self.inner.get_revision(key).await
+    }
+
+    async fn put(&self, key: &str, value: Vec<u8>) -> Result<(), KitError> {
+        self.turn().await;
+        self.inner.put(key, value).await
+    }
+
+    async fn create(&self, key: &str, value: Vec<u8>) -> Result<u64, KitError> {
+        self.turn().await;
+        self.inner.create(key, value).await
+    }
+
+    async fn update(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        expected_revision: u64,
+    ) -> Result<u64, KitError> {
+        self.turn().await;
+        self.inner.update(key, value, expected_revision).await
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), KitError> {
+        self.turn().await;
+        self.inner.delete(key).await
     }
 }
 

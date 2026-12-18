@@ -30,6 +30,13 @@
         "@electric-sql/pglite": "0.6.3",
       },
     },
+    "packages/kit-update": {
+      "name": "@loopfactory/kit-update",
+      "version": "0.0.0",
+      "bin": {
+        "lf-kit": "./src/cli.ts",
+      },
+    },
     "packages/manifest": {
       "name": "@loopfactory/manifest",
       "version": "0.0.0",
@@ -194,6 +201,8 @@
     "@loopfactory/constructs": ["@loopfactory/constructs@workspace:packages/constructs"],
 
     "@loopfactory/files": ["@loopfactory/files@workspace:packages/files"],
+
+    "@loopfactory/kit-update": ["@loopfactory/kit-update@workspace:packages/kit-update"],
 
     "@loopfactory/manifest": ["@loopfactory/manifest@workspace:packages/manifest"],
 

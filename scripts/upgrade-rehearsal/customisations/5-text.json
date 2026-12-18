@@ -1,0 +1,10 @@
+{
+  "description": "A changed text in the catalogue.",
+  "edits": [
+    {
+      "file": "web/src/text/de.ts",
+      "find": "    expiredTitle: 'Sitzung abgelaufen',\n",
+      "replace": "    expiredTitle: 'Ihre Sitzung ist abgelaufen',\n"
+    }
+  ]
+}

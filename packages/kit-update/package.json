@@ -1,0 +1,24 @@
+{
+  "name": "@loopfactory/kit-update",
+  "version": "0.0.0",
+  "description": "lf-kit update and verify: a copy of a kit template brought to a newer template version with a three-way merge, and its protected core checked against kit.lock.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/kit-update"
+  },
+  "type": "module",
+  "bin": {
+    "lf-kit": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/update.ts",
+    "./lock": "./src/lock.ts",
+    "./verify": "./src/verify.ts"
+  },
+  "files": [
+    "src",
+    "!src/*.test.ts"
+  ]
+}

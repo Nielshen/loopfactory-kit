@@ -12,7 +12,7 @@
 //! | [`log`] | the one log function: a JSON line per request |
 //! | [`kit`] | the kit's traits (`Config`, `Bus`, `Kv`, `Stream`, `Host`) in the `Send` shape, and their fakes; a copy of `templates/wasm-app`'s kit, whose `kit::http` the portal does not use |
 //! | [`platform`] | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: wire types, nested timeouts, one error mapping |
-//! | [`chat`] | the interim chat store on `kit::Stream` and `kit::Kv`: the stream `chat`, the bucket `chat-state` |
+//! | [`chat`] | the interim chat store on `kit::Stream` and `kit::Kv`: the stream `chat`, the bucket `chat-state`; the Offen store of actions and mentions in the same bucket |
 //! | [`ambient`] | what a request uses from its host beside the kit: clocks, secure randomness, the log sink |
 //! | [`assets`] | `web/dist`, embedded by `build.rs` |
 //! | `crates/api` | the wire types (`portal_api`) |
@@ -21,6 +21,7 @@
 //! | Route | What |
 //! |---|---|
 //! | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `…/monitoring`, `…/deployments` | the console's read routes on the platform capabilities ([`http::routes`]) |
+//! | `GET /api/v1/offen`, `POST …/offen/{id}/actions`, `DELETE …/offen/{id}/actions/{actionId}` | Offen: the items that need the user, ✓, Ignorieren and Rückgängig ([`http::routes::offen`]) |
 //! | any other `/api`, `/api/*` | a JSON 404 or 405 |
 //! | all of `/api` | same origin only ([`http::csrf`]) |
 //! | `/auth/login`, `/auth/callback`, `/auth/logout` | sign-in and sign-out through `identity` ([`http::routes::auth`]) |

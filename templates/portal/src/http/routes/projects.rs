@@ -313,7 +313,7 @@ fn version(value: delivery::Version) -> api::Version {
     }
 }
 
-fn link(value: wire::Link) -> api::Link {
+pub(super) fn link(value: wire::Link) -> api::Link {
     api::Link {
         label: value.label,
         url: value.url,

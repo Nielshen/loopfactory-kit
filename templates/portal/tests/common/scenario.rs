@@ -10,7 +10,9 @@
 //!   may give handles roles: such a session gets `permissionsFor(roles)`
 //!   of `permissions.v1.json`, and an op the table refuses its roles
 //!   answers `forbidden`, as the capability kernel does.
-//! - The wall clock is the catalogue's `FIXTURE_NOW`.
+//! - The wall clock is the catalogue's `FIXTURE_NOW`, until a test moves
+//!   it on.
+//! - The kit's fake holds the chat's bucket and stream.
 
 #![allow(dead_code, reason = "each test binary uses only part of it")]
 
@@ -27,6 +29,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request};
 use portal::Ambient;
 use portal::ambient::NoRandomness;
+use portal::chat::{BUCKET, STREAM};
 use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, FakeStream, block_on};
 use portal::kit::{Bus, Host, KitError};
 use portal::platform::wire::{self, OPS, OpSpec};
@@ -335,6 +338,7 @@ impl Bus for ScenarioBus {
 pub(crate) struct ScenarioHost {
     kit: FakeHost,
     bus: ScenarioBus,
+    now_ms: Mutex<u64>,
     monotonic_ns: Mutex<u64>,
     next_byte: Mutex<u8>,
     lines: Mutex<Vec<String>>,
@@ -343,7 +347,7 @@ pub(crate) struct ScenarioHost {
 impl ScenarioHost {
     pub(crate) fn new(scenario: &str) -> Arc<Self> {
         Arc::new(Self {
-            kit: FakeHost::new(),
+            kit: FakeHost::new().bucket(BUCKET).with_stream(STREAM),
             bus: ScenarioBus {
                 scenario: scenario.to_string(),
                 overrides: Mutex::default(),
@@ -352,6 +356,7 @@ impl ScenarioHost {
                 in_flight: AtomicUsize::new(0),
                 most_in_flight: AtomicUsize::new(0),
             },
+            now_ms: Mutex::new(FIXTURE_NOW_MS),
             monotonic_ns: Mutex::new(0),
             next_byte: Mutex::new(0),
             lines: Mutex::default(),
@@ -366,6 +371,21 @@ impl ScenarioHost {
     /// `op` fails on the bus with `error` from now on.
     pub(crate) fn fail(&self, op: &OpSpec, error: KitError) {
         lock(&self.bus.overrides).insert(op.id(), Override::Fail(error));
+    }
+
+    /// `op` answers from the scenario again.
+    pub(crate) fn restore(&self, op: &OpSpec) {
+        lock(&self.bus.overrides).remove(&op.id());
+    }
+
+    /// Moves the wall clock on by `ms`.
+    pub(crate) fn advance(&self, ms: u64) {
+        *lock(&self.now_ms) += ms;
+    }
+
+    /// The kit's fake: its bucket and stream, and their calls.
+    pub(crate) fn kit(&self) -> &FakeHost {
+        &self.kit
     }
 
     /// The session `handle` has `roles`.
@@ -425,7 +445,7 @@ impl Host for ScenarioHost {
 
 impl Ambient for ScenarioHost {
     fn now_unix_ms(&self) -> u64 {
-        FIXTURE_NOW_MS
+        *lock(&self.now_ms)
     }
 
     fn monotonic_ns(&self) -> u64 {
@@ -483,6 +503,36 @@ pub(crate) fn send_on(host: &Arc<ScenarioHost>, request: Request<Body>) -> Answe
             body,
         }
     })
+}
+
+/// A write from the console's own page, signed in as `session` when
+/// given: `method path` with the CSRF header, a JSON body type, `body`, and
+/// `Idempotency-Key: key` when given.
+pub(crate) fn write_as(
+    method: Method,
+    session: Option<&str>,
+    path: &str,
+    key: Option<&str>,
+    body: &Value,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("sec-fetch-site", "same-origin")
+        .header("x-lf-csrf", "1")
+        .header("content-type", "application/json");
+    if let Some(handle) = session {
+        builder = builder.header("cookie", format!("__Host-lf_session={handle}"));
+    }
+    if let Some(key) = key {
+        builder = builder.header("idempotency-key", key);
+    }
+    let body = if body.is_null() {
+        Body::empty()
+    } else {
+        Body::from(serde_json::to_vec(body).unwrap())
+    };
+    builder.body(body).unwrap()
 }
 
 /// `GET path` as the default scenario's owner.

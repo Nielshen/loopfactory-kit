@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureCopy, fixtureKit } from './fixture.ts';
 import type { FixtureKit } from './fixture.ts';
@@ -35,6 +35,12 @@ test('a file added inside a protected directory fails', async () => {
   const dir = await copy();
   await writeFile(join(dir, 'core/backdoor.txt'), 'let me in\n');
   expect(await verifyCopy(dir)).toEqual({ ok: false, problems: ['core/backdoor.txt: added inside the protected core'], checked: 2 });
+});
+
+test('a symbolic link added inside a protected directory fails', async () => {
+  const dir = await copy();
+  await symlink('../settings.txt', join(dir, 'core/linked.txt'));
+  expect(await verifyCopy(dir)).toMatchObject({ ok: false, problems: ['core/linked.txt: not a regular file, inside the protected core'] });
 });
 
 test('a removed protected file fails', async () => {

@@ -305,9 +305,11 @@ export async function readSnapshot(
   const codemods = new Map<string, Codemod>();
   for (const [offset, entry] of mods.entries()) {
     const name = entry.path.slice('codemods/'.length);
-    if (!name.startsWith(`${template}-`)) continue;
+    // `<template>-<version>-…`: a template whose name extends this one's (`portal-admin`) is not this one's.
+    if (!name.startsWith(`${template}-`) || !/^\d/u.test(name.slice(template.length + 1))) continue;
     const blob = blobs[ours.length + offset];
     const parsed = parseCodemod(name, blob === undefined ? '' : new TextDecoder().decode(blob), template);
+    if (parsed === undefined) continue;
     if (typeof parsed === 'string') return parsed;
     codemods.set(name, parsed);
   }
@@ -318,8 +320,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A template codemod's JSON, or a string that says what is wrong with it. */
-export function parseCodemod(name: string, text: string, template: string): Codemod | string {
+/** A template codemod's JSON, undefined when it is another template's, or a string that says what is wrong with it. */
+export function parseCodemod(name: string, text: string, template: string): Codemod | string | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -328,7 +330,8 @@ export function parseCodemod(name: string, text: string, template: string): Code
   }
   const bad = (what: string) => `codemods/${name}: ${what}`;
   if (!isRecord(value)) return bad('not an object');
-  if (value.template !== template) return bad(`template is not ${template}`);
+  if (typeof value.template !== 'string') return bad('template is not a string');
+  if (value.template !== template) return undefined;
   if (typeof value.version !== 'string') return bad('version is not a string');
   const renames = value.renames ?? [];
   const replacements = value.replacements ?? [];

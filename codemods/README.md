@@ -16,7 +16,8 @@ same pull request, so `lf-kit update` carries a copy's changes to the new
 path. A template codemod is data, never code: `lf-kit` runs nothing from
 the kit.
 
-`<template>-<version>-<what>.json`, for example
+`<template>-<version>-<what>.json`, the version starting with a digit,
+for example
 `portal-0.3.0-api-client.json`:
 
 ```json
@@ -36,9 +37,12 @@ the kit.
   listed directories before the merge, such as an import of the moved
   file in a screen the customer added.
 - `lf-kit update` applies the codemods the new version's kit has and the
-  locked version's kit does not have, in file name order. A codemod stays
-  in the folder after its release, so an older copy still gets it. A file
-  moved twice (`a` to `b`, then `b` to `c`) needs one update per release.
+  locked version's kit does not have, in version order. A codemod stays
+  in the folder after its release, so an older copy still gets it. An
+  update that spans several releases applies all of their codemods, in
+  version order, and each rename must still hold between the two versions
+  the update spans: a file moved twice (`a` to `b`, then `b` to `c`), or
+  moved and then removed, needs one update per release.
 - Paths are relative to the template and stay inside the copy; no `..`, no
   absolute path.
 - The unit tests of `packages/kit-update` hold a codemod of this kind

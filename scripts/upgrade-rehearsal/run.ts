@@ -146,6 +146,9 @@ async function main(args: readonly string[]): Promise<number> {
   for (const problem of problems) console.error(`rehearsal: ${problem}`);
   if (problems.length > 0) {
     console.error('rehearsal: failed: this template change would hurt a customised copy');
+    console.error(
+      'rehearsal: a change that must touch a line a customer typically edits (or its neighbour) ships a template codemod (codemods/README.md); only a customisation that no longer fits the previous release is moved in customisations/',
+    );
     return 1;
   }
   console.log('rehearsal: no conflict, every customisation kept, lf-kit verify green');

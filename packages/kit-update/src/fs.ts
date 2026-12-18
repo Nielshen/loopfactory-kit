@@ -48,8 +48,12 @@ export async function readCopyFile(root: string, path: string): Promise<string |
 /** Directories a walk of the copy never enters: installs, build output and git's own. */
 const SKIPPED = new Set(['.git', 'node_modules', 'target', 'dist', 'dist-demo', 'artifacts']);
 
-/** The regular files below `dir` of the copy, as copy-relative paths; symbolic links are left out. */
-export async function walkCopy(root: string, dir: string): Promise<string[]> {
+/**
+ * The regular files below `dir` of the copy, as copy-relative paths.
+ * Symbolic links and other entries are left out, and listed in `others`
+ * when the caller passes it.
+ */
+export async function walkCopy(root: string, dir: string, others?: string[]): Promise<string[]> {
   const start = await inside(root, dir, 'directory');
   if ((await lstat(start).catch(() => undefined)) === undefined) return [];
   const found: string[] = [];
@@ -58,6 +62,7 @@ export async function walkCopy(root: string, dir: string): Promise<string[]> {
       const path = `${rel}/${entry.name}`;
       if (entry.isDirectory() && !SKIPPED.has(entry.name)) await visit(path);
       else if (entry.isFile()) found.push(path);
+      else if (!entry.isDirectory()) others?.push(path);
     }
   };
   await visit(dir);

@@ -205,14 +205,24 @@ export function sha256(data: string | Uint8Array): string {
 }
 
 /**
+ * How a copy was renamed: `one-pass`, or `two-pass` as the harness's
+ * `new-app` (loopfactory-agents `src/kit-template.ts`, `renamed`) does
+ * today, which renames a template name without a hyphen twice (`portal`
+ * to `acme-portal` gives `acme-acme_portal`). `lf-kit update` rebuilds its
+ * merge base the way the copy was made.
+ */
+export type RenameStyle = 'one-pass' | 'two-pass';
+
+/**
  * `text` with the template's app name replaced by the copy's, in its
  * kebab and snake forms, as the harness's `new-app` renames a copy. One
  * pass, so a name that contains the template's (`portal` to
- * `acme-portal`) is not renamed twice, as the harness's two passes do.
+ * `acme-portal`) is not renamed twice; `two-pass` is the harness's way.
  */
-export function renamed(text: string, from: string, app: string): string {
+export function renamed(text: string, from: string, app: string, style: RenameStyle = 'one-pass'): string {
   if (from === app) return text;
   const snake = from.replaceAll('-', '_');
+  if (style === 'two-pass') return text.replaceAll(from, app).replaceAll(snake, app.replaceAll('-', '_'));
   // A name without a hyphen has one form; the kebab one wins, as the harness's first pass.
   const forms = new Map([
     [snake, app.replaceAll('-', '_')],

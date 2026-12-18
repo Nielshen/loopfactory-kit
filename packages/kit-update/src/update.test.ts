@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixtureCopy, fixtureKit, git } from './fixture.ts';
 import type { FixtureKit } from './fixture.ts';
 import { parseLock, sha256 } from './lock.ts';
 import { localRepo, readSnapshot } from './source.ts';
-import { updateCopy } from './update.ts';
+import { createCopy, updateCopy } from './update.ts';
 import type { UpdateResult } from './update.ts';
 import { verifyCopy } from './verify.ts';
 
@@ -145,6 +145,29 @@ test('a copy renamed by new-app is merged under its own name, and the lock keeps
   expect(result.lock.app).toBe('acme');
 });
 
+test("a copy the harness renamed in two passes is updated the same way", async () => {
+  // new-app renames `demo` to `acme-demo`, then its snake pass `demo` again: `acme-acme_demo`.
+  const parent = await mkdtemp(join(tmpdir(), 'lf-kit-test-copy-'));
+  cleanups.push(() => rm(parent, { recursive: true, force: true }));
+  const dir = join(parent, 'copy');
+  await createCopy({ dir, snapshot: kit.base, app: 'acme-demo', style: 'two-pass' });
+  expect(await read(dir, 'settings.txt')).toBe('colour = blue\nsize = 10\nname = acme-acme_demo\n');
+  await writeFile(join(dir, 'README.md'), (await read(dir, 'README.md')).replace('app.', 'app, made ours.'));
+  const result = await update(dir);
+  expect(result.conflicts).toEqual([]);
+  expect(result.notes).toContain("the copy was renamed as the harness's new-app renames (two passes); the update renames the same way");
+  expect(await read(dir, 'settings.txt')).toBe('colour = green\nsize = 10\nname = acme-acme_demo\n');
+  expect(await read(dir, 'README.md')).toBe('# acme-acme_demo\n\nThe acme-acme_demo app, made ours.\n\nVersion two of the kit.\n');
+});
+
+test("the copy's own executable bit stays when the kit did not change the file's mode", async () => {
+  const dir = await copy();
+  await writeFile(join(dir, 'README.md'), '# demo\n\nThe demo app, made ours.\n\nVersion one of the kit.\n');
+  await chmod(join(dir, 'README.md'), 0o755);
+  await update(dir);
+  expect((await stat(join(dir, 'README.md'))).mode & 0o111).not.toBe(0);
+});
+
 test('a wrong app name is refused before anything is written', async () => {
   const dir = await copy('acme');
   const lockBefore = await read(dir, 'kit.lock');
@@ -234,6 +257,25 @@ test('a codemod whose rename does not match the two versions is refused', async 
   });
   const result = await updateCopy({ dir, base: kit.base, next: { ...kit.update, codemods }, env: process.env });
   expect(result).toMatch(/^codemods\/demo-0\.2\.0-bad\.json: README\.md to src\/added\.txt is not a rename/);
+});
+
+test("a codemod of a template whose name extends this one's, or of another template, is skipped", () => {
+  expect(kit.update.codemods.has('demo-admin-0.2.0-elsewhere.json')).toBe(false);
+  expect(kit.update.codemods.has('demo-0.2.0-misfiled.json')).toBe(false);
+});
+
+test('two codemods that move files to one path are refused', async () => {
+  const dir = await copy();
+  const codemods = new Map(kit.update.codemods);
+  codemods.set('demo-0.2.0-twice.json', {
+    name: 'demo-0.2.0-twice.json',
+    template: 'demo',
+    version: '0.2.0',
+    renames: [{ from: 'legacy.txt', to: 'src/parts.txt' }],
+    replacements: [],
+  });
+  const result = await updateCopy({ dir, base: kit.base, next: { ...kit.update, codemods }, env: process.env });
+  expect(result).toMatch(/^codemods\/demo-0\.2\.0-twice\.json: legacy\.txt to src\/parts\.txt is not a rename/);
 });
 
 test('the snapshot reads kit.lock.template, PROTECTED and only its own codemods', () => {

@@ -32,7 +32,7 @@ import {
   renamed,
   sha256,
 } from './lock.ts';
-import type { KitLock } from './lock.ts';
+import type { KitLock, RenameStyle } from './lock.ts';
 import { fetchKit, gitEnv, localRepo, readSnapshot, run } from './source.ts';
 import type { Codemod, GitRepo, Snapshot } from './source.ts';
 
@@ -66,7 +66,8 @@ export interface UpdateResult {
   readonly notes: readonly string[];
 }
 
-type Write = { readonly kind: 'write'; readonly text: string; readonly executable: boolean } | { readonly kind: 'delete' };
+/** `executable` undefined: the file keeps the mode it has. */
+type Write = { readonly kind: 'write'; readonly text: string; readonly executable?: boolean } | { readonly kind: 'delete' };
 
 /** The copy in `dir` brought from its locked commit (`base`) to `next`; a string says why not, and then nothing was written. */
 export async function updateCopy(request: {
@@ -95,20 +96,30 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
   if (next.meta.template !== lock.template) return `the new version is of ${next.meta.template}, not ${lock.template}`;
   const app = request.app ?? lock.app ?? lock.template;
   if (!isName(app)) return `${app} is not a kebab-case app name`;
-  const own = (text: string) => renamed(text, lock.template, app);
   const notes: string[] = [];
 
   // The base must give the files the lock lists, or the app name or the commit is wrong.
+  // The copy was renamed in one pass, or in the harness's two.
   const comparable = Object.keys(lock.files).filter((path) => base.files.has(path));
-  const matching = comparable.filter((path) => sha256(own(base.files.get(path)?.text ?? '')) === lock.files[path]);
-  // The files that hold the template's name tell whether the app name is right.
   const snake = lock.template.replaceAll('-', '_');
   const named = comparable.filter((path) => {
     const text = base.files.get(path)?.text ?? '';
     return text.includes(lock.template) || text.includes(snake);
   });
-  if (matching.length === 0 || (named.length > 0 && !named.some((path) => matching.includes(path))))
+  const fits = (style: RenameStyle) => {
+    const matching = comparable.filter(
+      (path) => sha256(renamed(base.files.get(path)?.text ?? '', lock.template, app, style)) === lock.files[path],
+    );
+    const ok = matching.length > 0 && (named.length === 0 || named.some((path) => matching.includes(path)));
+    return ok ? matching : undefined;
+  };
+  const oneMatch = fits('one-pass');
+  const style: RenameStyle = oneMatch === undefined && fits('two-pass') !== undefined ? 'two-pass' : 'one-pass';
+  const matching = oneMatch ?? fits('two-pass');
+  if (matching === undefined)
     return `the template at ${lock.commit} with the app name ${app} gives none of the files ${LOCK_FILE} lists; is the app name right (--app)?`;
+  if (style === 'two-pass') notes.push(`the copy was renamed as the harness's new-app renames (two passes); the update renames the same way`);
+  const own = (text: string) => renamed(text, lock.template, app, style);
   if (matching.length < comparable.length)
     notes.push(
       `${comparable.length - matching.length} of ${comparable.length} locked files differ from the template at the locked commit (formatted after the copy?); their hash in ${LOCK_FILE} counts as unchanged`,
@@ -117,11 +128,18 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
   // The codemods the new version brings: in its kit, not in the base's.
   const codemods = [...next.codemods.values()]
     .filter((codemod) => !base.codemods.has(codemod.name))
-    .toSorted((a, b) => (a.name < b.name ? -1 : 1));
+    .toSorted((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true }) || (a.name < b.name ? -1 : 1));
   const moves = new Map<string, string>();
   for (const codemod of codemods) {
     for (const { from, to } of codemod.renames) {
-      if (!base.files.has(from) || next.files.has(from) || !next.files.has(to) || base.files.has(to))
+      if (
+        !base.files.has(from) ||
+        next.files.has(from) ||
+        !next.files.has(to) ||
+        base.files.has(to) ||
+        moves.has(to) ||
+        [...moves.values()].includes(from)
+      )
         return `codemods/${codemod.name}: ${from} to ${to} is not a rename between ${base.commit} and ${next.commit}`;
       moves.set(to, from);
     }
@@ -152,8 +170,10 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
     const executable = nextFile?.executable ?? false;
     const shielded = isProtected(path, next.protected) || (nextFile === undefined && isProtected(from, base.protected));
     const outcome = (action: Action, note?: string) => outcomes.push({ path, action, ...(note === undefined ? {} : { note }) });
+    // The template's mode when the file is new here or the kit changed its mode; else the copy's own.
+    const modeChanged = from !== path || original === undefined || baseFile?.executable !== nextFile?.executable;
     const write = (text: string) => {
-      writes.set(path, { kind: 'write', text, executable });
+      writes.set(path, { kind: 'write', text, ...(modeChanged ? { executable } : {}) });
       if (from !== path) writes.set(from, { kind: 'delete' });
     };
     if (from !== path && (await readCopyFile(root, path)) !== undefined) {
@@ -168,8 +188,11 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
       if (pristine || shielded) {
         writes.set(path, { kind: 'delete' });
         outcome('removed', pristine ? undefined : 'protected: removed with the kit, this copy changed it');
-      } else if (locked === undefined) outcome('kept', 'not copied from the kit as it was; the kit removed its version');
-      else outcome('conflict', 'the kit removed it and this copy changed it: keep it or remove it');
+      } else {
+        if (c !== original) writes.set(path, { kind: 'write', text: c, executable: false });
+        if (locked === undefined) outcome('kept', 'not copied from the kit as it was; the kit removed its version');
+        else outcome('conflict', 'the kit removed it and this copy changed it: keep it or remove it');
+      }
       continue;
     }
     if (c === undefined) {
@@ -198,6 +221,7 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
       outcome('updated', from === path ? undefined : `moved from ${from}`);
     } else if (t === b && from === path) {
       if (c !== original) write(c);
+      else if (baseFile?.executable !== nextFile?.executable) writes.set(path, { kind: 'write', text: c, executable });
       outcome('kept');
     } else {
       const merged = await mergeFile({ ours: c, base: b ?? '', theirs: t, labels, env: request.env });
@@ -214,8 +238,8 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
   }
   // The codemods' rewrites of the copy's own files.
   for (const [path, text] of ours) {
-    if (!writes.has(path) && !base.files.has(path) && !next.files.has(path)) {
-      writes.set(path, { kind: 'write', text, executable: false });
+    if (!writes.has(path) && !paths.has(path) && !moved.has(path)) {
+      writes.set(path, { kind: 'write', text });
       outcomes.push({ path, action: 'merged', note: 'rewritten by a codemod' });
     }
   }
@@ -253,7 +277,7 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
     }
     await mkdirInside(root, dirname(path));
     await writeFile(target, change.text);
-    if (base.files.has(path) || next.files.has(path)) await chmod(target, change.executable ? 0o755 : 0o644);
+    if (change.executable !== undefined) await chmod(target, change.executable ? 0o755 : 0o644);
   }
   await writeFile(targets.get(LOCK_FILE) ?? '', formatLock(nextLock));
   const conflicts = outcomes.filter((o) => o.action === 'conflict').map((o) => o.path);
@@ -339,6 +363,8 @@ export async function createCopy(request: {
   readonly dir: string;
   readonly snapshot: Snapshot;
   readonly app?: string;
+  /** The tests make a copy as the harness renames one. */
+  readonly style?: RenameStyle;
 }): Promise<KitLock> {
   const { snapshot } = request;
   const app = request.app ?? snapshot.meta.template;
@@ -348,7 +374,7 @@ export async function createCopy(request: {
   const files: Record<string, string> = {};
   const executable: string[] = [];
   for (const [path, file] of snapshot.files) {
-    const text = renamed(file.text, snapshot.meta.template, app);
+    const text = renamed(file.text, snapshot.meta.template, app, request.style);
     const target = await inside(root, path);
     await mkdirInside(root, dirname(path));
     await writeFile(target, text, { mode: file.executable ? 0o755 : 0o644 });

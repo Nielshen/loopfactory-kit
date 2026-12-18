@@ -56,8 +56,10 @@ async function verifyIn(root: string): Promise<VerifyResult | string> {
     const under = Object.keys(lock.files).filter((path) => path.startsWith(entry));
     if (under.length === 0) problems.push(`${entry}: protected, but ${LOCK_FILE} lists no file in it`);
     for (const path of under) files.add(path);
-    for (const path of await walkCopy(root, entry.slice(0, -1)))
+    const others: string[] = [];
+    for (const path of await walkCopy(root, entry.slice(0, -1), others))
       if (lock.files[path] === undefined) problems.push(`${path}: added inside the protected core`);
+    for (const path of others) problems.push(`${path}: not a regular file, inside the protected core`);
   }
   for (const path of [...files].toSorted()) {
     if (path === PROTECTED_FILE) continue;

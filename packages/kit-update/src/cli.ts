@@ -8,7 +8,8 @@
  * `update` takes the template at the commit, which must be the kit's
  * version `--to`, from GitHub, or from a local clone of the kit with
  * `--kit`. It exits 0 when every file merged cleanly, 1 when conflicts are
- * left marked, 2 when it changed nothing. `verify` exits 0 when the
+ * left marked, 2 when it could not update (a wrong call, a bad lock, a
+ * refused fetch or path; nothing written). `verify` exits 0 when the
  * protected core is the kit's, 1 when it is not, 2 when it cannot tell.
  */
 import { runUpdate } from './update.ts';

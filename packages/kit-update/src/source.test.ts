@@ -55,9 +55,7 @@ test('a codemod is data: renames and replacements inside the copy only', () => {
   expect(
     parseCodemod('demo-1-x.json', '{"template":"demo","version":"1","replacements":[{"in":["/etc"],"from":"a","to":"b"}]}', 'demo'),
   ).toBe('codemods/demo-1-x.json: a replacement names a directory outside the copy');
-  expect(parseCodemod('demo-1-x.json', '{"template":"other","version":"1"}', 'demo')).toBe(
-    'codemods/demo-1-x.json: template is not demo',
-  );
+  expect(parseCodemod('demo-1-x.json', '{"template":"other","version":"1"}', 'demo')).toBeUndefined();
   expect(parseCodemod('demo-1-x.json', '{"template":"demo","version":"1"}', 'demo')).toEqual({
     name: 'demo-1-x.json',
     template: 'demo',

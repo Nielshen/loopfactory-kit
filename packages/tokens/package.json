@@ -11,11 +11,14 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./contrast": "./src/contrast.ts",
     "./tokens.css": "./tokens.css",
     "./tokens.json": "./tokens.json"
   },
   "files": [
     "src/index.ts",
+    "src/contrast.ts",
+    "src/render.ts",
     "tokens.css",
     "tokens.json"
   ]

@@ -52,7 +52,7 @@ Where a row offers two crates, an app picks one and stays with it.
 |---|---|---|
 | WASI async runtime, HTTP server and client | `wstd` | instead of tokio's net and hyper |
 | WIT bindings, async host interfaces | `wit-bindgen`, `futures` | `wit-bindgen` `=0.60.0` with `async-spawn`; `futures` 0.3.34 comes with that feature. See [the amendment](#amendment-2026-12-18-wit-bindgen-and-futures) |
-| HTTP routing | `axum`, `tower-service`, `wstd-axum` | `axum` without default features. The component keeps `wit-bindgen`'s P3 export and calls the `Router` through `tower-service`'s `Service` trait. `wstd-axum` is not usable with the P3 template at `wit-bindgen` 0.60: a handler under it cannot await a `wit-bindgen` async import. See [the amendment](#amendment-2026-12-18-tower-service) |
+| HTTP routing | `axum`, `tower-service`, `wstd-axum` | `axum` without default features, with `matched-path` only. The component keeps `wit-bindgen`'s P3 export and calls the `Router` through `tower-service`'s `Service` trait. `wstd-axum` is not usable with the P3 template at `wit-bindgen` 0.60: a handler under it cannot await a `wit-bindgen` async import. See [the amendment](#amendment-2026-12-18-tower-service) |
 | Outgoing HTTP | `kit::http` on `wasi:http` | instead of `reqwest` |
 | Database | `kit::db`, with `sea-query` and `postgres-types` | instead of `sqlx`, `tokio-postgres` |
 | Key-value | `kit::kv` | on NATS key-value |
@@ -72,8 +72,8 @@ Where a row offers two crates, an app picks one and stays with it.
 | Time | `time`, `chrono` | |
 | IDs, randomness | `uuid`, `rand`, `getrandom` | `uuid` with `v4`, `v7` |
 | Regular expressions | `regex` | |
-| Property tests, tests only | `proptest` | `=1.12.0`, a dev-dependency, never in a component; without default features, `std` only. See [the amendment](#amendment-2026-12-18-proptest) |
-| Snapshot tests, tests only | `insta` | `=1.49.0`, a dev-dependency, never in a component; without default features, `json` only. See [the amendment](#amendment-2026-12-18-insta) |
+| Property tests, tests only | `proptest` | `=1.12.0`, a dev-dependency only (`use = "dev"`), never in a component; without default features, `std` only. See [the amendment](#amendment-2026-12-18-proptest) |
+| Snapshot tests, tests only | `insta` | `=1.49.0`, a dev-dependency only (`use = "dev"`), never in a component; without default features and with no feature. See [the amendment](#amendment-2026-12-18-insta) |
 | Images | `image` | heavy work goes to the platform's `media` capability |
 | Compression | `flate2`, `ruzstd`, `zstd`, `lz4_flex` | |
 | Archives | `zip` | |
@@ -100,8 +100,8 @@ system, processes):
 - `async-nats`, `tokio-tungstenite`, `redis`: use `kit::bus` and
   `kit::kv`.
 - the `tonic` transport: use `connectrpc`.
-- `axum` with default features: they pull in `hyper` and `tokio`'s
-  network.
+- `axum` with default features, and its features `http1`, `http2`,
+  `ws` and `tokio`: they pull in `hyper` and `tokio`'s network.
 - `tokio`'s features `fs`, `net`, `process`, `signal`,
   `rt-multi-thread`.
 
@@ -171,8 +171,9 @@ the shape. A snapshot test compares an answer, a header set or generated
 text with a file committed beside the test (`tests/snapshots/`), so a
 change shows in the pull request's diff. Added:
 
-- `insta` `=1.49.0`, without default features, with `json` only: no
-  terminal colours and no `cargo-insta`. Under `CI=true` a changed
+- `insta` `=1.49.0`, without default features and with no feature: no
+  terminal colours and no `cargo-insta`. (It came with `json`, which no
+  test used; the K10 review dropped it.) Under `CI=true` a changed
   snapshot fails and nothing is written; a change is accepted with
   `INSTA_UPDATE=always` and reviewed in the diff. A dev-dependency of a
   template's tests, never a dependency of a component.

@@ -4,12 +4,6 @@
 //! environment, intent), the check is the protocol's, so that a value the
 //! portal accepts is one the capability accepts.
 
-#![expect(
-    clippy::ref_option,
-    clippy::trivially_copy_pass_by_ref,
-    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
-)]
-
 use std::collections::BTreeMap;
 
 use garde::Error;
@@ -40,6 +34,11 @@ const PARAM_NAME_MAX: usize = 64;
 const PARAM_VALUE_MAX: usize = 1000;
 
 /// An opaque cursor: 1 to 512 visible ASCII characters.
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
 pub(crate) fn cursor(value: &Option<Cursor>, _: &()) -> garde::Result {
     let Some(value) = value else { return Ok(()) };
     let value = value.as_str();
@@ -60,6 +59,10 @@ pub fn is_cursor(value: &str) -> bool {
 
 /// A sequence: decimal digits without a leading zero, at most `u64::MAX`
 /// (a stream sequence).
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
 pub(crate) fn seq(value: &Seq, _: &()) -> garde::Result {
     let value = value.as_str();
     let digits = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
@@ -71,11 +74,20 @@ pub(crate) fn seq(value: &Seq, _: &()) -> garde::Result {
 }
 
 /// [`seq`], when present.
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
 pub(crate) fn optional_seq(value: &Option<Seq>, ctx: &()) -> garde::Result {
     value.as_ref().map_or(Ok(()), |value| seq(value, ctx))
 }
 
 /// An id token: 1 to 128 of `A-Z a-z 0-9 . _ : -`.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
 pub(crate) fn id(value: &str, _: &()) -> garde::Result {
     let allowed =
         |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-');
@@ -94,6 +106,11 @@ pub fn is_id(value: &str) -> bool {
 }
 
 /// [`id`] for a message, when present.
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
 pub(crate) fn optional_message(value: &Option<MessageId>, ctx: &()) -> garde::Result {
     value
         .as_ref()
@@ -101,6 +118,11 @@ pub(crate) fn optional_message(value: &Option<MessageId>, ctx: &()) -> garde::Re
 }
 
 /// [`id`] for a choice, when present.
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
 pub(crate) fn optional_choice(value: &Option<ChoiceId>, ctx: &()) -> garde::Result {
     value
         .as_ref()
@@ -109,6 +131,10 @@ pub(crate) fn optional_choice(value: &Option<ChoiceId>, ctx: &()) -> garde::Resu
 
 /// An environment name as the protocol has it: a lowercase DNS label,
 /// `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`, such as `prod` or `pr-141`.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
 pub(crate) fn env(value: &str, _: &()) -> garde::Result {
     let bytes = value.as_bytes();
     let inner = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-';
@@ -124,6 +150,11 @@ pub(crate) fn env(value: &str, _: &()) -> garde::Result {
 }
 
 /// [`env`], when present.
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
 pub(crate) fn optional_env(value: &Option<String>, ctx: &()) -> garde::Result {
     value.as_ref().map_or(Ok(()), |value| env(value, ctx))
 }
@@ -131,6 +162,10 @@ pub(crate) fn optional_env(value: &Option<String>, ctx: &()) -> garde::Result {
 /// A kebab-case code as the protocol has it,
 /// `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 64 characters: an intent's
 /// action, such as `promote`.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
 pub(crate) fn kebab(value: &str, _: &()) -> garde::Result {
     let words = value.split('-').all(|word| {
         !word.is_empty()
@@ -151,6 +186,10 @@ pub(crate) fn kebab(value: &str, _: &()) -> garde::Result {
 /// Text a person writes: not blank, no control character other than a
 /// line break or a tab, and no bidi embedding, override or isolate, which
 /// could make a message read differently from what it holds.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
 pub(crate) fn text(value: &str, _: &()) -> garde::Result {
     if value.trim().is_empty() {
         return Err(Error::new("the text is empty"));
@@ -171,6 +210,10 @@ fn is_bidi_control(c: char) -> bool {
 /// An intent's parameters as the protocol has them: at most 50, each name
 /// camelCase (`^[a-z][a-zA-Z0-9]{0,63}$`), each value at most 1000
 /// characters without a control character.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
 pub(crate) fn params(value: &BTreeMap<String, String>, _: &()) -> garde::Result {
     if value.len() > PARAMS_MAX {
         return Err(Error::new("at most 50 parameters"));

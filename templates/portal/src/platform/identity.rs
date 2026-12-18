@@ -59,6 +59,7 @@ impl<H: Host + Clock> Identity for Platform<H> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct LoginBeginRequest {
     /// Where the user lands after sign-in: a path starting with one `/`.
     pub return_to: String,
@@ -66,6 +67,7 @@ pub struct LoginBeginRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct LoginBegin {
     /// Goes into the short login cookie; nothing else is in it.
     pub login_id: String,
@@ -83,6 +85,7 @@ impl Check for LoginBegin {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct LoginCompleteRequest {
     /// From the login cookie.
     pub login_id: String,
@@ -93,6 +96,7 @@ pub struct LoginCompleteRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct LoginComplete {
     /// The opaque session handle for the session cookie. Never logged.
     pub handle: String,
@@ -113,6 +117,7 @@ impl Check for LoginComplete {
 /// in the platform's own organisation only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum Role {
     Owner,
     Admin,
@@ -123,6 +128,7 @@ pub enum Role {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct SessionUser {
     pub id: String,
     pub name: String,
@@ -131,6 +137,7 @@ pub struct SessionUser {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Organisation {
     pub id: String,
     pub name: String,
@@ -141,6 +148,7 @@ const POLL_MS: std::ops::RangeInclusive<u32> = 1000..=3_600_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Session {
     pub user: SessionUser,
     pub organisation: Organisation,
@@ -166,6 +174,7 @@ impl Check for Session {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Logout {
     /// Where to send the browser to end the Zitadel session too.
     #[serde(default, skip_serializing_if = "Option::is_none")]

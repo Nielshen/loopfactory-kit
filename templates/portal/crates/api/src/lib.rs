@@ -14,6 +14,10 @@
 //!   integer reaches JSON: counts are `u32`, measurements `f64`.
 //! - An input (a query or a body) derives `garde::Validate` and refuses
 //!   unknown fields. An output does not refuse them.
+//! - A new enum value is additive in v1, as a new field is: clients map an
+//!   unknown value to a fallback or drop what carries it
+//!   (`web/src/api/README.md` has the table). Removing or renaming a value
+//!   is `v2`.
 //! - `ts-rs` is native only: the derive sits behind
 //!   `cfg_attr(not(target_arch = "wasm32"))`, so the component never
 //!   compiles it.

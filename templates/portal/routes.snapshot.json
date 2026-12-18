@@ -1,0 +1,98 @@
+{
+  "generated": "from src/http/routes/mod.rs by tests/routes_read.rs; ROUTES_GEN=write cargo test --test routes_read",
+  "routes": [
+    {
+      "answer": "Session",
+      "calls": [
+        "identity.session.get"
+      ],
+      "etag": false,
+      "method": "GET",
+      "needs": [
+        "identity.session.get"
+      ],
+      "path": "/api/v1/session",
+      "query": null
+    },
+    {
+      "answer": "Glance",
+      "calls": [
+        "identity.session.get",
+        "delivery.projects",
+        "insight.alerts",
+        "insight.tasks",
+        "delivery.deployments"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get",
+        "delivery.projects",
+        "insight.alerts",
+        "delivery.deployments"
+      ],
+      "path": "/api/v1/glance",
+      "query": null
+    },
+    {
+      "answer": "ProjectList",
+      "calls": [
+        "identity.session.get",
+        "delivery.projects"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get",
+        "delivery.projects"
+      ],
+      "path": "/api/v1/projects",
+      "query": null
+    },
+    {
+      "answer": "Project",
+      "calls": [
+        "identity.session.get",
+        "delivery.project"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get",
+        "delivery.project"
+      ],
+      "path": "/api/v1/projects/{id}",
+      "query": null
+    },
+    {
+      "answer": "Monitoring",
+      "calls": [
+        "identity.session.get",
+        "insight.monitoring"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get",
+        "insight.monitoring"
+      ],
+      "path": "/api/v1/projects/{id}/monitoring",
+      "query": "MonitoringQuery"
+    },
+    {
+      "answer": "DeploymentPage",
+      "calls": [
+        "identity.session.get",
+        "delivery.deployments"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get",
+        "delivery.deployments"
+      ],
+      "path": "/api/v1/projects/{id}/deployments",
+      "query": "DeploymentsQuery"
+    }
+  ]
+}

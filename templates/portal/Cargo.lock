@@ -413,8 +413,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
+ "garde",
  "portal",
  "portal-api",
+ "portal-domain",
  "proptest",
  "serde",
  "serde_json",
@@ -427,6 +429,7 @@ name = "portal-api"
 version = "0.1.0"
 dependencies = [
  "garde",
+ "portal-domain",
  "serde",
  "serde_json",
  "ts-rs",

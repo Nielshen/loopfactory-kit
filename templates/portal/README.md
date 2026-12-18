@@ -11,11 +11,11 @@ direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
 The component is built like `templates/wasm-app`: same toolchain, same
 pinned crates, same lints, the same kit copy. Its layout is ADR 0014's: an
 `axum` router behind the `wit-bindgen` P3 export, a request frame around it,
-and the crates `domain` and `api`. Today it serves the UI, which runs on
-mock data; `/api` has no route yet. Sign-in and sign-out are there
-(`/auth/…`, see below), and so is the CSRF middleware every `/api` route
-will run behind. The clients of the platform capabilities it calls are in
-`src/platform/`.
+and the crates `domain` and `api`. It serves the UI, which still runs on
+mock data, the API's read routes on the platform capabilities (see "The
+read routes" below), sign-in and sign-out (`/auth/…`), and the CSRF
+middleware every `/api` route runs behind. The clients of the platform
+capabilities it calls are in `src/platform/`.
 
 | Path | What |
 |---|---|
@@ -62,7 +62,8 @@ component on port 8000; with Vite beside it, Vite sends `/api` there.
 
 | Route | What |
 |---|---|
-| `/api`, `/api/*` | the console's API; no route yet, so a JSON 404, `no-store`, behind the CSRF rules below |
+| `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `/projects/{id}/monitoring?env&range`, `/projects/{id}/deployments?env&after&limit` | the read routes, see below; behind the CSRF rules below |
+| any other `/api`, `/api/*` | a JSON 404 or 405, `no-store` |
 | `GET /auth/login?return_to=<path>` | starts a sign-in through `identity`: `303` to the login provider, sets `__Host-lf_login` |
 | `GET /auth/callback?code&state` | completes it: sets `__Host-lf_session`, deletes `__Host-lf_login`, `303` to `return_to` |
 | `POST /auth/logout` | ends the session: `{"endSessionUrl"?}`, deletes the cookie, `Clear-Site-Data: "cache", "storage"` |
@@ -96,8 +97,9 @@ request:
    and API answers.
 7. It writes one JSON log line: `ts`, `level`, `event`, `requestId`,
    `method`, `route` (the template), `status`, `durationMs`, an error's
-   `code` and `cause`, and `inboundRequestId` (see 1). Never a cookie, any
-   other header, the query, the path or a body.
+   `code` and `cause`, the capability `op` that failed, and
+   `inboundRequestId` (see 1). Never a cookie, any other header, the
+   query, the path, a body, or a host's or a capability's error text.
 
 Content-hashed files under `/assets/` are cached for a year (`immutable`);
 a missing one is a 404, never `index.html`. `index.html` is never stored,
@@ -204,12 +206,52 @@ and `wasmcloud:nats/core@0.1.4` (request and reply, for the platform
 clients). The component's real imports also hold what Rust's standard
 library brings (`wasi:cli`, `wasi:io`, the P2 clocks) and
 `wasi:random/insecure-seed`, from the `HashMap` seed under axum's router.
-They do not hold `wasmcloud:nats` yet: the linker drops an import nothing
-calls, and no route calls a platform client before the read routes. Then
+Since routes call the platform clients they hold
 `wasmcloud:nats/core@0.1.4` and `wasmcloud:nats/types@0.1.4` (the message
-and error records `core` uses) join the snapshot, and the entry in
-`NOT_CALLED_YET` (`tests/seam.rs`) goes. `test/smoke.sh` fails when the
-real imports change; review a change like a new grant.
+and error records `core` uses) too. `test/smoke.sh` fails when the real
+imports change; review a change like a new grant.
+
+## The read routes
+
+`src/http/routes/` has one route table, `READ_ROUTES`: per route its
+method, path, query and answer type of `crates/api`, the capability ops it
+calls and the ops whose permission its answer needs, and whether it
+answers with an `ETag`. The router is built from it, and
+`tests/routes_read.rs` writes it to `routes.snapshot.json` (after a
+change: `ROUTES_GEN=write cargo test --test routes_read`).
+
+| Route | Bus calls in scenario `default` | `ETag` |
+|---|---|---|
+| `GET /api/v1/session` | `identity.session.get` | no, `no-store` |
+| `GET /api/v1/glance` | the session, `delivery.projects`, `insight.alerts`, `insight.tasks`, `delivery.deployments` since midnight UTC; one more call per further page of today's deploys (at most 5 pages) | today's date and every revision; `304` on a match |
+| `GET /api/v1/projects` | the session, `delivery.projects` | the `rev`; `ifRev` to the capability |
+| `GET /api/v1/projects/{id}` | the session, `delivery.project` | the same |
+| `GET /api/v1/projects/{id}/monitoring?env&range` | the session, `insight.monitoring` | the same |
+| `GET /api/v1/projects/{id}/deployments?env&after&limit` | the session, `delivery.deployments` | the same |
+
+- **The session first.** Every route joins `identity.session.get` with its
+  reads. A failed session decides the answer (`401`, or `503`/`504` when
+  `identity` is down or slow), so no data leaves without a checked
+  session. A session whose `permissions` lack an op the answer needs gets
+  `403`, even if the capability answered.
+- **Joined calls** share the 8 s handler budget; a route's calls per
+  scenario are pinned by the tests.
+- **`ETag`** is `"<build>.<rev>"`, each part percent-encoded; answers with
+  one are `private, no-cache`. A matching `If-None-Match` becomes the
+  capability's `ifRev`, and its `notModified` a `304` without a body.
+- **Pages** (`http/page.rs`): `limit` 1 to 100, 50 by default (the
+  numbers live in `crates/domain` and are the protocol's too); `after`
+  and `nextCursor` are opaque and pass through unchanged.
+- **Queries** (`http/query.rs`) are parsed into the types of `crates/api`
+  and checked with `garde`: an unknown, repeated or malformed parameter
+  is `400 invalid`.
+- **Failures** map as the platform clients' table says; a `rate-limited`
+  refusal's `retryAfterMs` becomes `Retry-After` in whole seconds. The log
+  line gets `cause` (`platform.timeout`, `platform.unavailable`,
+  `platform.denied`, `platform.malformed`, `platform.refused`,
+  `permission`) and `op`.
+- **Answers** are types of `crates/api` only; `tests/routes_read.rs`
+  refuses `serde_json::Value` and `json!` in `src/http/`.
 
 ## The platform clients
 

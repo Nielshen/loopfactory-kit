@@ -19,7 +19,9 @@
 //!
 //! | Route | What |
 //! |---|---|
-//! | `/api`, `/api/*` | the console's API; no route yet, so a JSON 404; same origin only ([`http::csrf`]) |
+//! | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `…/monitoring`, `…/deployments` | the console's read routes on the platform capabilities ([`http::routes`]) |
+//! | any other `/api`, `/api/*` | a JSON 404 or 405 |
+//! | all of `/api` | same origin only ([`http::csrf`]) |
 //! | `/auth/login`, `/auth/callback`, `/auth/logout` | sign-in and sign-out through `identity` ([`http::routes::auth`]) |
 //! | `GET`, `HEAD` of a file | the file from `web/dist` |
 //! | `GET`, `HEAD` of a path without a file extension | `index.html`; the UI routes itself |

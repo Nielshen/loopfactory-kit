@@ -98,11 +98,11 @@ fn api_paths_never_get_a_file() {
     for (method, path) in [
         (Method::GET, "/api"),
         (Method::GET, "/api/"),
-        (Method::GET, "/api/v1/session"),
+        (Method::GET, "/api/v1/unrouted"),
         (Method::GET, "/api/no-extension"),
         (Method::GET, "/api/file.json"),
         (Method::POST, "/api/v1/chat"),
-        (Method::DELETE, "/api/v1/session"),
+        (Method::DELETE, "/api/v1/unrouted"),
         (Method::GET, "/%61pi/v1/session"),
     ] {
         let res = send(from_own_page(request(method.clone(), path)));

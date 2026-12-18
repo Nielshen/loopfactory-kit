@@ -120,7 +120,7 @@ check('a missing hashed asset is 404', stale.status === 404, `${stale.status}`);
 
 type Envelope = { error?: { code?: string; requestId?: string } } | null;
 // As the console's own page sends it: the browser sets Fetch Metadata.
-const api = await fetch(`${appUrl}/api/v1/session`, { headers: { 'sec-fetch-site': 'same-origin' } });
+const api = await fetch(`${appUrl}/api/v1/unrouted`, { headers: { 'sec-fetch-site': 'same-origin' } });
 const apiBody = (await api.json().catch(() => null)) as Envelope;
 check(
   '/api without a route: the error envelope, with the request id',
@@ -137,6 +137,26 @@ check(
   '/api from another site is refused before routing',
   crossSite.status === 403 && crossSiteBody?.error?.code === 'forbidden',
   `${crossSite.status} ${JSON.stringify(crossSiteBody)}`,
+);
+
+const anonymous = await fetch(`${appUrl}/api/v1/session`, { headers: { 'sec-fetch-site': 'same-origin' } });
+const anonymousBody = (await anonymous.json().catch(() => null)) as Envelope;
+check(
+  'a read route without a session: 401, before any bus call',
+  anonymous.status === 401 && anonymousBody?.error?.code === 'unauthenticated',
+  `${anonymous.status} ${JSON.stringify(anonymousBody)}`,
+);
+
+// With a well-formed handle the route calls identity over the host's
+// wasmcloud:nats; the local nats-server has no responder, so 503.
+const signedIn = await fetch(`${appUrl}/api/v1/projects`, {
+  headers: { 'sec-fetch-site': 'same-origin', cookie: '__Host-lf_session=fx-smoke-nobody-0001' },
+});
+const signedInBody = (await signedIn.json().catch(() => null)) as Envelope;
+check(
+  'a read route over the real bus without a responder: 503 unavailable',
+  signedIn.status === 503 && signedInBody?.error?.code === 'unavailable',
+  `${signedIn.status} ${JSON.stringify(signedInBody)}`,
 );
 
 const post = await fetch(`${appUrl}/`, { method: 'POST' });

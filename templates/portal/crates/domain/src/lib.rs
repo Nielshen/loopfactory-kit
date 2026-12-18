@@ -7,3 +7,5 @@
 //! round, and this crate depends on nothing of the app.
 
 #![forbid(unsafe_code)]
+
+pub mod page;

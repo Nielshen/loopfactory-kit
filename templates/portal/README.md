@@ -31,6 +31,9 @@ capabilities it calls are in `src/platform/`.
 | `scripts/size.ts`, `scripts/size.json` | the size budgets, each size printed with its change against the committed baseline; fails over a hard limit |
 | `crates/api/` | the wire types of `/api/v1`: the error envelope, the types of every route of the console plan and the logout answer, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
 | `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
+| `web/src/api/` | the one fetch client (`client.ts`, the only file that calls `fetch`): typed by the route map (`routes.ts`, held to `routes.snapshot.json` until K22 generates it), every answer checked by its guard (`guards.ts`, tested against the fixtures), 10 s per attempt, two full-jitter retries for GET and keyed writes, `Retry-After`, `If-None-Match`, the `session-expired` and `new-build` events; `errors.ts` the error codes |
+| `web/src/common/` | pure helpers that import nothing local: retry timing, the bundle's build id (`LF_BUILD`, as `Lf-Build`) |
+| `web/src/text/de.ts` | the text catalogue: one sentence per error code |
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
 | `crates/domain/` | the pure rules: empty so far |
 | `wit/` | the world, and its dependencies vendored unchanged |

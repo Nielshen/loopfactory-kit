@@ -44,6 +44,10 @@ where the type has none; a count that is not a whole number from 0 to
   another user than the last one; that last case reloads what the screens
   watch at once. A clear also drops the last pulse, its cursor and `ETag`,
   and cancels the pulse in flight.
+- `refreshOnFocus(cache, window)` reloads the session on every window
+  `focus`, so a sign-in as someone else in another tab clears this tab's
+  cache when the user returns to it (`cache.test.ts`, "window focus";
+  `shell.test.tsx`, "The session in another tab").
 - After a clear, the first pulse that succeeds (a sign-in again, in this
   tab or another) invalidates every resource, so the screens the clear
   left `loading` load again (`pulse.test.ts`, "a 401, a sign-in

@@ -1,26 +1,56 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
+import type { FilePage, FilesApi, FilesLimits, FileView } from '@loopfactory/files/client';
 import { Icon } from '@/components/icons';
 import { Segmented } from '@/components/segmented';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import type { FilePage, FilesLimits, FileView } from '@/data/contracts';
-import { useCan, useFilesSource, useLoad, useSession } from '@/data/source';
 import { acceptedLine, formatBytes, typeLabel } from '@/lib/bytes';
 import { browser } from '@/lib/download';
 import { ago } from '@/lib/time';
 import { failure, type Uploader, type UploadRow } from '@/lib/uploads';
 import { cn } from '@/lib/utils';
 import type { NavEntry } from '@/navigation';
+import { useSession } from '@/resources';
 import { Page } from '../admin/page';
+import { useFilesSource, type FilesSource } from './source';
 
 type View = 'mine' | 'all';
 
 const NO_ROWS: readonly UploadRow[] = [];
 const noSubscription = () => () => {};
 
+/** The files source; the Dateien screen is mounted only under a provider. */
+function useSource(): FilesSource {
+  const source = useFilesSource();
+  if (source === null) throw new Error('Dateien needs a <FilesProvider>');
+  return source;
+}
+
+/** What `read` answers for `key`; `undefined` until it arrives, and while a new key loads. */
+function useFilesRead<T>(key: string | null, read: (api: FilesApi) => Promise<T>): T | undefined {
+  const { files } = useSource();
+  const [state, setState] = useState<{ key: string; value: T }>();
+  const latest = useRef(read);
+  latest.current = read;
+  useEffect(() => {
+    if (key === null) return;
+    let live = true;
+    void latest.current(files).then(
+      (value) => {
+        if (live) setState({ key, value });
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [files, key]);
+  return state?.key === key ? state.value : undefined;
+}
+
 /** The uploader for the page's lifetime; `undefined` until the limits are known. */
 function useUploader(limits: FilesLimits | undefined, onUploaded: () => void): Uploader | undefined {
-  const { files, uploader: factory } = useFilesSource();
+  const { files, uploader: factory } = useSource();
   const [uploader, setUploader] = useState<Uploader>();
   const uploaded = useRef(onUploaded);
   uploaded.current = onUploaded;
@@ -153,7 +183,7 @@ function Uploads({ uploader, rows }: { uploader: Uploader; rows: readonly Upload
 
 /** One file in the list: download for everyone who sees it, delete with a confirm for writers. */
 function FileRowView({ file, showOwner, canDelete, onDeleted }: { file: FileView; showOwner: boolean; canDelete: boolean; onDeleted: () => void }) {
-  const { files } = useFilesSource();
+  const { files } = useSource();
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string>();
   const cell = 'border-b border-muted px-3 py-2.5';
@@ -223,28 +253,31 @@ function FileRowView({ file, showOwner, canDelete, onDeleted }: { file: FileView
  * request again.
  */
 export function Files({ entry }: { entry: NavEntry }) {
-  const session = useSession();
-  const allowed = useCan();
-  const canWrite = allowed('write');
-  const seesAll = allowed('team.manage');
+  const session = useSession().data;
+  const roles = session?.roles ?? [];
+  // For showing only, as the module's sample rule has it; its endpoints decide.
+  const canWrite = roles.some((r) => r === 'owner' || r === 'admin' || r === 'entwickler');
+  const seesAll = roles.some((r) => r === 'owner' || r === 'admin');
   const [view, setView] = useState<View>('mine');
   const [tick, setTick] = useState(0);
   /** Pages loaded beyond the first, with the cursor of the one after them. */
   const [more, setMore] = useState<{ files: readonly FileView[]; next: string | null; key: string }>();
   const reload = () => setTick((t) => t + 1);
-  const limits = useLoad((s) => s.files.limits(), 'files:limits');
+  const limits = useFilesRead('limits', (api) => api.limits());
   const me = session?.user.id;
   const owner = view === 'all' && seesAll ? undefined : me;
   const listKey = `files:${owner ?? '*'}:${me ?? ''}:${tick}`;
-  const loaded = useLoad((s) => (me === undefined ? Promise.resolve(undefined) : s.files.list(owner === undefined ? {} : { owner })), listKey);
+  const loaded = useFilesRead(me === undefined ? null : listKey, (api) => api.list(owner === undefined ? {} : { owner }));
   // Keep the last list on screen while it reloads, so uploads in progress stay put.
-  const last = useRef<FilePage | undefined>(undefined);
-  if (loaded !== undefined) last.current = loaded;
-  const firstPage = loaded ?? last.current;
+  // Another user's list is never kept: a switch drops it.
+  const last = useRef<{ me: string | undefined; page: FilePage } | undefined>(undefined);
+  if (loaded !== undefined) last.current = { me, page: loaded };
+  else if (last.current?.me !== me) last.current = undefined;
+  const firstPage = loaded ?? last.current?.page;
   const extra = more?.key === listKey ? more : undefined;
   const list = firstPage === undefined ? undefined : [...firstPage.files, ...(extra?.files ?? [])];
   const next = extra === undefined ? (firstPage?.next ?? null) : extra.next;
-  const { files: api } = useFilesSource();
+  const { files: api } = useSource();
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
   const loadMore = async () => {

@@ -1,80 +1,98 @@
 import { useState, type ReactNode } from 'react';
+import type { BallItem, OffenAction, Project } from '@/api/gen';
+import { Icon } from '@/components/icons';
 import { Avatar, HolderChip } from '@/components/people';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import type { BallAction, BallItem, Project } from '@/data/contracts';
-import { useActions } from '@/data/source';
+import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
+import { useOffenAction } from '@/resources';
 import { to } from '@/router';
+import { de } from '@/text/de';
 
-const VERB: Record<BallAction, string> = { done: 'Erledigt', issue: 'Issue angelegt', ignore: 'Ignoriert', choose: 'Entschieden' };
+const VERB: Record<OffenAction, string> = { done: 'Erledigt', ignore: 'Ignoriert', choose: 'Entschieden' };
+
+type Tone = 'neutral' | 'warn' | 'bad' | 'info';
+
+/** The item's kind as a tag: what it is and how urgent. */
+export function tagOf(item: BallItem): { text: string; tone: Tone } {
+  if (item.reason === 'reopened') return { text: 'wieder offen', tone: 'warn' };
+  const source = item.source;
+  if (source.type === 'alert') return { text: 'Alarm', tone: source.severity === 'info' ? 'info' : source.severity };
+  if (source.type === 'task') return item.reason === 'overdue' ? { text: 'Überfällig', tone: 'warn' } : { text: 'Aufgabe', tone: 'neutral' };
+  return { text: 'Erwähnt', tone: 'neutral' };
+}
+
+/** Why it is open, in one line: the reason line. */
+export function reasonLine(item: BallItem): string {
+  const source = item.source;
+  if (source.type === 'alert') return `feuert seit ${at(item.at)}${source.env === undefined ? '' : ` · ${source.env}`}`;
+  if (source.type === 'task') return `${item.reason === 'overdue' ? 'überfällig seit' : 'fällig'} ${at(source.due)}`;
+  return `${item.from?.name ?? 'Jemand'} hat dich erwähnt · ${at(item.at)}`;
+}
 
 export function projectNames(item: BallItem, projects: readonly Project[]): string {
-  return item.projectIds.map((id) => projects.find((p) => p.id === id)?.name ?? id).join(', ');
+  return item.projects.map((id) => projects.find((p) => p.id === id)?.name ?? id).join(', ');
 }
 
-export function anchorHref(item: BallItem, extra: Record<string, string> = {}): string | undefined {
+export function anchorHref(item: BallItem): string | undefined {
   if (item.anchor === undefined) return undefined;
-  const query: Record<string, string> = item.anchor.messageId ? { m: item.anchor.messageId, ...extra } : extra;
-  return to(`chat/${item.anchor.channelId}`, query);
+  return to(`chat/${item.anchor.channel}`, item.anchor.message === undefined ? {} : { m: item.anchor.message });
 }
+
+export type Run = (item: BallItem, action: OffenAction, choice?: string) => void;
 
 /**
- * Runs an action on an item; the item leaves "Offen" and a toast offers to
- * undo it. Returns the runner and the toast to render.
+ * Runs an action on an item: it leaves "Offen" at once, a status says what
+ * was done, and a failed write brings the item back with the reason.
  */
-export function useItemActions(): { run: (item: BallItem, action: BallAction, choice?: string) => void; toast: ReactNode } {
-  const { act, reopen } = useActions();
-  const [last, setLast] = useState<{ item: BallItem; action: BallAction; label?: string } | null>(null);
-  const run = (item: BallItem, action: BallAction, choice?: string) => {
-    const label = item.choices?.find((c) => c.id === choice)?.label;
-    void act(item.id, action, choice).then(() => setLast(label === undefined ? { item, action } : { item, action, label }));
+export function useItemActions(): { run: Run; toast: ReactNode } {
+  const act = useOffenAction();
+  const [last, setLast] = useState<{ text: string; failed: boolean } | null>(null);
+  const run: Run = (item, action, choice) => {
+    const label = item.choices.find((c) => c.id === choice)?.label;
+    void act(item, action, choice).then((result) => {
+      if (result.ok) setLast({ text: `${VERB[action]}${label === undefined ? '' : ` (${label})`}: ${item.title}`, failed: false });
+      else setLast({ text: `Nicht gespeichert: ${item.title} · ${de.errors[result.error.code]}`, failed: true });
+    });
   };
   const toast =
     last === null ? null : (
-      <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground px-3 py-1.5 text-[13px] font-semibold text-card">
-        <span>
-          {VERB[last.action]}
-          {last.label ? ` (${last.label})` : ''}: {last.item.title}
-        </span>
-        <button
-          type="button"
-          className="cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-1 font-bold text-card underline"
-          onClick={() => void reopen(last.item.id).then(() => setLast(null))}
-        >
-          Rückgängig
-        </button>
+      <div role="status" className={cn('rounded-lg px-3 py-1.5 text-[13px] font-semibold', last.failed ? 'bg-bad-soft text-bad' : 'bg-foreground text-card')}>
+        {last.text}
       </div>
     );
   return { run, toast };
 }
 
+function SourceMark({ item }: { item: BallItem }) {
+  if (item.from !== undefined) return <Avatar actor={item.from} size="sm" labelled />;
+  const alert = item.source.type === 'alert';
+  return (
+    <span role="img" aria-label={alert ? 'Alarm' : 'Aufgabe'} className="inline-flex size-5 flex-none items-center justify-center text-muted-foreground">
+      <Icon name={alert ? 'alert' : 'key'} size={14} />
+    </span>
+  );
+}
+
 /**
- * One item that waits on me: who passed it, its kind, the title and the
- * quick actions. `compact` is the row inside a channel's "offen hier" strip.
+ * One item that waits on me: where it comes from, its kind, the title, why
+ * it is open and the quick actions. `compact` is the row inside a channel's
+ * "offen hier" strip.
  */
-export function MineRow({
-  item,
-  projects,
-  run,
-  compact = false,
-}: {
-  item: BallItem;
-  projects: readonly Project[];
-  run: (item: BallItem, action: BallAction, choice?: string) => void;
-  compact?: boolean;
-}) {
+export function MineRow({ item, projects, run, compact = false }: { item: BallItem; projects: readonly Project[]; run: Run; compact?: boolean }) {
   const jump = anchorHref(item);
-  const chips = item.projectIds.length > 1 ? item.projectIds.map((id) => projects.find((p) => p.id === id)?.name ?? id) : [];
+  const tag = tagOf(item);
+  const chips = item.projects.length > 1 ? item.projects.map((id) => projects.find((p) => p.id === id)?.name ?? id) : [];
   return (
     <li className={cn('flex flex-wrap items-center gap-2.5 rounded-xl py-1 pl-2 pr-1.5 hover:bg-muted/60', compact ? 'min-h-12' : 'min-h-[52px]')}>
-      <Avatar actor={item.from} size="sm" labelled />
-      <Badge tone={item.tag.tone} className="text-[11px]">
-        {item.tag.text}
+      <SourceMark item={item} />
+      <Badge tone={tag.tone} className="text-[11px]">
+        {tag.text}
       </Badge>
       <span className="flex min-w-0 flex-[1_1_200px] flex-col leading-tight">
         <strong className="truncate text-sm font-[650]">{item.title}</strong>
-        {!compact && <span className="text-xs text-muted-foreground">{item.meta}</span>}
+        {!compact && <span className="text-xs text-muted-foreground">{reasonLine(item)}</span>}
         {!compact && chips.length > 0 && (
           <span className="flex flex-wrap gap-1 pt-1" aria-label="Betroffene Projekte">
             {chips.map((name) => (
@@ -86,50 +104,30 @@ export function MineRow({
         )}
       </span>
       <span className="flex flex-wrap items-center gap-1">
-        {item.choices?.map((choice) => (
-          <Button
-            key={choice.id}
-            size="sm"
-            variant={choice.recommended ? 'default' : 'secondary'}
-            title={choice.title}
-            onClick={() => run(item, 'choose', choice.id)}
-          >
-            {choice.label}
-          </Button>
-        ))}
-        {item.actions.map((action) => {
-          if (action === 'done')
-            return (
-              <Button key={action} size="sm" variant="default" title={item.doneTitle ?? 'Erledigt'} aria-label={`✓ ${item.doneTitle ?? 'Erledigt'}`} onClick={() => run(item, 'done')}>
-                ✓
-              </Button>
-            );
-          if (action === 'draft')
-            return (
-              <Button key={action} size="sm" title="Entwurf, nur für dich" asChild>
-                <a href={anchorHref(item, { entwurf: '1' }) ?? to('chat')}>✨ Entwurf</a>
-              </Button>
-            );
-          if (action === 'issue')
-            return (
-              <Button key={action} size="sm" onClick={() => run(item, 'issue')}>
-                → Issue
-              </Button>
-            );
-          return (
-            <Button key={action} size="sm" variant="ghost" onClick={() => run(item, 'ignore')}>
-              Ignorieren
+        {item.actions.includes('choose') &&
+          item.choices.map((choice) => (
+            <Button key={choice.id} size="sm" variant={choice.recommended ? 'default' : 'secondary'} onClick={() => run(item, 'choose', choice.id)}>
+              {choice.label}
             </Button>
-          );
-        })}
+          ))}
+        {item.actions.includes('done') && (
+          <Button size="sm" variant="default" title={item.doneTitle} aria-label={`✓ ${item.doneTitle}`} onClick={() => run(item, 'done')}>
+            ✓
+          </Button>
+        )}
+        {item.actions.includes('ignore') && (
+          <Button size="sm" variant="ghost" onClick={() => run(item, 'ignore')}>
+            Ignorieren
+          </Button>
+        )}
         {!compact && item.link && (
-          <a href={item.link.url} title={item.link.title} className="jump">
+          <a href={item.link.url} className="jump">
             {item.link.label} ↗
           </a>
         )}
         {jump && (
           <a href={jump} className="jump" title={compact ? 'Zur Nachricht' : 'Zur Nachricht im Kanal'}>
-            {compact ? 'Zeigen ↓' : `# ${item.anchor?.channelId} ↗`}
+            {compact ? 'Zeigen ↓' : `# ${item.anchor?.channel ?? ''} ↗`}
           </a>
         )}
       </span>
@@ -137,7 +135,7 @@ export function MineRow({
   );
 }
 
-/** Someone else has the ball: who, what they do, live while they work. */
+/** Someone else has the ball: who, and on what. */
 export function OtherRow({ item, projects, compact = false }: { item: BallItem; projects: readonly Project[]; compact?: boolean }) {
   const jump = anchorHref(item);
   return (
@@ -147,7 +145,7 @@ export function OtherRow({ item, projects, compact = false }: { item: BallItem; 
         <span className="truncate text-sm font-semibold">{item.title}</span>
         {!compact && <span className="text-xs text-muted-foreground">{projectNames(item, projects)}</span>}
       </span>
-      <HolderChip actor={item.holder} doing={item.doing ?? 'dran'} live={item.live ?? false} />
+      <HolderChip actor={item.holder} doing="dran" />
       {jump && (
         <a href={jump} className="jump" aria-label={`Öffnen: ${item.title}`}>
           ↗

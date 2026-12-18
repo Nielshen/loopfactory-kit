@@ -1,0 +1,354 @@
+{
+  "items": [
+    {
+      "id": "m-plattform-1",
+      "channel": "plattform",
+      "seq": "101",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T04:00:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "plattform",
+        "env": "dev",
+        "outcome": "succeeded",
+        "title": "Cilium 1.19.4 · Flux 2.7.3",
+        "commit": "251bc5e32357b749afb46fbdcb3847ffb6868da8"
+      }
+    },
+    {
+      "id": "m-plattform-2",
+      "channel": "plattform",
+      "seq": "102",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T06:10:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "Kubernetes 1.36.8 → 1.37.0 ist auf dev getestet, 2 Deprecations behoben. prod braucht ein Wartungsfenster: Do 06:00?",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-plattform-3",
+      "channel": "plattform",
+      "seq": "103",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T07:50:00Z",
+      "replies": 0,
+      "body": {
+        "type": "alert",
+        "alert": "fx-da-3",
+        "severity": "warn",
+        "state": "firing",
+        "title": "Plattenplatz knapp auf einem Knoten",
+        "env": "prod"
+      }
+    },
+    {
+      "id": "m-mara-b2b-1",
+      "channel": "mara-b2b",
+      "seq": "114",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T02:40:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "mara-b2b",
+        "env": "prod",
+        "outcome": "succeeded",
+        "title": "v1.8 · Freigabe-Mail",
+        "commit": "85b0f53fb13804d2778f3f8c09cbb7e88374fafa"
+      }
+    },
+    {
+      "id": "m-mara-b2b-2",
+      "channel": "mara-b2b",
+      "seq": "115",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T05:10:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "mara-b2b",
+        "env": "dev",
+        "outcome": "succeeded",
+        "title": "Versandlabel als PDF"
+      }
+    },
+    {
+      "id": "m-mara-b2b-3",
+      "channel": "mara-b2b",
+      "seq": "116",
+      "author": {
+        "id": "a-dev",
+        "kind": "agent",
+        "name": "dev-agent"
+      },
+      "at": "2026-03-02T07:40:00Z",
+      "replies": 1,
+      "body": {
+        "type": "text",
+        "text": "Netto oder brutto? Die Preislisten rechnen netto.",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-mara-b2b-4",
+      "channel": "mara-b2b",
+      "seq": "117",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T08:20:00Z",
+      "replies": 0,
+      "body": {
+        "type": "alert",
+        "alert": "fx-da-2",
+        "severity": "warn",
+        "state": "firing",
+        "title": "Freigabe-Mails verzögert",
+        "env": "prod"
+      }
+    },
+    {
+      "id": "m-mara-b2b-5",
+      "channel": "mara-b2b",
+      "seq": "118",
+      "author": {
+        "id": "u-lea",
+        "kind": "human",
+        "name": "Lea Kranz"
+      },
+      "at": "2026-03-02T08:38:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "Wo ist das Limit für Freigaben definiert?",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-mara-b2b-6",
+      "channel": "mara-b2b",
+      "seq": "119",
+      "author": {
+        "id": "a-dev",
+        "kind": "agent",
+        "name": "dev-agent"
+      },
+      "at": "2026-03-02T08:39:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "In config/freigabe.ts, Zeile 14: LIMIT_NETTO = 5000. Die Regel dazu steht in bestellfreigabe.md.",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-mara-b2b-7",
+      "channel": "mara-b2b",
+      "seq": "120",
+      "author": {
+        "id": "u-jonas",
+        "kind": "human",
+        "name": "Jonas Falk"
+      },
+      "at": "2026-03-02T08:42:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "@Mara gilt das Budget pro Konto auch bei Rahmenverträgen?",
+        "mentions": [
+          "u-mara"
+        ]
+      }
+    },
+    {
+      "id": "m-shop-1",
+      "channel": "shop",
+      "seq": "131",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-01T16:00:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "shop",
+        "env": "prod",
+        "outcome": "succeeded",
+        "title": "Gutschein im Warenkorb"
+      }
+    },
+    {
+      "id": "m-shop-2",
+      "channel": "shop",
+      "seq": "132",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T07:30:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "shop",
+        "env": "dev",
+        "outcome": "succeeded",
+        "title": "Versandkosten nach Gewicht"
+      }
+    },
+    {
+      "id": "m-shop-3",
+      "channel": "shop",
+      "seq": "133",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T08:35:00Z",
+      "replies": 2,
+      "body": {
+        "type": "alert",
+        "alert": "fx-da-1",
+        "severity": "bad",
+        "state": "firing",
+        "title": "Checkout langsam",
+        "env": "prod"
+      }
+    },
+    {
+      "id": "m-shop-4",
+      "channel": "shop",
+      "seq": "134",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T08:37:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "p95 bei 900 ms seit 08:35. Ich sehe mir die langsamen Abfragen im Checkout an.",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-lager-1",
+      "channel": "lager",
+      "seq": "145",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-01T11:00:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "lager",
+        "env": "dev",
+        "outcome": "succeeded",
+        "title": "Inventur-Export"
+      }
+    },
+    {
+      "id": "m-lager-2",
+      "channel": "lager",
+      "seq": "146",
+      "author": {
+        "id": "u-kai",
+        "kind": "human",
+        "name": "Kai Brandt"
+      },
+      "at": "2026-03-01T11:20:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "Läuft der Export auch für die Außenlager?",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-allgemein-1",
+      "channel": "allgemein",
+      "seq": "157",
+      "author": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "at": "2026-02-27T09:00:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "Hier geht es um alles, was zu keinem Projekt gehört.",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-allgemein-2",
+      "channel": "allgemein",
+      "seq": "158",
+      "author": {
+        "id": "u-jonas",
+        "kind": "human",
+        "name": "Jonas Falk"
+      },
+      "at": "2026-03-02T08:00:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "Freitag ist Teamfrühstück, 9 Uhr.",
+        "mentions": []
+      }
+    },
+    {
+      "id": "m-releases-1",
+      "channel": "releases",
+      "seq": "169",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T02:40:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "mara-b2b",
+        "env": "prod",
+        "outcome": "succeeded",
+        "title": "Mara B2B v1.8 auf prod"
+      }
+    }
+  ]
+}

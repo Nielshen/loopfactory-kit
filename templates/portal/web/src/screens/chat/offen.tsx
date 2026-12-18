@@ -1,5 +1,5 @@
+import type { BallItem, Project } from '@/api/gen';
 import { Badge } from '@/components/ui/badge';
-import type { Actor, BallItem, Project } from '@/data/contracts';
 import { split } from '@/lib/open';
 import { MineRow, OtherRow, useItemActions } from './items';
 
@@ -7,8 +7,8 @@ import { MineRow, OtherRow, useItemActions } from './items';
  * "Offen", the chat's first entry: what waits on me and what others hold,
  * across all projects. Acting on an item makes it disappear.
  */
-export function Offen({ items, me, projects }: { items: readonly BallItem[]; me: Actor; projects: readonly Project[] }) {
-  const { mine, others } = split(items, me);
+export function Offen({ items, projects }: { items: readonly BallItem[]; projects: readonly Project[] }) {
+  const { mine, others } = split(items);
   const { run, toast } = useItemActions();
   return (
     <section aria-labelledby="offen-title" className="surface flex min-w-0 flex-col">

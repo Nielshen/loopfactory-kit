@@ -1,0 +1,56 @@
+{
+  "items": [
+    {
+      "id": "plattform",
+      "kind": "project",
+      "name": "plattform",
+      "project": "plattform",
+      "lastSeq": "103",
+      "readSeq": "103",
+      "unread": 0
+    },
+    {
+      "id": "mara-b2b",
+      "kind": "project",
+      "name": "mara-b2b",
+      "project": "mara-b2b",
+      "lastSeq": "120",
+      "readSeq": "118",
+      "unread": 2
+    },
+    {
+      "id": "shop",
+      "kind": "project",
+      "name": "shop",
+      "project": "shop",
+      "lastSeq": "134",
+      "readSeq": "133",
+      "unread": 1
+    },
+    {
+      "id": "lager",
+      "kind": "project",
+      "name": "lager",
+      "project": "lager",
+      "lastSeq": "146",
+      "readSeq": "146",
+      "unread": 0
+    },
+    {
+      "id": "allgemein",
+      "kind": "general",
+      "name": "allgemein",
+      "lastSeq": "158",
+      "readSeq": "158",
+      "unread": 0
+    },
+    {
+      "id": "releases",
+      "kind": "general",
+      "name": "releases",
+      "lastSeq": "169",
+      "readSeq": "169",
+      "unread": 0
+    }
+  ]
+}

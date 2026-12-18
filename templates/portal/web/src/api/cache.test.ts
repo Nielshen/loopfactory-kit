@@ -11,6 +11,7 @@ import {
   createCache,
   keyOf,
   logout,
+  refreshOnFocus,
   share,
   type Cache,
   type Key,
@@ -398,6 +399,34 @@ describe('clearing', () => {
     await list.answer(ok(projects()), 1);
     expect(cache.read(PROJECTS).state).toBe('ready');
     expect(heard).toBe(1);
+  });
+
+  test('window focus reloads the session, so a sign-in as someone else in another tab clears the cache', async () => {
+    const cache = createCache();
+    const target = new EventTarget();
+    const stop = refreshOnFocus(cache, target);
+    const session = manual<Answer<'session'>>();
+    const list = manual<ProjectList>();
+    watching(cache, must(keyOf('session')), session.loader);
+    watching(cache, PROJECTS, list.loader);
+    const mara = typed(ROUTES.session.answer, 'session');
+    await session.answer(ok(mara));
+    await list.answer(ok(projects()));
+    let heard = 0;
+    cache.onClear(() => (heard += 1));
+
+    target.dispatchEvent(new Event('focus'));
+    expect(session.calls()).toBe(2);
+    await session.answer(ok({ ...mara, user: { ...mara.user, id: 'u-someone-else' } }));
+    expect(heard).toBe(1);
+    expect(cache.read(PROJECTS)).toMatchObject({ data: undefined, state: 'loading' });
+    // The clear reloads what is watched, the session too.
+    expect(session.calls()).toBe(3);
+    await session.answer(ok({ ...mara, user: { ...mara.user, id: 'u-someone-else' } }), 2);
+
+    stop();
+    target.dispatchEvent(new Event('focus'));
+    expect(session.calls()).toBe(3);
   });
 
   test('drops every value, aborts the loads and ignores their late answers', async () => {

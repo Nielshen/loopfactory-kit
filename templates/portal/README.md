@@ -11,8 +11,8 @@ direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
 The component is built like `templates/wasm-app`: same toolchain, same
 pinned crates, same lints, the same kit copy. Its layout is ADR 0014's: an
 `axum` router behind the `wit-bindgen` P3 export, a request frame around it,
-and the crates `domain` and `api`. It serves the UI, which still runs on
-mock data, the API's read routes on the platform capabilities (see "The
+and the crates `domain` and `api`. It serves the UI, which reads only
+`/api/v1`, the API's read routes on the platform capabilities (see "The
 read routes" below), sign-in and sign-out (`/auth/…`), and the CSRF
 middleware every `/api` route runs behind. The clients of the platform
 capabilities it calls are in `src/platform/`.
@@ -28,6 +28,7 @@ capabilities it calls are in `src/platform/`.
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
 | `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |
+| `web/scripts/bundle-check.ts` | after `vite build`: fails when `dist/` holds the fixture responder or a fixture |
 | `scripts/size.ts`, `scripts/size.json` | the size budgets, each size printed with its change against the committed baseline; fails over a hard limit |
 | `crates/api/` | the wire types of `/api/v1`: the error envelope, the types of every route of the console plan and the logout answer, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
 | `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
@@ -35,6 +36,7 @@ capabilities it calls are in `src/platform/`.
 | `web/src/common/` | pure helpers that import nothing local: retry timing |
 | `web/src/text/de.ts` | the text catalogue: one sentence per error code |
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
+| `fixtures/api/v1/demo/` | the demo organisation the UI runs on in `dev:ui`, `build:demo` and the tests (see "Data") |
 | `crates/domain/` | the pure rules: empty so far |
 | `wit/` | the world, and its dependencies vendored unchanged |
 | `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight` |
@@ -51,7 +53,8 @@ capabilities it calls are in `src/platform/`.
 ```sh
 bun install                    # in the kit's root (web/ is a workspace there)
 cd templates/portal
-bun run --cwd web dev          # the UI alone, http://localhost:5173
+bun run --cwd web dev:ui       # the UI alone on the demo scenario, http://localhost:5173
+bun run --cwd web dev          # the UI against the component under wash dev
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
 cargo test --workspace         # the frame, the files, the crates; native
 cargo nextest run              # the same tests as CI runs them (see "The gates")
@@ -60,9 +63,10 @@ bun scripts/size.ts            # the size budgets; --update writes scripts/size.
 test/smoke.sh                  # the component under wash dev; needs wash, nats-server, bun, cargo
 ```
 
-Open `http://localhost:5173/?als=jonas` or `?als=lea` to see the console as
-another sample account, or switch in the account menu. `wash dev` serves the
-component on port 8000; with Vite beside it, Vite sends `/api` there.
+`dev:ui` answers `/api/v1` from `fixtures/api/v1/demo`; open
+`http://localhost:5173/?scenario=default` for another scenario. `wash dev`
+serves the component on port 8000; with `dev` beside it, Vite sends `/api`
+there.
 
 ## The component
 
@@ -358,101 +362,98 @@ and a `Budget`, and calls the traits `Identity`, `Delivery` and
 
 ## What is built
 
-- **Navigation:** Chat · Projekte plus whatever is switched on in
-  `src/navigation.ts` (the sample switches on the module "Dateien" and
-  "Bestellungen", an extension of the app Shop), "Suchen oder Agent fragen" (⌘K or Ctrl+K, opens the direct
-  chat with the dev-agent; Escape leaves it), the gear for Verwaltung
-  (Kosten, Secrets, Team & Zugriff and the module KI-Modelle) and the account
-  menu. There is no Home: the console starts in Chat. A skip link is the
-  first tab stop. On a phone the navigation collapses to icons.
+Everything a screen shows comes from `/api/v1` and nothing else: the
+session's `features` say which entries exist, its `permissions` which
+buttons, and an entry or tab whose feature is off is neither in the
+navigation nor a route ("Nicht gefunden"). What the API has no route for
+yet (Kosten, Team, Secrets, KI-Modelle, the project tabs Sicherheit, Docs
+and Architektur) is not drawn; its place comes back with its route.
+
+- **Navigation:** the session's features in the order of
+  `src/navigation.ts`: Chat (`chat`), Projekte (`projects`), the module
+  Dateien (`files`), the extension Bestellungen (`shop.orders`), and in
+  the gear for Verwaltung Kosten (`costs`), Secrets (`secrets`), Team &
+  Zugriff (`team`) and KI-Modelle (`ai-models`); the gear is there when
+  one of those is. The console starts in the first entry, Chat when it is
+  on; there is no Home. Chat carries the count of what waits on me
+  (`offen`). A skip link is the first tab stop; on a phone the navigation
+  collapses to icons. Without a session the console says so and links the
+  sign-in, which returns to the same place.
 - **Signed in and roles:** the account menu shows who is signed in, the
-  organization and the roles, and the theme (System, Hell, Dunkel,
-  remembered on the device). Roles change what is visible
-  (`src/lib/roles.ts`): Owner and Admin see everything of their
-  organization; Entwickler roll out and see secrets, but no costs and no team
-  changes; Lesen sees everything else and talks in the chat, but gets no
-  secrets, no costs and none of the buttons that change projects (roll out,
-  new app, share a doc, decide tracked changes, issues from Monitoring). Only platform admins see the platform in full; for everyone
-  else it is a read-only entry with its status and maintenance notices, and
-  its channel is read-only. A page the role does not cover says so. Hiding is
-  a convenience: the mock source, as the real APIs must, refuses what the
-  session may not read (costs, secrets, the platform's tabs) and filters the
-  rest (platform items, other people's direct chats).
-- **Auf einen Blick**, above Offen: apps, agents at work, open alerts (the
-  worst named) and, for roles that see costs, this month's costs, plus
-  today's deploys, readable without a click.
-- **Chat, Offen:** the first sidebar entry and the default view, with its
-  count: "Bei mir" and "Bei anderen" across all projects. Rows carry quick
-  answers (A/B, Netto/Brutto), ✓ (with what it does), ✨ Entwurf, → Issue,
-  Ignorieren, a doc link and a jump to the message; acting makes the item
-  disappear, with Rückgängig. One finding across projects is one item with
-  the projects as chips; avatars and chips tell humans from agents.
-- **Chat, channels:** Plattform, Apps, general channels and direct chats;
-  a marker on project channels with something waiting on me. Each project
-  channel has a slim "N offen hier ▾" strip filtered to its project.
-  Message types: plain (agent answers with sources and "Korrigieren"),
-  deploy and digest lines, doc and PR comments with the quoted passage and
-  link, the ADR live card (Annehmen, Ablehnen, Kommentieren), alert and
-  security cards (compact, unfold, → Issue, Ignorieren), the AI review card
-  whose remarks are the thread, the call transcript card (→ ADR-Entwurf).
-  Threads open in place as "Gemeinsame Session · läuft auf der Plattform".
-  The composer's ✨ draft is "Nur für dich" with its sources as cards; sent
-  as my message it is mine ("mit KI-Hilfe" when largely unedited), or
-  "Agent antworten lassen". On a phone the sidebar folds into a channel
-  picker with Offen one tap away.
-- **Projekte:** the group Plattform pinned on top (the platform is a
-  project like an app: dev → prod cluster tiles, its channel `#plattform`),
-  then the apps, each with ↗ links to its channel and sites.
-- **A project** has five tabs, the same for the platform and every app, as
-  deep links `#/projekte/<id>/<tab>` that keep the "Fassung ▾":
-  **Überblick** (environments always left to right, Sandboxen → dev → prod,
-  with commit hashes; today's numbers, what is open, the Sicherheit tile;
-  for the platform its updates and apps), **Monitoring** (runtime health:
-  metrics, alerts with → Issue and "Im Chat ↗"), **Sicherheit** (findings
-  by severity, policy violations, images with SBOM and signature, secrets
-  as metadata only, access with elevations and break-glass, the audit log
-  with export; the platform's tab covers every project with a filter),
-  **Docs** (documents, ADRs, RFCs, presentations and videos with filter
-  chips, each with its visibility: "Nur ich", shared with named people, or
-  "Alle"; "Für alle freigeben" opens a pull request against the project's
-  repository, for a video with its manifest while the file stays in object
-  storage; the open document carries margin comments and tracked changes,
-  each with "Im Chat ↗") and **Architektur** (services compared with main).
-- **Dateien** (module, on `@loopfactory/files`): my files, or for owners
-  and admins all of the organisation, with size, type and age, a page at a
-  time ("Mehr laden"); a drop zone
-  and a picker; uploads with progress, cancel, retry and errors in words;
-  download through a short-lived URL; delete after a confirm. Readers see
-  and download but upload and delete nothing. The upload engine is Uppy,
-  headless (`@uppy/core` and `@uppy/aws-s3`, MIT, `src/lib/uploads.ts`):
-  one PUT or S3 multipart straight from the browser to the object store,
-  every request signed by the files endpoints; the page draws everything
-  with the console's own components and tokens.
-- **Verwaltung:** Kosten (month, forecast, budget), Team & Zugriff (who
-  has access with role, grant, last activity, elevations and hints about
-  unused rights; each role in plain words; inviting and reducing for admins).
-- **Empty states:** Secrets, KI-Modelle and the extension "Bestellungen"
-  show their place and what they will hold. The architecture diagram (a slot
-  for the diagram component) and the presentation and video previews are
-  placeholders with the real layout and navigation.
+  organisation, the roles and the theme (System, Hell, Dunkel, remembered
+  on the device). The component decides what a role reads: a customer's
+  projects hold no platform. A role without `console.chat.send` reads the
+  channels without a composer. Focusing the window reloads the session,
+  so a sign-in as someone else in another tab clears what this tab showed.
+- **Auf einen Blick**, above Offen (with `projects`): apps with their
+  health, open alerts with the worst named and linked to its Monitoring,
+  today's deploys, and the owner's tasks due and overdue.
+- **Chat, Offen** (`offen`): the first sidebar entry and the default view,
+  with its count: "Bei mir" and "Bei anderen" across all projects, each
+  row with why it is open (mentioned, alert, task, overdue). Rows carry the
+  item's actions: quick answers from its choices, ✓ and Ignorieren; acting
+  takes the item out at once and says what was done, and brings it back
+  when the component refuses. One item across projects shows the projects
+  as chips; avatars tell humans from agents and bots.
+- **Chat, channels:** Plattform, Apps and the general channels, a marker on
+  project channels with something waiting on me, and on each project
+  channel a slim "N offen hier ▾" strip filtered to its project. Messages
+  are text with mentions, deploy lines and alert cards that link to
+  Monitoring. The composer sends with an idempotency key and keeps the
+  text when sending fails.
+- **Projekte:** the group Plattform pinned on top (for those who may read
+  it), then the apps, each with its prod state, version, how far prod is
+  behind dev, what is open for me and its channel.
+- **A project** has the tabs its features give it, the same for the
+  platform and every app, as deep links `#/projekte/<id>/<tab>`:
+  **Überblick** (`projects`: environments always left to right, Sandboxen
+  → dev → prod, with commit hashes, the last deploys, what is open for me;
+  for the platform its apps) and **Monitoring** (`monitoring`: the panels
+  of an environment and a range, the alerts, a firing alert marking its
+  panel).
+- **Dateien** (module `files`, on `@loopfactory/files`): my files, or for
+  owners and admins all of the organisation, with size, type and age, a
+  page at a time ("Mehr laden"); a drop zone and a picker; uploads with
+  progress, cancel, retry and errors in words; download through a
+  short-lived URL; delete after a confirm. Readers see and download but
+  upload and delete nothing. The upload engine is Uppy, headless
+  (`@uppy/core` and `@uppy/aws-s3`, MIT, `src/lib/uploads.ts`): one PUT or
+  S3 multipart straight from the browser to the object store, every
+  request signed by the files endpoints.
+- **Empty states:** a switched-on module or extension without a screen
+  (Bestellungen, the Verwaltung pages) shows its place and where it comes
+  from.
 
 ## Data
 
-Screens read only the types in `src/data/contracts.ts` (the session, open
-items, channels and messages, drafts, projects, environments, versions and
-the project tabs) through a `ConsoleSource`; writes (`act`, `respond`,
-`send`, `shareWithAll`) go through it too, so the source decides what an
-answer changes. `ConsoleSource` is made of parts, each named after the API
-that fills it: `IdentitySource` (Zitadel session and members),
-`MessagingSource` (NATS: Offen, chat, the summary), `DeliverySource` (Flux
-status and Forgejo: projects, environments, versions, notices),
-`InsightSource` (monitoring, security, costs), `RepositorySource` (docs
-and architecture) and `FilesSource` (the files endpoints and how bytes
-travel: `createFilesClient()` and `createUppyUploader` for real, an
-in-memory store and a simulated transfer in the mock). `src/data/mock.ts` is a source over fictitious data with
-three sample accounts; write one on the platform APIs and render
-`<SourceProvider source={…}><Console /></SourceProvider>` in `src/main.tsx`
-instead of `<MockConsole>`.
+One data path: a screen reads through `useResource` (`src/api/use-resource.ts`)
+with the hooks of `src/resources.ts`, over the cache (`src/api/cache.ts`)
+and the one fetch client (`src/api/client.ts`); writes go through the
+client, Offen's optimistically with `cache.mutate`. `src/runtime.tsx`
+builds the client, the cache and the pulse once; `src/main.tsx` starts the
+pulse. Dateien has its own client on the files endpoints
+(`src/screens/files/source.tsx`).
+
+**Scenarios.** `fixtures/api/v1/<scenario>/` holds what the component
+answers, one file per route (`<route>.json`, `<route>.<id>.json` for one
+id). `default` is the golden set the Rust types round-trip; `demo` is a
+whole organisation, Nordwerk, made from the console protocol's `demo`
+scenario: its session (Mara, owner and platform admin), the platform and
+three apps, Offen, the channels and their messages. In the `demo` mode of
+Vite (`bun run --cwd web dev:ui`, `bun run --cwd web build:demo`)
+`src/dev/fixture-fetch.ts` answers `/api/v1` in the page from a scenario,
+`?scenario=<name>` picks one, `demo` is the default; it keeps what you do
+(an Offen action, a sent message) until the page reloads. The tests render
+the console on the same responder (`test/render.tsx`), as Jonas
+(Entwickler) or Lea (Lesen) by overriding the session.
+
+**Never in the product.** Only `src/main.tsx` imports `src/dev/`, by a
+dynamic import behind `import.meta.env.MODE === 'demo'`, so `vite build`
+drops it. `web/scripts/bundle-check.ts` runs after every `vite build` and
+fails when `dist/` holds the responder's mark or a scenario's build id;
+`build:demo` runs it the other way round, so the marks are known to reach
+a bundle. `src/one-data-path.test.ts` fails on an import of `data/` or a
+mock module, and decodes every scenario through the guards.
 
 ## After copying
 
@@ -464,12 +465,14 @@ instead of `<MockConsole>`.
   run `bun install` in `web/` before `cargo test`.
 - Restyle by overriding token variables after the import in `src/index.css`;
   put your name and mark in `src/brand.ts`.
-- Switch modules and extensions on or off in `src/navigation.ts`.
+- Add a module or extension to `src/navigation.ts` with its feature; the
+  session's `features` switch it on.
 - Add shadcn/ui components with its CLI (`components.json` is set up).
 - For Dateien: mount the files endpoints of `@loopfactory/files` in the
   portal's backend, set the bucket's CORS for the portal's origin (with
-  `ETag` exposed), add its origin to the CSP's `connect-src`, and give the
-  source `files: createFilesClient()` and `uploader: createUppyUploader`.
+  `ETag` exposed), add its origin to the CSP's `connect-src`, and list
+  `files` in the session's features (`src/main.tsx` already gives the page
+  `httpFilesSource()`).
   `bun test/files-server.ts` (in `web/`) starts the endpoints on a fake
   store to try the page against.
 - Routing is a tiny hash router in `src/router.ts`; swap it for a router

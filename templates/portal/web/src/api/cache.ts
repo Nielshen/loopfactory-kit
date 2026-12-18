@@ -22,7 +22,9 @@
  * - `clear` drops everything: on `session-expired` (`connect`), on logout
  *   (`logout`), and when a `session` answer names another user than the
  *   last one (a sign-in as someone else in another tab); after that switch
- *   it reloads what the screens watch.
+ *   it reloads what the screens watch. `refreshOnFocus` reloads the
+ *   session whenever the window gets the focus, so that switch is noticed
+ *   when the user comes back to this tab.
  * - At most `MAX_UNWATCHED` resources no screen watches are kept; the one
  *   used longest ago goes first, never one with a pending patch.
  *
@@ -471,6 +473,17 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
 /** Clears `cache` whenever `client` reports `session-expired`; the function returned stops it. */
 export function connect(cache: Cache, client: Pick<Client, 'onSessionExpired'>): () => void {
   return client.onSessionExpired(() => cache.clear());
+}
+
+/**
+ * Reloads the session whenever `target` (the window) gets focus: a sign-in
+ * as someone else in another tab then reaches `settle`, which clears the
+ * cache on the other user. The function returned stops it.
+ */
+export function refreshOnFocus(cache: Pick<Cache, 'invalidate'>, target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>): () => void {
+  const refresh = (): void => cache.invalidate('/api/v1/session');
+  target.addEventListener('focus', refresh);
+  return () => target.removeEventListener('focus', refresh);
 }
 
 /** Signs out: the cache is cleared whatever the component answers. */

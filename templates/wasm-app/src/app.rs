@@ -197,15 +197,19 @@ fn unavailable(what: &str, error: &KitError) -> Response {
 }
 
 /// Serves the embedded frontend. A path without a file extension that
-/// matches no file is an app route: it gets `index.html`.
+/// matches no file is an app route: it gets `index.html`. The path is
+/// percent-decoded first, since files are embedded under their real names.
 pub fn static_file(assets: &[Asset], req: &Request) -> Response {
     if !matches!(req.method, Method::Get | Method::Head) {
         return Response::error(405, "method", "method not allowed");
     }
-    let path = if req.path == "/" {
+    let Some(decoded) = decode_path(&req.path) else {
+        return Response::error(400, "path", "bad path");
+    };
+    let path = if decoded == "/" {
         "/index.html"
     } else {
-        req.path.as_str()
+        decoded.as_str()
     };
     let last = path.rsplit('/').next().unwrap_or_default();
     let asset = assets.iter().find(|a| a.path == path).or_else(|| {
@@ -241,4 +245,49 @@ pub fn static_file(assets: &[Asset], req: &Request) -> Response {
         response = response.with_body(asset.body);
     }
     response
+}
+
+/// Percent-decodes a request path segment by segment. `None` for a
+/// malformed escape, a result that is not UTF-8, or a segment that could
+/// step outside the files: `.`, `..`, an encoded `/` or `\`, or a control
+/// character.
+fn decode_path(path: &str) -> Option<String> {
+    let mut decoded = String::with_capacity(path.len());
+    for segment in path.split('/').skip(1) {
+        let segment = percent_decode(segment)?;
+        if segment == "."
+            || segment == ".."
+            || segment.contains(['/', '\\'])
+            || segment.chars().any(char::is_control)
+        {
+            return None;
+        }
+        decoded.push('/');
+        decoded.push_str(&segment);
+    }
+    Some(decoded)
+}
+
+fn percent_decode(segment: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(segment.len());
+    let mut rest = segment.bytes();
+    while let Some(b) = rest.next() {
+        if b == b'%' {
+            let high = hex_digit(rest.next()?)?;
+            let low = hex_digit(rest.next()?)?;
+            bytes.push((high << 4) | low);
+        } else {
+            bytes.push(b);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }

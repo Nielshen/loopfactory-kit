@@ -28,6 +28,16 @@ const ASSETS: &[Asset] = &[
         content_type: "image/svg+xml",
         body: b"<svg/>",
     },
+    Asset {
+        path: "/read me.txt",
+        content_type: "text/plain; charset=utf-8",
+        body: b"spaced",
+    },
+    Asset {
+        path: "/grüße.txt",
+        content_type: "text/plain; charset=utf-8",
+        body: b"non-ascii",
+    },
 ];
 
 fn call(host: &FakeHost, req: Request) -> Response {
@@ -246,4 +256,43 @@ fn static_files_take_get_and_head_only() {
     assert!(head.body.is_empty());
     assert_eq!(head.header("content-type"), Some("image/svg+xml"));
     assert_eq!(call(&host, Request::new(Method::Post, "/")).status, 405);
+}
+
+#[test]
+fn static_paths_are_percent_decoded() {
+    let host = host();
+    let spaced = call(&host, Request::new(Method::Get, "/read%20me.txt"));
+    assert_eq!(spaced.status, 200);
+    assert_eq!(spaced.body, b"spaced");
+    let non_ascii = call(&host, Request::new(Method::Get, "/gr%C3%BC%C3%9Fe.txt"));
+    assert_eq!(non_ascii.status, 200);
+    assert_eq!(non_ascii.body, b"non-ascii");
+    let encoded = call(
+        &host,
+        Request::new(Method::Get, "/%61ssets/index-abc123.js"),
+    );
+    assert_eq!(encoded.body, b"js");
+}
+
+#[test]
+fn decoded_traversal_and_bad_escapes_are_refused() {
+    let host = host();
+    for path in [
+        "/%2e%2e/index.html",
+        "/%2E%2E",
+        "/assets/%2e%2e/index.html",
+        "/assets/../index.html",
+        "/./index.html",
+        "/%2e/index.html",
+        "/assets%2findex-abc123.js",
+        "/assets%5cindex-abc123.js",
+        "/index.html%00",
+        "/%zz",
+        "/%e",
+        "/%ff.txt",
+    ] {
+        let res = call(&host, Request::new(Method::Get, path));
+        assert_eq!(res.status, 400, "{path}");
+        assert_eq!(json_body(&res)["error"]["code"], "path", "{path}");
+    }
 }

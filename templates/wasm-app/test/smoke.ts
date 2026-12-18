@@ -12,9 +12,12 @@
 const appUrl = process.argv[2] ?? 'http://127.0.0.1:8000';
 const [natsHost = '127.0.0.1', natsPort = '4222'] = (process.argv[3] ?? '127.0.0.1:4222').split(':');
 
-/** Just enough of the NATS text protocol: CONNECT, SUB, PUB, MSG, PING. */
+/**
+ * Just enough of the NATS text protocol: CONNECT, SUB, PUB, MSG, PING.
+ * It buffers bytes, since MSG gives its payload size in bytes.
+ */
 class MiniNats {
-  private buffer = '';
+  private buffer: Buffer = Buffer.alloc(0);
   private nextSid = 1;
   private handlers = new Map<string, (subject: string, replyTo: string | undefined, body: string) => void>();
   private socket!: Awaited<ReturnType<typeof Bun.connect>>;
@@ -27,7 +30,7 @@ class MiniNats {
       port,
       socket: {
         data: (_socket, chunk) => {
-          this.buffer += chunk.toString('utf8');
+          this.buffer = Buffer.concat([this.buffer, chunk]);
           this.drain(ready);
         },
       },
@@ -40,26 +43,29 @@ class MiniNats {
     for (;;) {
       const end = this.buffer.indexOf('\r\n');
       if (end < 0) return;
-      const line = this.buffer.slice(0, end);
+      const line = this.buffer.toString('utf8', 0, end);
       if (line.startsWith('INFO ')) {
-        this.buffer = this.buffer.slice(end + 2);
+        this.buffer = this.buffer.subarray(end + 2);
         ready();
       } else if (line === 'PING') {
-        this.buffer = this.buffer.slice(end + 2);
+        this.buffer = this.buffer.subarray(end + 2);
         this.socket.write('PONG\r\n');
       } else if (line.startsWith('MSG ')) {
         const parts = line.split(' ');
         const size = Number(parts[parts.length - 1]);
         if (this.buffer.length < end + 2 + size + 2) return;
-        const body = this.buffer.slice(end + 2, end + 2 + size);
-        this.buffer = this.buffer.slice(end + 2 + size + 2);
+        const body = this.buffer.toString('utf8', end + 2, end + 2 + size);
+        this.buffer = this.buffer.subarray(end + 2 + size + 2);
         const [, subject = '', sid = '', maybeReply] = parts;
         const replyTo = parts.length === 5 ? maybeReply : undefined;
         this.handlers.get(sid)?.(subject, replyTo, body);
       } else if (line.startsWith('-ERR')) {
-        throw new Error(`nats: ${line}`);
+        // Thrown here, in the socket callback, it would reach no awaiting
+        // code and the test would fail later on a timeout instead.
+        console.error(`FAIL nats-server answered ${line}`);
+        process.exit(1);
       } else {
-        this.buffer = this.buffer.slice(end + 2);
+        this.buffer = this.buffer.subarray(end + 2);
       }
     }
   }
@@ -188,6 +194,9 @@ check('a missing note is 404', missing.status === 404, `${missing.status}`);
 const greet = await fetch(`${appUrl}/api/greet`, { method: 'POST', body: JSON.stringify({ name: 'Ada' }) });
 const greeting = (await greet.json()) as { reply?: { greeting?: string } };
 check('POST /api/greet does NATS request/reply', greeting.reply?.greeting === 'Hi Ada', JSON.stringify(greeting));
+const wide = await fetch(`${appUrl}/api/greet`, { method: 'POST', body: JSON.stringify({ name: 'Zoë 🙂' }) });
+const wideGreeting = (await wide.json()) as { reply?: { greeting?: string } };
+check('a non-ASCII name survives the NATS round trip', wideGreeting.reply?.greeting === 'Hi Zoë 🙂', JSON.stringify(wideGreeting));
 
 const big = await fetch(`${appUrl}/api/notes/big`, { method: 'PUT', body: 'x'.repeat(70 * 1024) });
 check('an oversized body is refused', big.status === 413, `${big.status}`);

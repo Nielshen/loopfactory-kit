@@ -40,6 +40,9 @@ jobs:
       WASH_SHA256: 6b59bc85f92ad82a81390323042b20b6a3c09f8d8ded50c13da1c535d76f12b9
       NATS_VERSION: 2.15.4
       NATS_SHA256: f18e89a0646174fef4eae3ba9f6e8bec96f277657f089f1c2e6b51d3f37b9d85
+      # sha256 of static.rust-lang.org/dist/channel-rust-<channel>.toml for the
+      # channel in templates/wasm-app/rust-toolchain.toml; change both together.
+      RUST_MANIFEST_SHA256: 5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273
     defaults:
       run:
         working-directory: templates/wasm-app
@@ -52,8 +55,26 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: .
-      - name: Rust toolchain from rust-toolchain.toml
-        run: rustup toolchain install
+      # rustup comes with the runner image, like curl and sha256sum. It checks
+      # every component it downloads against the channel manifest; that
+      # manifest is pinned here. rustup stores it re-serialised, so the check
+      # after the install compares hashes: every one rustup went by must be
+      # in the pinned manifest.
+      - name: Rust toolchain from rust-toolchain.toml, manifest pinned
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          pinned="${RUNNER_TEMP}/channel-rust.toml"
+          curl -fsSL -o "$pinned" "https://static.rust-lang.org/dist/channel-rust-${channel}.toml"
+          echo "${RUST_MANIFEST_SHA256}  ${pinned}" | sha256sum -c -
+          rustup toolchain install
+          used="$(rustc --print sysroot)/lib/rustlib/multirust-channel-manifest.toml"
+          hashes() { grep -oE '^(xz_)?hash = "[0-9a-f]{64}"' "$1" | sort -u; }
+          test -n "$(hashes "$used")"
+          unknown="$(comm -23 <(hashes "$used") <(hashes "$pinned"))"
+          if [ -n "$unknown" ]; then
+            echo "rustup installed from a manifest with hashes the pinned one lacks" >&2
+            exit 1
+          fi
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

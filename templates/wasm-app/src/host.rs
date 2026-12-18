@@ -83,9 +83,11 @@ fn too_large() -> Response {
     Response::error(413, "too-large", "request body too large")
 }
 
-/// Reads the body, at most `limit` bytes; `None` if it is longer.
+/// Reads the body, at most `limit` bytes; `None` if it is longer. Tells
+/// the host how consuming it ended: fine only after a complete read.
 async fn read_body(request: WasiRequest, limit: usize) -> Option<Vec<u8>> {
-    let (done_tx, done_rx) = bindings::wit_future::new(|| Ok(()));
+    // The default is written only if the result below never is.
+    let (done_tx, done_rx) = bindings::wit_future::new(|| Err(ErrorCode::InternalError(None)));
     let (mut body, _trailers) = WasiRequest::consume_body(request, done_rx);
     let mut buf = Vec::with_capacity(limit.min(8 * 1024) + 1);
     let result = loop {
@@ -102,7 +104,13 @@ async fn read_body(request: WasiRequest, limit: usize) -> Option<Vec<u8>> {
             StreamResult::Dropped | StreamResult::Cancelled => break Some(buf),
         }
     };
-    drop(done_tx);
+    let done = match result {
+        Some(_) => Ok(()),
+        None => Err(ErrorCode::HttpRequestBodySize(None)),
+    };
+    wit_bindgen::spawn_local(async move {
+        let _ = done_tx.write(done).await;
+    });
     result
 }
 

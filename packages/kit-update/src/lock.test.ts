@@ -77,7 +77,32 @@ test('PROTECTED lists files and directories, with comments, and protects itself'
 });
 
 test('the rename is one pass: a name that holds the template name is not renamed twice', () => {
-  expect(renamed('portal and portal_x', 'portal', 'acme-portal')).toBe('acme-portal and acme-portal_x');
+  expect(renamed('portal and portal_x', 'portal', 'acme-portal')).toBe('acme-portal and acme_portal_x');
   expect(renamed('wasm-app, wasm_app', 'wasm-app', 'shop-app')).toBe('shop-app, shop_app');
   expect(renamed('same', 'demo', 'demo')).toBe('same');
+  // The harness's old two passes, kept to update a copy new-app made before a2ed56a.
+  expect(renamed('portal and portal_x', 'portal', 'acme-portal', 'two-pass')).toBe('acme-acme_portal and acme-acme_portal_x');
+});
+
+interface RenameCase {
+  readonly template: string;
+  readonly app: string;
+  readonly input: string;
+  readonly expected: string;
+  readonly note?: string;
+}
+
+const contract = (await Bun.file(new URL('../fixtures/rename-contract.json', import.meta.url)).json()) as {
+  readonly cases: readonly RenameCase[];
+};
+
+test("the rename contract: each case renames as the harness's new-app renames it", () => {
+  expect(contract.cases.length).toBeGreaterThan(0);
+  for (const { template, app, input, expected } of contract.cases)
+    expect({ template, app, input, output: renamed(input, template, app) }).toEqual({ template, app, input, output: expected });
+});
+
+test('the rename contract pins the known gaps it shares with the harness', () => {
+  const gaps = contract.cases.filter((one) => one.note?.startsWith('known gap') === true).map((one) => one.input);
+  expect(gaps).toEqual(['mod portal;', 'let portal = 1;']);
 });

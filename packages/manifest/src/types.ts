@@ -116,7 +116,10 @@ export interface OutboundHost {
 export interface StandaloneContext {
   /** The namespace the objects are written into. */
   namespace: string;
-  /** The app's name: object names and the pod label `app.kubernetes.io/name`. */
+  /**
+   * The app's name: object names and the pod label `app.kubernetes.io/name`.
+   * An RFC 1035 label, since it names the Service.
+   */
   appName: string;
   /** The port the app's container listens on; 8080 by default. */
   port?: number;
@@ -131,6 +134,19 @@ export interface StandaloneContext {
    * `[[call]]`.
    */
   natsUrl?: string;
+  /**
+   * The port the NATS pods listen on, when it differs from the URL's port
+   * (a Service port mapped to another target port). A NetworkPolicy
+   * matches the pod's port, not the Service's.
+   */
+  natsPort?: number;
+  /**
+   * The ingress controller's namespace. With it, only pods there reach the
+   * app port; without it, pods of every namespace do.
+   */
+  ingressNamespace?: string;
+  /** The Ingress's class; without it, the cluster's default class serves it. */
+  ingressClassName?: string;
 }
 
 export interface SecretKeyRef {

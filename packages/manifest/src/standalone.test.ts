@@ -155,6 +155,25 @@ describe("renderStandalone", () => {
     expect(policy(unused.objects).spec["egress"]).toEqual([DNS]);
   });
 
+  test("natsPort overrides the URL's port for the policy", () => {
+    const result = renderStandalone({ schema: 1, capabilities: { keyvalue: true } }, { ...CTX, natsUrl: "nats://nats.nats:4222", natsPort: 14222 });
+    expect(result.env).toEqual([{ name: "NATS_URL", value: "nats://nats.nats:4222" }]);
+    expect(policy(result.objects).spec["egress"]).toEqual([DNS, { to: [{ namespaceSelector: {} }], ports: [{ protocol: "TCP", port: 14222 }] }]);
+  });
+
+  test("ingressNamespace narrows ingress; ingressClassName is set on the Ingress", () => {
+    const result = renderStandalone(
+      { schema: 1, network: { public: ["shop.example.com"] } },
+      { ...CTX, ingressNamespace: "ingress-nginx", ingressClassName: "nginx" },
+    );
+    expect(policy(result.objects).spec["ingress"]).toEqual([
+      { from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "ingress-nginx" } } }], ports: [{ protocol: "TCP", port: 8080 }] },
+    ]);
+    expect(result.objects[2]!.spec["ingressClassName"]).toBe("nginx");
+    const plain = renderStandalone({ schema: 1, network: { public: ["shop.example.com"] } }, CTX);
+    expect("ingressClassName" in plain.objects[2]!.spec).toBe(false);
+  });
+
   test("blobstore and services are reported, not rendered", () => {
     const result = renderStandalone(
       { schema: 1, capabilities: { blobstore: true }, service: [{ name: "pdf", runtime: "native" }] },
@@ -182,7 +201,11 @@ keyvalue = { buckets = ["sessions"] }
     );
     expect(result.objects.map((o) => o.kind)).toEqual(["NetworkPolicy", "Service", "Ingress"]);
     expect(result.warnings.map((w) => w.code)).toEqual(["outbound-not-enforced"]);
-    expect(JSON.stringify(result)).not.toContain("postgres://");
+    expect(result.env).toEqual([
+      { name: "DATABASE_URL", valueFrom: { secretKeyRef: { name: "web-db", key: "url" } } },
+      { name: "NATS_URL", value: "nats://nats.nats:4222" },
+    ]);
+    expect(result.env.some((e) => e.name === "DATABASE_URL" && "value" in e)).toBe(false);
   });
 
   test("objects do not share mutable label maps", () => {
@@ -197,24 +220,53 @@ describe("renderStandalone: invalid context", () => {
   test.each([
     [{ namespace: "Shop" }, "invalid namespace"],
     [{ appName: "web_1" }, "invalid appName"],
+    [{ appName: "9shop" }, "invalid appName"],
+    [{ namespace: undefined }, "invalid namespace"],
+    [{ namespace: null }, "invalid namespace"],
+    [{ appName: undefined }, "invalid appName"],
+    [{ appName: null }, "invalid appName"],
+    [{ appName: 7 }, "invalid appName"],
+    [{ natsPort: 0 }, "invalid natsPort"],
+    [{ ingressNamespace: null }, "invalid ingressNamespace"],
+    [{ ingressNamespace: "Ingress" }, "invalid ingressNamespace"],
+    [{ ingressClassName: "a..b" }, "invalid ingressClassName"],
+    [{ postgresUrlSecret: null }, "invalid postgresUrlSecret"],
+    [{ postgresUrlSecret: {} }, "invalid postgresUrlSecret.name"],
+    [{ postgresUrlSecret: { name: null } }, "invalid postgresUrlSecret.name"],
+    [{ postgresUrlSecret: { name: "a..b" } }, "invalid postgresUrlSecret.name"],
+    [{ postgresUrlSecret: { name: "a.-b" } }, "invalid postgresUrlSecret.name"],
+    [{ postgresUrlSecret: { name: `${"a".repeat(63)}.`.repeat(4) + "a" } }, "invalid postgresUrlSecret.name"],
+    [{ postgresUrlSecret: { name: "web-db", key: null } }, "invalid postgresUrlSecret.key"],
+    [{ natsUrl: null }, "invalid natsUrl"],
+    [{ natsUrl: "nats://nats.nats:0" }, "port 0"],
     [{ port: 0 }, "invalid port"],
     [{ port: 8080.5 }, "invalid port"],
     [{ postgresUrlSecret: { name: "Web DB" } }, "invalid postgresUrlSecret.name"],
     [{ postgresUrlSecret: { name: "web-db", key: "a/b" } }, "invalid postgresUrlSecret.key"],
     [{ natsUrl: "not a url" }, "invalid natsUrl"],
     [{ natsUrl: "http://nats.nats:4222" }, "nats:// or tls://"],
-  ] as [Partial<StandaloneContext>, string][])("%j", (patch, message) => {
-    expect(() => renderStandalone({ schema: 1 }, { ...CTX, ...patch })).toThrow(message);
+  ] as [Record<string, unknown>, string][])("%j", (patch, message) => {
+    expect(() => renderStandalone({ schema: 1 }, { ...CTX, ...patch } as StandaloneContext)).toThrow(message);
   });
 
-  test("credentials in natsUrl are refused and never echoed", () => {
+  test("a valid dotted Secret name passes", () => {
+    expect(() => renderStandalone({ schema: 1 }, { ...CTX, postgresUrlSecret: { name: "web.db-1" } })).not.toThrow();
+  });
+
+  test.each([
+    ["user and password", "nats://app:hunter2@nats.nats:4222", "carries credentials"],
+    ["token only", "nats://hunter2@nats.nats:4222", "carries credentials"],
+    ["password only", "nats://:hunter2@nats.nats:4222", "carries credentials"],
+    ["in an invalid URL", "nats://app:hunter2@nats nats", "invalid natsUrl"],
+    ["with a wrong scheme", "http://app:hunter2@nats.nats", "carries credentials"],
+  ])("credentials in natsUrl (%s) are refused and never echoed", (_, natsUrl, expected) => {
     let message = "";
     try {
-      renderStandalone({ schema: 1 }, { ...CTX, natsUrl: "nats://app:hunter2@nats.nats:4222" });
+      renderStandalone({ schema: 1 }, { ...CTX, natsUrl });
     } catch (error) {
       message = String(error);
     }
-    expect(message).toContain("carries credentials");
+    expect(message).toContain(expected);
     expect(message).not.toContain("hunter2");
   });
 });

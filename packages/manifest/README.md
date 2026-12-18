@@ -82,19 +82,22 @@ const parsed = parseAppManifest(text);
 if ("errors" in parsed) throw new Error("invalid app.toml");
 const { podLabels, env, objects, warnings } = renderStandalone(parsed.manifest, {
   namespace: "shop",
-  appName: "web",
+  appName: "web",                               // an RFC 1035 label: it names the Service
   port: 8080,                                   // the container port, 8080 by default
   postgresUrlSecret: { name: "web-db" },        // key "url" by default
   natsUrl: "nats://nats.nats:4222",             // no credentials in the URL
+  natsPort: 4222,                               // the NATS pods' port, if not the URL's
+  ingressNamespace: "ingress-nginx",            // only the controller reaches the app
+  ingressClassName: "nginx",                    // else the cluster's default class
 });
 ```
 
 | `app.toml` | Rendered |
 | --- | --- |
 | always | a `NetworkPolicy` for the pods with `app.kubernetes.io/name: <appName>`: ingress closed, egress DNS only (`kube-dns` in `kube-system`, port 53) |
-| `public` | ingress on the app port from pods in the cluster (the ingress controller), a `Service` on port 80 and an `Ingress` with one rule per domain and TLS from the Secret `<appName>-tls`, which you provide |
+| `public` | ingress on the app port from pods in `ingressNamespace`, or in every namespace without it; a `Service` on port 80 and an `Ingress` with one rule per domain and TLS from the Secret `<appName>-tls`, which you provide |
 | `postgres` with `postgresUrlSecret` | `DATABASE_URL` from the Secret by `secretKeyRef`; egress on TCP 5432 to pods in the cluster |
-| `keyvalue`, `messaging` or `[[call]]` with `natsUrl` | `NATS_URL`; egress on the URL's port (4222 by default) to pods in the cluster |
+| `keyvalue`, `messaging` or `[[call]]` with `natsUrl` | `NATS_URL`; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default) |
 | `outbound` | nothing: each entry stays closed and becomes a warning |
 | `blobstore`, `[[service]]` | nothing, with a warning |
 
@@ -105,6 +108,23 @@ context entry without its capability is not wired. Postgres and NATS are
 opened only to pods inside the cluster, not to outside addresses: for a
 managed database outside the cluster, add a policy of your own. An
 ingress controller on the host network may need one too.
+
+Assumptions about the cluster:
+
+- **DNS** is CoreDNS with the label `k8s-app: kube-dns` in `kube-system`.
+  NodeLocal DNSCache, or a distribution with other DNS labels or
+  namespaces, needs a DNS rule of your own.
+- **Ports** in a `NetworkPolicy` match the pod's port, not the Service's.
+  If the NATS Service maps its port to another target port, pass that
+  target port as `natsPort`. Postgres is assumed on 5432, since the
+  connection string stays in the Secret.
+- **Ingress:** without `ingressNamespace`, every pod in the cluster
+  reaches the app port, not only the ingress controller; name the
+  controller's namespace to narrow it. Without `ingressClassName`, the
+  cluster needs a default `IngressClass`.
+- **Names:** `namespace` is an RFC 1123 label, `appName` an RFC 1035
+  label (it starts with a letter), and Secret and class names RFC 1123
+  subdomains. An invalid context throws.
 
 **Why `outbound` stays closed.** A plain `NetworkPolicy` matches IP
 blocks, not host names, and the addresses behind a name change. The

@@ -12,8 +12,10 @@ export const DEFAULT_APP_PORT = 8080;
 const POSTGRES_PORT = 5432;
 const NATS_PORT = 4222;
 
+/** RFC 1123 label: namespaces and the parts of a Secret name. */
 const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const DNS_SUBDOMAIN = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
+/** RFC 1035 label: a Service name must start with a letter. */
+const DNS_1035_LABEL = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const SECRET_KEY = /^[-._a-zA-Z0-9]{1,253}$/;
 
 /**
@@ -90,7 +92,7 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
   if (natsPath) {
     if (ctx.natsUrl) {
       env.push({ name: "NATS_URL", value: ctx.natsUrl });
-      egress.push(inCluster(natsPort(ctx.natsUrl)));
+      egress.push(inCluster(ctx.natsPort ?? natsUrlPort(ctx.natsUrl)));
     } else {
       warnings.push({
         code: "nats-unwired",
@@ -117,7 +119,7 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
       spec: {
         podSelector: { matchLabels: { ...podLabels } },
         policyTypes: ["Ingress", "Egress"],
-        ingress: hosts.length ? [{ from: [{ namespaceSelector: {} }], ports: [{ protocol: "TCP", port }] }] : [],
+        ingress: hosts.length ? [{ from: [{ namespaceSelector: ingressFrom(ctx) }], ports: [{ protocol: "TCP", port }] }] : [],
         egress,
       },
     },
@@ -139,6 +141,7 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
         kind: "Ingress",
         metadata: metadata(ctx.appName),
         spec: {
+          ...(ctx.ingressClassName === undefined ? {} : { ingressClassName: ctx.ingressClassName }),
           tls: [{ hosts: [...hosts], secretName: `${ctx.appName}-tls` }],
           rules: hosts.map((host) => ({
             host,
@@ -165,26 +168,54 @@ function inCluster(port: number): Record<string, unknown> {
   return { to: [{ namespaceSelector: {} }], ports: [{ protocol: "TCP", port }] };
 }
 
-function natsPort(url: string): number {
+/** Every namespace, or only the ingress controller's when the context names it. */
+function ingressFrom(ctx: StandaloneContext): Record<string, unknown> {
+  return ctx.ingressNamespace === undefined ? {} : { matchLabels: { "kubernetes.io/metadata.name": ctx.ingressNamespace } };
+}
+
+function natsUrlPort(url: string): number {
   return Number(new URL(url).port || NATS_PORT);
 }
 
 function checkContext(ctx: StandaloneContext): void {
-  if (!DNS_LABEL.test(ctx.namespace)) fail("namespace", ctx.namespace, "a DNS label");
-  if (!DNS_LABEL.test(ctx.appName)) fail("appName", ctx.appName, "a DNS label");
-  if (ctx.port !== undefined && !(Number.isInteger(ctx.port) && ctx.port >= 1 && ctx.port <= 65535)) {
-    fail("port", ctx.port, "a port from 1 to 65535");
+  if (typeof ctx !== "object" || ctx === null) throw new Error("invalid context: expected an object");
+  label("namespace", ctx.namespace, DNS_LABEL, "an RFC 1123 label");
+  label("appName", ctx.appName, DNS_1035_LABEL, "an RFC 1035 label: lower case, starting with a letter");
+  if (ctx.port !== undefined) checkPort("port", ctx.port);
+  if (ctx.natsPort !== undefined) checkPort("natsPort", ctx.natsPort);
+  if (ctx.ingressNamespace !== undefined) label("ingressNamespace", ctx.ingressNamespace, DNS_LABEL, "an RFC 1123 label");
+  if (ctx.ingressClassName !== undefined && !isSubdomain(ctx.ingressClassName)) {
+    fail("ingressClassName", ctx.ingressClassName, "an IngressClass name");
   }
   const secret = ctx.postgresUrlSecret;
-  if (secret) {
-    if (!DNS_SUBDOMAIN.test(secret.name)) fail("postgresUrlSecret.name", secret.name, "a Secret name");
-    if (secret.key !== undefined && !SECRET_KEY.test(secret.key)) fail("postgresUrlSecret.key", secret.key, "a Secret key");
+  if (secret !== undefined) {
+    if (typeof secret !== "object" || secret === null) fail("postgresUrlSecret", secret, "{ name, key? }");
+    if (!isSubdomain(secret.name)) fail("postgresUrlSecret.name", secret.name, "a Secret name");
+    if (secret.key !== undefined && !(typeof secret.key === "string" && SECRET_KEY.test(secret.key))) {
+      fail("postgresUrlSecret.key", secret.key, "a Secret key");
+    }
   }
   if (ctx.natsUrl !== undefined) checkNatsUrl(ctx.natsUrl);
 }
 
+function label(field: string, value: unknown, pattern: RegExp, expected: string): void {
+  if (typeof value !== "string" || !pattern.test(value)) fail(field, value, expected);
+}
+
+function checkPort(field: string, value: unknown): void {
+  if (!(typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535)) {
+    fail(field, value, "a port from 1 to 65535");
+  }
+}
+
+/** RFC 1123 subdomain: dot-separated labels, at most 253 characters. */
+function isSubdomain(value: unknown): boolean {
+  return typeof value === "string" && value.length <= 253 && value.split(".").every((part) => DNS_LABEL.test(part));
+}
+
 /** The URL is never echoed: a wrong one may hold a credential. */
-function checkNatsUrl(value: string): void {
+function checkNatsUrl(value: unknown): void {
+  if (typeof value !== "string") throw new Error("invalid natsUrl: expected a string");
   let url: URL;
   try {
     url = new URL(value);
@@ -196,6 +227,7 @@ function checkNatsUrl(value: string): void {
   }
   if (url.protocol !== "nats:" && url.protocol !== "tls:") throw new Error("invalid natsUrl: expected a nats:// or tls:// URL");
   if (!url.hostname) throw new Error("invalid natsUrl: expected a URL with a host");
+  if (url.port === "0") throw new Error("invalid natsUrl: port 0");
 }
 
 function fail(field: string, value: unknown, expected: string): never {

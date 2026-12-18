@@ -77,6 +77,21 @@ describe('Offline', () => {
     expect(line()).toBeTruthy();
   }, 20_000);
 
+  test('back online, the line goes at once, not after the backoff', async () => {
+    const pulse = pulseFails();
+    const { runtime, pulses, time } = await channel(pulse);
+    pulse.set('network');
+    await pulses(4);
+    expect(line()).toBeTruthy();
+    pulse.set(null);
+    act(() => window.dispatchEvent(new Event('online')));
+    // A second, not the minute the backoff has reached.
+    await act(() => time.advance(1_000));
+    expect(runtime.poller.health().failures).toBe(0);
+    expect(line()).toBeNull();
+    expect(send()).toHaveProperty('disabled', false);
+  }, 20_000);
+
   test('the browser saying offline is enough', async () => {
     const pulse = pulseFails();
     await channel(pulse);

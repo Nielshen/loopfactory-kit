@@ -288,6 +288,24 @@ describe('health', () => {
     expect(poller.health().okAt).toBeGreaterThan(0);
   });
 
+  test('retryNow polls at once while pulses get no answer, and does nothing otherwise', async () => {
+    const lost: Step[] = ['network', 'network', 'network'];
+    const { time, at, poller } = setup([OK, ...lost, ...lost, ...lost, OK]);
+    poller.start();
+    await time.advance(0);
+    poller.retryNow();
+    await time.advance(0);
+    expect(at).toHaveLength(1);
+    // Three pulses lost, with their retries: 4 s, 8 s and 16 s apart.
+    await time.advance(40_000);
+    expect(poller.health().failures).toBe(3);
+    const before = at.length;
+    poller.retryNow();
+    await time.advance(1_000);
+    expect(at.length).toBe(before + 1);
+    expect(poller.health().failures).toBe(0);
+  });
+
   test('the same object until a field moves; the interval follows the mode and pollMs', async () => {
     const { time, poller, presence } = setup([OK, OK, json(200, pulse((p) => (p.pollMs = 20_000)))]);
     poller.start();

@@ -208,7 +208,7 @@ function StatusLines() {
   );
 }
 
-function Shell({ session, place }: { session: Session; place: Place }) {
+function Shell({ session, place, expired = false }: { session: Session; place: Place; expired?: boolean }) {
   const [palette, setPalette] = useState(false);
   const togglePalette = useCallback(() => setPalette((open) => !open), []);
   const openPalette = useCallback(() => setPalette(true), []);
@@ -242,7 +242,8 @@ function Shell({ session, place }: { session: Session; place: Place }) {
         {screen(place, session)}
       </div>
       <BottomBar route={route} session={session} onPalette={openPalette} />
-      <ShellKeys session={session} place={place} onPalette={togglePalette} />
+      {/* Behind the expired dialog no key moves the console. */}
+      {!expired && <ShellKeys session={session} place={place} onPalette={togglePalette} />}
       <Signals session={session} />
       {palette && (
         <Suspense fallback={null}>
@@ -296,7 +297,7 @@ function ConsoleShell() {
   if (atRoot && start !== undefined) return <div className="min-h-screen" />;
   return (
     <>
-      <Shell session={data} place={place} />
+      <Shell session={data} place={place} expired={expired && current === undefined} />
       {expired && current === undefined && <ExpiredDialog />}
     </>
   );

@@ -33,7 +33,9 @@ export function useSkeleton(loading: boolean): boolean {
 
 /**
  * A region that loads: `skeleton` while the skeleton shows, nothing before
- * it, `children` once loaded. `label` names what loads ("Offen").
+ * it, `children` once loaded. `label` names what loads ("Offen"). Keep it
+ * mounted across the load and pass the real `loading`: a `Loading` that is
+ * taken away when the data comes cannot hold its skeleton the 300 ms.
  */
 export function Loading({
   loading,

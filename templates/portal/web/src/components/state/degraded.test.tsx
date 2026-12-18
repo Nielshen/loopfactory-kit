@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { act, screen } from '@testing-library/react';
+import { useState } from 'react';
 import type { Snapshot } from '@/api/cache';
 import { a11yViolations, errorOf, fakeClock, renderInRuntime, scenario } from '../../../test/render';
 import { Degraded } from './degraded';
@@ -41,6 +42,29 @@ describe('Degraded', () => {
     await act(() => time.advance(0));
     expect(await screen.findByText(/^Monitoring ist gerade nicht erreichbar/)).toBeTruthy();
     expect(screen.getByText('Letzte Werte').parentElement?.className).not.toContain('opacity-60');
+  });
+
+  test('a source going down and up again keeps the section mounted, and the focus in it', async () => {
+    let flip: (s: Snapshot<unknown>) => void = () => {};
+    function Flipping() {
+      const [snapshot, setSnapshot] = useState<Snapshot<unknown>>({ data, state: 'ready', at: START, error: null });
+      flip = setSnapshot;
+      return (
+        <main>
+          <Degraded snapshot={snapshot} source="Monitoring">
+            <button type="button">Zeile</button>
+          </Degraded>
+        </main>
+      );
+    }
+    renderInRuntime(<Flipping />);
+    const row = screen.getByRole('button', { name: 'Zeile' });
+    row.focus();
+    act(() => flip({ data, state: 'stale', at: START, error: errorOf('unavailable') }));
+    expect(document.querySelector('[data-state="degraded"]')).toBeTruthy();
+    act(() => flip({ data, state: 'ready', at: START, error: null }));
+    expect(screen.getByRole('button', { name: 'Zeile' })).toBe(row);
+    expect(document.activeElement).toBe(row);
   });
 
   test('a failure of another kind is not a down source', () => {

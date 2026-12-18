@@ -17,6 +17,9 @@
  *   gateway's `502`, `503` or `504` (the offline line shows after two),
  *   and keeps when the last one succeeded and the interval in effect, so a
  *   screen can tell data older than twice that interval (plan 3.2).
+ *   While pulses fail so, `retryNow` (the browser's `online`) and the tab
+ *   getting focus poll at once instead of waiting out the backoff, so the
+ *   offline line goes as soon as the connection is back.
  * - One request at a time, sending the last `cursor` and `ETag`; a `304`
  *   changes nothing.
  * - The cache's `clear` (logout, `session-expired`) drops the last pulse,
@@ -74,6 +77,8 @@ export interface Poller {
   subscribe(listener: () => void): () => void;
   /** The same object until it changes. */
   health(): PollHealth;
+  /** Polls at once while pulses fail for want of a connection; a `Retry-After` still holds. */
+  retryNow(): void;
   /** Called when `health()` changed. */
   watchHealth(listener: () => void): () => void;
   /** Stops, and lets go of the cache and the listeners. */
@@ -243,12 +248,20 @@ export function createPoller(deps: PollerDeps): Poller {
     unlisten = null;
   }
 
+  function retryNow(): void {
+    if (state !== 'polling' || controller !== null || unreachable === 0) return;
+    errors = 0;
+    lastAt = null;
+    schedule();
+  }
+
   function changed(): void {
     const hidden = presence.mode() === 'hidden';
     hiddenSince = hidden ? (hiddenSince ?? clock.now()) : null;
     if (state === 'idle' && !hidden) state = 'polling';
     refreshHealth();
-    schedule();
+    if (presence.mode() === 'focused' && unreachable > 0) retryNow();
+    else schedule();
   }
 
   return {
@@ -273,6 +286,7 @@ export function createPoller(deps: PollerDeps): Poller {
       };
     },
     health: () => health,
+    retryNow,
     watchHealth(listener) {
       healthListeners.add(listener);
       return () => {

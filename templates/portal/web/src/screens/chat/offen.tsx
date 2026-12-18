@@ -37,40 +37,40 @@ export function Offen({ items, projects, snapshot }: { items: readonly BallItem[
         {actions.toast}
       </header>
       <Degraded snapshot={snapshot} section="insight" source={failedDown(snapshot) ? 'Offen' : 'Monitoring'}>
-      <div ref={lists} tabIndex={-1} className="flex flex-wrap items-start gap-4 px-3 pb-4 pt-3 outline-none">
-        <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-0.5">
-          <h2 id="mine-title" className="m-0 flex items-center gap-2 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
-            Bei mir
-            <Badge tone="count" className="text-[11px]">
-              {mine.length}
-            </Badge>
-          </h2>
-          {mine.length === 0 ? (
-            // What is with others is the column beside it.
-            <Empty kind="done" title="Nichts offen bei dir." />
-          ) : (
-            <ul aria-labelledby="mine-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {mine.map((item) => (
-                <MineRow key={item.id} item={item} projects={projects} run={actions.run} />
-              ))}
-            </ul>
-          )}
+        <div ref={lists} tabIndex={-1} className="flex flex-wrap items-start gap-4 px-3 pb-4 pt-3 outline-none">
+          <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-0.5">
+            <h2 id="mine-title" className="m-0 flex items-center gap-2 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
+              Bei mir
+              <Badge tone="count" className="text-[11px]">
+                {mine.length}
+              </Badge>
+            </h2>
+            {mine.length === 0 ? (
+              // What is with others is the column beside it.
+              <Empty kind="done" title="Nichts offen bei dir." />
+            ) : (
+              <ul aria-labelledby="mine-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
+                {mine.map((item) => (
+                  <MineRow key={item.id} item={item} projects={projects} run={actions.run} />
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-0.5">
+            <h2 id="others-title" className="m-0 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
+              Bei anderen · {others.length}
+            </h2>
+            {others.length === 0 ? (
+              <Empty kind="done" title="Bei anderen ist nichts offen." />
+            ) : (
+              <ul aria-labelledby="others-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
+                {others.map((item) => (
+                  <OtherRow key={item.id} item={item} projects={projects} />
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
-        <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-0.5">
-          <h2 id="others-title" className="m-0 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
-            Bei anderen · {others.length}
-          </h2>
-          {others.length === 0 ? (
-            <Empty kind="done" title="Bei anderen ist nichts offen." />
-          ) : (
-            <ul aria-labelledby="others-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {others.map((item) => (
-                <OtherRow key={item.id} item={item} projects={projects} />
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
       </Degraded>
     </section>
   );

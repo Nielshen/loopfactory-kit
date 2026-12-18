@@ -100,6 +100,28 @@ describe('Browser notifications', () => {
     expect(browser.shown[0]).toEqual({ title: 'Zertifikat läuft ab', options: { body: 'Shop', tag: 'task-0000000000000new', silent: true } });
   });
 
+  test('an item already in the list that is handed to me is news too', async () => {
+    const browser = fakeNotifications('granted', 'granted');
+    window.localStorage.setItem('loopfactory.notify', 'on');
+    let handed = false;
+    const others = (scenario('demo')['offen'] as { items: { id: string; mine: boolean; title: string }[] }).items.find((i) => !i.mine);
+    if (others === undefined) throw new Error('the demo has no item with others');
+    const wrap =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        if (!handed || url !== '/api/v1/offen') return fetch(url, init);
+        const headers = new Headers(init.headers);
+        headers.delete('if-none-match');
+        const body = await (await fetch(url, { ...init, headers })).json();
+        body.items = body.items.map((i: { id: string }) => (i.id === others.id ? { ...i, mine: true } : i));
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', etag: '"handed"' } });
+      };
+    const { runtime } = await offen(wrap);
+    handed = true;
+    act(() => runtime.cache.invalidate('/api/v1/offen'));
+    await waitFor(() => expect(browser.shown.map((n) => n.title)).toEqual([others.title]));
+  });
+
   test('none while the console is in front: the page shows it', async () => {
     const browser = fakeNotifications('granted', 'granted');
     window.localStorage.setItem('loopfactory.notify', 'on');

@@ -8,6 +8,19 @@ import { NoticeLine } from './notice';
 const render = (ui: ReactElement) => plain(<main>{ui}</main>);
 
 describe('NoticeLine', () => {
+  test('links only an https status page: a link that could run code is left out', () => {
+    render(
+      <NoticeLine
+        notices={[
+          { id: 'n1', kind: 'incident', text: 'A', href: 'javascript:alert(1)' },
+          { id: 'n2', kind: 'incident', text: 'B', href: 'data:text/html,x' },
+          { id: 'n3', kind: 'incident', text: 'C', href: 'nicht eine URL' },
+        ]}
+      />,
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
   test('nothing without a notice', () => {
     const { container } = render(<NoticeLine notices={[]} />);
     expect(container.innerHTML).toBe('<main></main>');

@@ -2,7 +2,8 @@
  * Degraded (plan 3.2, 4.8): one source down must not take a screen down.
  * The section keeps its last data with "Monitoring ist gerade nicht
  * erreichbar · Stand 14:02"; greyed when its own reload failed, plain when
- * only the pulse says its source is down and it still loads.
+ * only the pulse says its source is down and it still loads. Up or down,
+ * it renders the same wrapper around its children.
  */
 import type { ReactNode } from 'react';
 import type { Snapshot } from '@/api/cache';
@@ -29,15 +30,17 @@ export function Degraded({
   const asOf = useAsOf(snapshot, section);
   const down = useDown(snapshot, section);
   const failed = failedDown(snapshot);
-  if (!down || snapshot.data === undefined) return <>{children}</>;
   const line = asOf === null ? de.states.unreachable(source) : `${de.states.unreachable(source)} · ${de.states.asOf(clockTime(asOf))}`;
+  // The same elements up or down, so the children keep their place in the tree, and the focus in them.
   return (
-    <div data-state="degraded" className={className}>
-      <p className="m-0 flex items-center gap-2 px-4 py-2 text-[13px] text-muted-foreground">
-        <Icon name="alert" size={14} />
-        {line}
-      </p>
-      <div className={cn(failed && 'opacity-60 grayscale')}>{children}</div>
+    <div data-state={down ? 'degraded' : undefined} className={className}>
+      {down && (
+        <p className="m-0 flex items-center gap-2 px-4 py-2 text-[13px] text-muted-foreground">
+          <Icon name="alert" size={14} />
+          {line}
+        </p>
+      )}
+      <div className={cn(down && failed && 'opacity-60 grayscale')}>{children}</div>
     </div>
   );
 }

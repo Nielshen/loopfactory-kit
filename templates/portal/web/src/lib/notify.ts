@@ -76,12 +76,16 @@ export async function setNotify(on: boolean): Promise<NotifySettings> {
 }
 
 function subscribe(listener: () => void): () => void {
+  // The opt-in of another tab, and a permission changed in the browser's settings when the user comes back:
+  // heard while anyone listens, so the first to leave does not stop it for the rest.
+  if (listeners.size === 0) {
+    window.addEventListener('storage', changed);
+    window.addEventListener('focus', changed);
+  }
   listeners.add(listener);
-  // The opt-in of another tab, and a permission changed in the browser's settings when the user comes back.
-  window.addEventListener('storage', changed);
-  window.addEventListener('focus', changed);
   return () => {
     listeners.delete(listener);
+    if (listeners.size > 0) return;
     window.removeEventListener('storage', changed);
     window.removeEventListener('focus', changed);
   };
@@ -91,7 +95,7 @@ export function useNotifySettings(): NotifySettings {
   return useSyncExternalStore(subscribe, notifySettings);
 }
 
-/** The items with me in `items` that `seen` does not hold. */
+/** The items with me in `items` that `seen` (the ids of those with me before) does not hold. */
 export function newForMe(seen: ReadonlySet<string>, items: readonly BallItem[]): BallItem[] {
   return items.filter((item) => item.mine && !seen.has(item.id));
 }
@@ -118,7 +122,8 @@ export function useItemNotifications(items: readonly BallItem[] | undefined, pro
   useEffect(() => {
     if (items === undefined) return;
     const before = seen.current;
-    seen.current = new Set(items.map((item) => item.id));
+    // Only the items with me: one handed back to me is news, though it was in the list.
+    seen.current = new Set(items.filter((item) => item.mine).map((item) => item.id));
     const N = api();
     if (before === null || !on || N === undefined || N.permission !== 'granted' || inFront(document)) return;
     for (const item of newForMe(before, items)) {

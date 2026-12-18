@@ -33,7 +33,7 @@ const systemClock: Clock = {
  * The client, the cache and the poller over `deps.fetch`. The cache is
  * cleared on `session-expired` and reloads the session whenever the window
  * gets focus, so a sign-in as someone else in another tab is noticed. The
- * poller is made, not started.
+ * poller is made, not started; the browser's `online` makes it poll at once.
  */
 export function createRuntime(deps: Partial<ClientDeps> = {}, win: Window = window): Runtime {
   const clock = deps.clock ?? systemClock;
@@ -41,7 +41,10 @@ export function createRuntime(deps: Partial<ClientDeps> = {}, win: Window = wind
   const client = createClient({ ...deps, clock, random });
   const cache = createCache(clock);
   const poller = createPoller({ client, cache, clock, random, presence: documentPresence(win.document, win) });
-  const stops = [connect(cache, client), refreshOnFocus(cache, win)];
+  // Back online: the next pulse now, not after the backoff.
+  const online = (): void => poller.retryNow();
+  win.addEventListener('online', online);
+  const stops = [connect(cache, client), refreshOnFocus(cache, win), () => win.removeEventListener('online', online)];
   return {
     client,
     cache,

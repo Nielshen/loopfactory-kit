@@ -216,15 +216,6 @@ const CHAT_SKELETON = (
   </div>
 );
 
-/** The chat before its channels and Offen are there. */
-function ChatLoading() {
-  return (
-    <main>
-      <Loading loading label="Chat" skeleton={CHAT_SKELETON} />
-    </main>
-  );
-}
-
 /** Without a channel: Offen when the session has it, else a pointer to the channels. */
 function Start({ offen, projects, glance }: { offen: Snapshot<OffenPage> | undefined; projects: readonly Project[]; glance: boolean }) {
   const retry = useRetry();
@@ -288,40 +279,51 @@ export function Chat({
         </main>
       );
     }
-    return <ChatLoading />;
   }
-  if ((withOffen && !settled(offen)) || (withProjects && !settled(projects))) return <ChatLoading />;
-  const list = channels.data?.items ?? [];
-  const projectList = projects.data?.items ?? [];
-  const items = offen.data?.items;
-  const groups = group(list, projectList);
-  const channel = list.find((c) => c.id === channelId);
-  const count = items === undefined ? undefined : split(items).mine.length;
-  const highlight = message;
+  // Mounted from the first render on, so that a skeleton once shown stays its 300 ms.
+  const loading = channels.data === undefined || (withOffen && !settled(offen)) || (withProjects && !settled(projects));
   return (
-    <main className="mx-auto box-border flex max-w-[1440px] flex-col gap-3 px-3 pb-8 pt-3 md:flex-row md:items-start md:gap-4 md:px-6 md:pt-4">
-      <Sidebar groups={groups} current={channel?.id} count={count} items={items ?? []} projects={projectList} />
-      <PhoneBar groups={groups} current={channel} count={count} items={items ?? []} />
-      <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-3.5">
-        {channelId !== undefined && channel === undefined ? (
-          <section className="surface p-6">
-            <h1 className="m-0 text-[19px] font-[650]">Kanal nicht gefunden</h1>
-          </section>
-        ) : channel === undefined ? (
-          <Start offen={withOffen ? offen : undefined} projects={projectList} glance={withProjects} />
-        ) : (
-          <Channel
-            key={channel.id}
-            channel={channel}
-            items={items}
-            projects={projectList}
-            session={session}
-            {...(highlight ? { highlight } : {})}
-            reply={query.has('antwort')}
-            prefill={query.get('frage') ?? ''}
-          />
-        )}
-      </div>
+    <main>
+      <Loading loading={loading} label="Chat" skeleton={CHAT_SKELETON}>
+        {loading ? null : body()}
+      </Loading>
     </main>
   );
+
+  /** The chat once its parts are there. */
+  function body() {
+    const list = channels.data?.items ?? [];
+    const projectList = projects.data?.items ?? [];
+    const items = offen.data?.items;
+    const groups = group(list, projectList);
+    const channel = list.find((c) => c.id === channelId);
+    const count = items === undefined ? undefined : split(items).mine.length;
+    const highlight = message;
+    return (
+      <div className="mx-auto box-border flex max-w-[1440px] flex-col gap-3 px-3 pb-8 pt-3 md:flex-row md:items-start md:gap-4 md:px-6 md:pt-4">
+        <Sidebar groups={groups} current={channel?.id} count={count} items={items ?? []} projects={projectList} />
+        <PhoneBar groups={groups} current={channel} count={count} items={items ?? []} />
+        <div className="flex min-w-0 flex-[999_1_640px] flex-col gap-3.5">
+          {channelId !== undefined && channel === undefined ? (
+            <section className="surface p-6">
+              <h1 className="m-0 text-[19px] font-[650]">Kanal nicht gefunden</h1>
+            </section>
+          ) : channel === undefined ? (
+            <Start offen={withOffen ? offen : undefined} projects={projectList} glance={withProjects} />
+          ) : (
+            <Channel
+              key={channel.id}
+              channel={channel}
+              items={items}
+              projects={projectList}
+              session={session}
+              {...(highlight ? { highlight } : {})}
+              reply={query.has('antwort')}
+              prefill={query.get('frage') ?? ''}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 }

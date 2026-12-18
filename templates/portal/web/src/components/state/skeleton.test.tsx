@@ -104,9 +104,11 @@ describe('one status announcement per load', () => {
     const time = fakeClock();
     const gate = gated();
     let session = false;
+    let answered = 0;
     const wrap = (fetch: Parameters<typeof gate.wrap>[0]) => {
       const held = gate.wrap(fetch);
-      return (url: string, init: RequestInit) => (url === '/api/v1/session' ? fetch(url, init).finally(() => (session = true)) : held(url, init));
+      return (url: string, init: RequestInit) =>
+        url === '/api/v1/session' ? fetch(url, init).finally(() => (session = true)) : held(url, init).finally(() => (answered += 1));
     };
     renderConsole('/chat', { wrap, clock: time.clock });
     await act(() => time.advance(0));
@@ -117,6 +119,11 @@ describe('one status announcement per load', () => {
     expect(document.querySelector('main [aria-busy="true"]')).toBeTruthy();
     expect(await a11yViolations()).toEqual([]);
     gate.open();
+    // The data is there; the skeleton holds until its 300 ms are up, then gives way.
+    await waitFor(() => expect(answered).toBeGreaterThanOrEqual(3));
+    await act(() => time.advance(0));
+    expect(screen.queryByRole('heading', { name: 'Offen', level: 1 })).toBeNull();
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Chat lädt …');
     await act(() => time.advance(SKELETON_MIN_MS));
     expect(await screen.findByRole('heading', { name: 'Offen', level: 1 })).toBeTruthy();
     expect(screen.getAllByRole('status').map((s) => s.textContent)).not.toContain('Chat lädt …');

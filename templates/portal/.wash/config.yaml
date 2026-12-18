@@ -11,11 +11,10 @@ build:
 # subjects and its bucket. On the platform the host owns the connection,
 # the credentials and the grant, the account's imports pin each subject
 # to the app, and the platform creates the stream and the bucket. Here
-# nothing answers on the capability subjects: a call fails as `no
-# responders` until the fake capabilities run. The chat needs the stream
-# and the bucket made once (the `nats` CLI):
-#   nats stream add chat --subjects 'chat.*.*.msg' --storage file --defaults --allow-direct --dupe-window 2m
-#   nats kv add chat-state
+# scripts/platform.ts plays that part: it creates the stream and the
+# bucket and starts the fake capabilities, which answer on the capability
+# subjects from a scenario (`bun run dev`, test/smoke.sh). What else
+# differs from the host group: README, "wash dev and the host group".
 dev:
   plugins:
     - id: wasmcloud-nats

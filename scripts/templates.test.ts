@@ -106,3 +106,51 @@ test('the component templates vendor the same wasmcloud:nats WIT', async () => {
   const file = 'wit/deps/wasmcloud-nats-0.1.4/world.wit';
   expect(await read('portal', file)).toBe(await read('wasm-app', file));
 });
+
+test('the portal has the dev commands: dev, dev:ui and verify', async () => {
+  const pkg = JSON.parse(await read('portal', 'package.json')) as { scripts?: Record<string, string> };
+  expect(pkg.scripts).toEqual({
+    dev: 'bun scripts/dev.ts',
+    'dev:ui': 'bun run --cwd web dev:ui',
+    verify: 'bun scripts/verify.ts',
+  });
+});
+
+/** Every file below `dir` of the portal whose name matches `name`. */
+async function portalFiles(dir: string, name: RegExp): Promise<string[]> {
+  const glob = new Bun.Glob('**/*');
+  const out: string[] = [];
+  const base = new URL(`../templates/portal/${dir}/`, import.meta.url).pathname;
+  for await (const path of glob.scan({ cwd: base })) if (name.test(path)) out.push(`${dir}/${path}`);
+  return out.sort();
+}
+
+test('no product code of the portal names the fake capabilities, a fault or a scenario', async () => {
+  // The fake lives in @loopfactory/console-protocol/fake and only the dev
+  // scripts and the smoke test use it; `?fault=` and `?scenario=` exist
+  // only there. The product is the component's Rust and the web's src/
+  // outside src/dev/ (the demo build's fixture responder) and the tests.
+  // test/no-fake.ts checks the built component and web/dist the same way.
+  const rust = [...(await portalFiles('src', /\.rs$/)), ...(await portalFiles('crates', /^[^/]+\/src\/.*\.rs$/))];
+  const web = (await portalFiles('web/src', /\.(ts|tsx)$/)).filter((p) => !p.startsWith('web/src/dev/') && !/\.test\.tsx?$/.test(p));
+  expect(rust.length).toBeGreaterThan(10);
+  expect(web.length).toBeGreaterThan(10);
+  const offenders: string[] = [];
+  for (const path of [...rust, ...web]) {
+    const code = (await read('portal', path))
+      .split('\n')
+      .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+      .join('\n');
+    if (/console-protocol\/fake|lf-fake-capabilities/.test(code)) offenders.push(`${path}: imports the fake`);
+    if (/["'`](fault|scenario)["'`=]/.test(code)) offenders.push(`${path}: reads fault or scenario`);
+  }
+  expect(offenders).toEqual([]);
+});
+
+test("the protocol package's browser entry does not reach the fake", async () => {
+  const entry = await Bun.file(new URL('../packages/console-protocol/src/index.ts', import.meta.url)).text();
+  expect(entry).not.toContain('fake');
+  for (const file of ['guards.ts', 'ops.ts', 'subjects.ts', 'types.ts']) {
+    expect(await Bun.file(new URL(`../packages/console-protocol/src/${file}`, import.meta.url)).text()).not.toContain('./fake/');
+  }
+});

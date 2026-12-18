@@ -76,7 +76,9 @@ another major, another capability's op. `<op>` may span tokens (`session.get`).
 ## Requests and replies
 
 A request body is always a JSON object, `{}` when an op takes nothing.
-Unknown request fields are refused. A reply is exactly one of:
+Unknown request fields are refused. The keys `__proto__`, `constructor`
+and `prototype` are refused in requests and replies alike, at any level,
+so no body can change an object's prototype when a consumer merges it. A reply is exactly one of:
 
 ```jsonc
 { "rev": "41", "value": { … } }            // a value; rev exactly on read ops
@@ -95,7 +97,7 @@ Unknown request fields are refused. A reply is exactly one of:
 - **Times** are RFC 3339 in UTC. **Ids, revisions and cursors** are
   strings. **No integer** is larger than 2^32 - 1. **Optional fields** are
   absent, never `null`; `null` appears only as a gap in a panel's
-  `values`.
+  `values`. Text fields are never blank.
 
 ### Error codes
 
@@ -208,9 +210,11 @@ v1/scenarios/<name>/<cap>/<op>.json      {"fault": "timeout", "delayMs": 0, "exc
   - The first exchange that matches answers. When the call's `ifRev`
     equals the reply's `rev`, the answer is `{rev, notModified: true}`.
 - **`malformed: true`** marks a reply that breaks the protocol on purpose,
-  only in `malformed`; `raw` then may hold bytes that are not JSON. Guards
-  must refuse every such reply, and a contract test that round-trips
-  replies through typed structs skips them.
+  only in `malformed`; `raw` then may hold bytes that are not JSON. A
+  malformed `reply` names the problem paths the guards must report in
+  `expectProblems`, exactly, so it cannot pass the test through an
+  incidental defect. A contract test that round-trips replies through
+  typed structs skips malformed exchanges.
 - **Sign-in in fixtures:** `login.complete` answers a fixture handle such
   as `fx-default-owner-0001`; `session.get` matches that handle by
   `session`. In `demo`, the code (`fx-code-mara`, `fx-code-jonas`,
@@ -223,17 +227,24 @@ v1/scenarios/<name>/<cap>/<op>.json      {"fault": "timeout", "delayMs": 0, "exc
 
 - Every scenario is complete for every served op, through its base.
 - Every fixture request passes `guardRequest`; every reply not marked
-  malformed passes `guardReply`; every malformed one is refused, and
-  `malformed` has one for every op.
+  malformed passes `guardReply`; every malformed one is refused for
+  exactly its `expectProblems`, and `malformed` has one for every op.
+- Every account of a scenario gets an answer from every read op, so
+  inheriting from a base cannot leave an account without one.
 - A session's `permissions` equal `permissionsFor(roles)`. A read op's
   reply is `forbidden` for an account exactly when the table refuses its
   roles. Only accounts with `console.platform.view` see the platform's
   project.
-- **No real names:** every URL, host name and e-mail address is under a
-  name reserved for documentation (`.test`, `.example`, `.invalid`,
-  `.localhost`, `example.com`, `example.net`, `example.org`), every IPv4
-  address in a documentation range, and organisations are the made-up
-  ones. A private consumer adds its own deny list through
+- **No real names:** every URL, e-mail address and dotted name whose last
+  label is a word is under a name reserved for documentation (`.test`,
+  `.example`, `.invalid`, `.localhost`, `example.com`, `example.net`,
+  `example.org`). That catches `.internal`, `.local`, `.svc` and any
+  top-level name, listed or not. Op ids, action ids, subject templates
+  and file names are exempt. Every IPv4 address is in a documentation
+  range (RFC 5737), every IPv6 address in `2001:db8::/32` (RFC 3849), and
+  organisations are the made-up ones. The scan is a pattern match over
+  text, not a proof: a host name without a dot, or one written with
+  spaces, passes it. A private consumer adds its own deny list through
   `LF_FIXTURE_DENY` (comma-separated); the list itself is never committed
   here.
 
@@ -248,6 +259,11 @@ the op list equal to its `ops`.
 ## Using it from a capability server
 
 Parse the subject with `parseExportSubject`, check the caller's account
-and session, then `allowed(id, session.roles)`: deny by default. Answer
+and session, then `allowed(id, session.roles)`: deny by default.
+
+`allowed` trusts the session's roles and knows nothing of organisations.
+So `identity` must never put `platform-admin` into a session whose
+organisation is not the platform's own: that role opens
+`console.platform.view`, and nothing else in this package stops it. Answer
 each scenario's requests with exactly its replies in the server's
 contract tests.

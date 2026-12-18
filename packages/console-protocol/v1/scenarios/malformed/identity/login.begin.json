@@ -2,6 +2,9 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "value.authorizeUrl"
+      ],
       "note": "authorizeUrl is not https.",
       "request": {
         "returnTo": "/kaputt"

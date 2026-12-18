@@ -31,6 +31,21 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const has = (value: Record<string, unknown>, key: string) => Object.hasOwn(value, key);
+
+/**
+ * Keys that change an object's prototype or shadow its machinery when a
+ * consumer merges a body into another object. Refused everywhere, in
+ * requests and replies alike.
+ */
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function forbiddenKeys(value: Record<string, unknown>, path: string, out: GuardProblem[]): void {
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_KEYS.has(key)) out.push({ path: at(path, key), message: "a key that is never allowed" });
+  }
+}
+
 function pattern(re: RegExp, what: string, max = 4096): Check {
   return (value, path, out) => {
     if (typeof value !== "string") out.push({ path, message: `expected ${what}, got ${kind(value)}` });
@@ -44,17 +59,30 @@ function kind(value: unknown): string {
   return typeof value;
 }
 
-/** Any non-empty string of at most `max` characters. */
-const text = (max = 4096): Check => pattern(/^[\s\S]+$/, "a non-empty string", max);
+/** A string of at most `max` characters with at least one that is not white space. */
+const text = (max = 4096): Check => pattern(/\S/, "a string that is not blank", max);
 
 /** Printable ASCII without spaces: ids, revisions, cursors, tokens. */
 const token = (max = 512): Check => pattern(/^[\x21-\x7e]+$/, "a token of printable ASCII", max);
 
+const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?Z$/;
+
+/** An RFC 3339 time in UTC that names a real instant: no 30 February, no 24:00. */
 const timestamp: Check = (value, path, out) => {
-  const re = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
-  if (typeof value !== "string" || !re.test(value) || Number.isNaN(Date.parse(value))) {
-    out.push({ path, message: "expected an RFC 3339 time in UTC" });
-  }
+  const m = typeof value === "string" ? TIMESTAMP.exec(value) : null;
+  const [year, month, day, hour, minute, second] = (m?.slice(1, 7) ?? []).map(Number);
+  const real =
+    m !== null &&
+    month !== undefined &&
+    day !== undefined &&
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= new Date(Date.UTC(year!, month, 0)).getUTCDate() &&
+    hour! <= 23 &&
+    minute! <= 59 &&
+    second! <= 59;
+  if (!real) out.push({ path, message: "expected an RFC 3339 time in UTC" });
 };
 
 const https: Check = (value, path, out) => {
@@ -122,13 +150,20 @@ function unique(item: Check, max?: number): Check {
   };
 }
 
-function record(item: Check): Check {
+function record(item: Check, key?: { pattern: RegExp; what: string; max: number }): Check {
   return (value, path, out) => {
     if (!isObject(value)) {
       out.push({ path, message: `expected an object, got ${kind(value)}` });
       return;
     }
-    for (const [key, entry] of Object.entries(value)) item(entry, at(path, key), out);
+    forbiddenKeys(value, path, out);
+    const entries = Object.entries(value);
+    if (key !== undefined && entries.length > key.max) out.push({ path, message: `expected at most ${key.max} keys` });
+    for (const [name, entry] of entries) {
+      if (FORBIDDEN_KEYS.has(name)) continue;
+      if (key !== undefined && !key.pattern.test(name)) out.push({ path: at(path, name), message: `expected ${key.what} as the key` });
+      item(entry, at(path, name), out);
+    }
   };
 }
 
@@ -157,16 +192,18 @@ function object(shape: Shape, strict: boolean): Check {
       out.push({ path, message: `expected an object, got ${kind(value)}` });
       return;
     }
+    forbiddenKeys(value, path, out);
     for (const [key, check] of Object.entries(required)) {
-      if (!(key in value)) out.push({ path: at(path, key), message: "required" });
+      if (!has(value, key)) out.push({ path: at(path, key), message: "required" });
       else check(value[key], at(path, key), out);
     }
     for (const [key, check] of Object.entries(optional)) {
-      if (key in value) check(value[key], at(path, key), out);
+      if (has(value, key)) check(value[key], at(path, key), out);
     }
     if (strict) {
       for (const key of Object.keys(value)) {
-        if (!(key in required) && !(key in optional)) out.push({ path: at(path, key), message: "unknown field" });
+        if (FORBIDDEN_KEYS.has(key)) continue;
+        if (!has(required, key) && !has(optional, key)) out.push({ path: at(path, key), message: "unknown field" });
       }
     }
   };
@@ -310,7 +347,8 @@ const REQUESTS: Record<OpId, Check> = {
 };
 
 function intentCreate(): Check {
-  return request({ required: { action: kebab, params: record(either(text(), finite, bool)) } });
+  const params = record(either(text(), finite, bool), { pattern: /^[a-z][a-zA-Z0-9]{0,63}$/, what: "a camelCase name", max: 50 });
+  return request({ required: { action: kebab, params } });
 }
 
 const intentCreated = reply({ required: { id, confirmUrl: https, expiresAt: timestamp } });
@@ -387,23 +425,24 @@ export function guardReply<Id extends OpId>(id: Id, body: unknown): GuardResult<
       out.push({ path, message: `expected an object, got ${kind(value)}` });
       return;
     }
-    const shapes = ["error", "notModified", "value"].filter((key) => key in value);
+    forbiddenKeys(value, path, out);
+    const shapes = ["error", "notModified", "value"].filter((key) => has(value, key));
     if (shapes.length !== 1) {
       out.push({ path, message: "expected exactly one of error, notModified or value" });
       return;
     }
-    if ("error" in value) {
-      if ("rev" in value) out.push({ path: "rev", message: "an error carries no rev" });
+    if (has(value, "error")) {
+      if (has(value, "rev")) out.push({ path: "rev", message: "an error carries no rev" });
       errorBody(value.error, "error", out);
       return;
     }
     if (spec.ifRev) {
-      if (!("rev" in value)) out.push({ path: "rev", message: "required on a read op" });
+      if (!has(value, "rev")) out.push({ path: "rev", message: "required on a read op" });
       else rev(value.rev, "rev", out);
-    } else if ("rev" in value) {
+    } else if (has(value, "rev")) {
       out.push({ path: "rev", message: "only read ops carry a rev" });
     }
-    if ("notModified" in value) {
+    if (has(value, "notModified")) {
       if (!spec.ifRev) out.push({ path: "notModified", message: "only read ops answer notModified" });
       literal(true)(value.notModified, "notModified", out);
       return;
@@ -420,5 +459,5 @@ export function guardError(body: unknown): GuardResult<ErrorReply> {
 
 /** True when a reply is the error envelope; narrows the type. */
 export function isErrorReply(body: unknown): body is ErrorReply {
-  return isObject(body) && "error" in body;
+  return isObject(body) && Object.hasOwn(body, "error");
 }

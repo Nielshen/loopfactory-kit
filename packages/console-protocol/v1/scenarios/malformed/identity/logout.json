@@ -2,6 +2,9 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "value.endSessionUrl"
+      ],
       "note": "endSessionUrl is a script URL.",
       "session": "fx-malformed-broken-01",
       "reply": {

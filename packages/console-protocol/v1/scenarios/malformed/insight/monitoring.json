@@ -2,6 +2,10 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "value.panels[0].stepSeconds",
+        "value.panels[0].values[1]"
+      ],
       "note": "A value as a string, and a step of zero.",
       "reply": {
         "rev": "fx-malformed-monitoring-1",

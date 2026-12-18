@@ -2,6 +2,10 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "value.roles[0]",
+        "value.pollMs"
+      ],
       "note": "An unknown role, and pollMs as a string.",
       "session": "fx-malformed-broken-01",
       "reply": {

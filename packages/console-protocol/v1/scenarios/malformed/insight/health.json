@@ -2,6 +2,9 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "notModified"
+      ],
       "note": "notModified that is not true.",
       "reply": {
         "rev": "fx-malformed-health-1",

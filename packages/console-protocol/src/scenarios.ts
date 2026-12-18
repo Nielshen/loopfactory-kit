@@ -51,6 +51,11 @@ export interface Exchange {
   raw?: string;
   /** The reply breaks the protocol on purpose; only in `malformed`. */
   malformed?: boolean;
+  /**
+   * For a malformed `reply`: the paths the guards must name, exactly,
+   * such as `value.items[0].health`; `""` for the whole body.
+   */
+  expectProblems?: string[];
   /** Why the exchange exists, for people. */
   note?: string;
 }
@@ -108,7 +113,7 @@ function readJson(path: string): unknown {
 
 const META_KEYS = new Set(["description", "base", "delayMs"]);
 const FIXTURE_KEYS = new Set(["fault", "delayMs", "exchanges"]);
-const EXCHANGE_KEYS = new Set(["session", "request", "reply", "raw", "malformed", "note"]);
+const EXCHANGE_KEYS = new Set(["session", "request", "reply", "raw", "malformed", "expectProblems", "note"]);
 
 function fail(file: string, message: string): never {
   throw new Error(`${file}: ${message}`);
@@ -147,14 +152,22 @@ export function parseOpFixture(value: unknown, file: string): OpFixture {
     const where = `${file} exchanges[${i}]`;
     if (!isObject(exchange)) fail(where, "expected an object");
     for (const key of Object.keys(exchange)) if (!EXCHANGE_KEYS.has(key)) fail(where, `unknown field ${key}`);
-    if (("reply" in exchange) === ("raw" in exchange)) fail(where, "expected exactly one of reply or raw");
-    if ("raw" in exchange && (typeof exchange.raw !== "string" || exchange.malformed !== true)) fail(where, "raw is a string, and only in a malformed exchange");
+    const hasReply = Object.hasOwn(exchange, "reply");
+    const hasRaw = Object.hasOwn(exchange, "raw");
+    if (hasReply === hasRaw) fail(where, "expected exactly one of reply or raw");
+    if (hasRaw && (typeof exchange.raw !== "string" || exchange.malformed !== true)) fail(where, "raw is a string, and only in a malformed exchange");
+    const expect = exchange.expectProblems;
+    if (exchange.malformed === true && hasReply) {
+      if (!Array.isArray(expect) || expect.length === 0 || !expect.every((p) => typeof p === "string")) fail(where, "a malformed reply names its expectProblems");
+    } else if (expect !== undefined) {
+      fail(where, "expectProblems is only for a malformed reply");
+    }
     if (exchange.malformed !== undefined && exchange.malformed !== true) fail(where, "malformed is true or absent");
     if (exchange.session !== undefined && typeof exchange.session !== "string") fail(where, "session is a string");
     if (exchange.note !== undefined && typeof exchange.note !== "string") fail(where, "note is a string");
     if (exchange.request !== undefined) {
       if (!isObject(exchange.request)) fail(where, "request is an object");
-      if ("ifRev" in exchange.request) fail(where, "a fixture request carries no ifRev");
+      if (Object.hasOwn(exchange.request, "ifRev")) fail(where, "a fixture request carries no ifRev");
     }
   });
   return value as unknown as OpFixture;
@@ -207,7 +220,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
   if (isObject(a) && isObject(b)) {
     const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every((key) => key in b && deepEqual(a[key], b[key]));
+    return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]));
   }
   return false;
 }
@@ -225,7 +238,7 @@ export function matchExchange(fixture: OpFixture, call: Call): Exchange | undefi
   return fixture.exchanges.find((exchange) => {
     if (exchange.session !== undefined && exchange.session !== call.session) return false;
     if (exchange.request === undefined) return true;
-    return Object.entries(exchange.request).every(([key, value]) => key !== "ifRev" && key in body && deepEqual(value, body[key]));
+    return Object.entries(exchange.request).every(([key, value]) => key !== "ifRev" && Object.hasOwn(body, key) && deepEqual(value, body[key]));
   });
 }
 
@@ -250,7 +263,7 @@ export function answer(scenario: Scenario, id: OpId, call: Call): Answer {
   if (exchange.raw !== undefined) return { kind: "reply", body: exchange.raw, delayMs };
   const reply = exchange.reply;
   const ifRev = isObject(call.request) ? call.request.ifRev : undefined;
-  if (typeof ifRev === "string" && isObject(reply) && "value" in reply && reply.rev === ifRev) {
+  if (typeof ifRev === "string" && isObject(reply) && Object.hasOwn(reply, "value") && reply.rev === ifRev) {
     return { kind: "reply", body: JSON.stringify({ rev: ifRev, notModified: true }), delayMs };
   }
   return { kind: "reply", body: JSON.stringify(reply), delayMs };

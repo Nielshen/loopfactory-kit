@@ -5,7 +5,7 @@
     "admin": "Administers the organisation's apps and access.",
     "entwickler": "Builds and ships the organisation's apps.",
     "lesen": "Reads along; changes nothing but their own view.",
-    "platform-admin": "Runs the platform; a role in the platform's own organisation only."
+    "platform-admin": "Runs the platform. identity issues it only to sessions of the platform's own organisation; allowed() cannot check that."
   },
   "scopes": [
     "org"

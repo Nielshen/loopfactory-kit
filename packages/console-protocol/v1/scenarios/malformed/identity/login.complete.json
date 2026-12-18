@@ -2,6 +2,10 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "value.handle",
+        "value.returnTo"
+      ],
       "note": "returnTo leaves the origin; the handle is too short.",
       "request": {
         "loginId": "fx-login-default",

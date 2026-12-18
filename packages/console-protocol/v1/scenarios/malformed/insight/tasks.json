@@ -2,6 +2,9 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "error.code"
+      ],
       "note": "An error code outside the closed list.",
       "reply": {
         "error": {

@@ -168,9 +168,11 @@ describe("consistency with the permission table", () => {
         for (const spec of STABLE_OPS.filter((s) => s.kind === "read")) {
           const fixture = scenario.ops.get(spec.id)?.fixture;
           if (fixture === undefined || fixture.fault !== undefined) continue;
-          const requests = fixture.exchanges.map((e) => e.request ?? {});
+          const requests = [{}, ...fixture.exchanges.flatMap((e) => (e.request === undefined ? [] : [e.request]))];
           for (const request of requests) {
             const exchange = matchExchange(fixture, { session: handle, request });
+            // Inheritance must never leave an account without an answer.
+            expect({ name, handle, id: spec.id, request, answered: exchange !== undefined }).toEqual({ name, handle, id: spec.id, request, answered: true });
             if (exchange === undefined || exchange.malformed) continue;
             const code = (exchange.reply as { error?: { code: string } }).error?.code;
             const may = allowed(spec.id, session.roles);
@@ -228,7 +230,13 @@ describe("no real names in the public fixtures", () => {
   ];
 
   test("hosts, URLs, e-mail addresses and IPs are reserved for documentation, and no denied name appears", () => {
-    const findings = files.flatMap((path) => scanText(readFileSync(path, "utf8"), denied).map((f) => `${path}: ${f.reason}: ${f.match}`));
+    // expectProblems holds guard paths such as `value.items`, which read like
+    // host names; the guards test pins those paths exactly.
+    const withoutPaths = (text: string) =>
+      JSON.stringify(JSON.parse(text, (key, value) => (key === "expectProblems" ? undefined : value)), null, 2);
+    const findings = files.flatMap((path) =>
+      scanText(withoutPaths(readFileSync(path, "utf8")), denied).map((f) => `${path}: ${f.reason}: ${f.match}`),
+    );
     expect(findings).toEqual([]);
   });
 
@@ -245,15 +253,44 @@ describe("no real names in the public fixtures", () => {
 
   test("the scan finds real hosts, addresses and denied names", () => {
     const reasons = (text: string, deny: string[] = []) => scanText(text, deny).map((f) => f.match);
-    expect(reasons('"https://console.acme.com/x"')).toEqual(["https://console.acme.com/x", "console.acme.com"]);
-    expect(reasons('"ops@acme.de"')).toEqual(["ops@acme.de", "acme.de"]);
+    expect(reasons('"https://console.acme.com/x"')).toEqual(["https://console.acme.com/x"]);
+    expect(reasons('"ops@acme.de"')).toEqual(["ops@acme.de"]);
     expect(reasons('"see grafana.internal.io"')).toEqual(["grafana.internal.io"]);
     expect(reasons('"10.0.0.12"')).toEqual(["10.0.0.12"]);
+    expect(reasons('"http://10.0.0.12:8080/"')).toEqual(["10.0.0.12"]);
     expect(reasons('"Acme Holding"', ["acme"])).toEqual(["acme"]);
     expect(reasons('"https://shop.nordwerk.test", "a@b.example", "https://x.example.com", "192.0.2.4", "identity.session.get"')).toEqual([]);
     expect(isReservedHost("localhost")).toBe(true);
+    expect(isReservedHost("shop.example.org")).toBe(true);
     expect(isReservedHost("test")).toBe(true);
     expect(isReservedHost("notexample.com")).toBe(false);
+  });
+
+  test.each([
+    "grafana.acme.internal",
+    "host.k8s.local",
+    "tenant.lan",
+    "nats.platform.svc",
+    "api.platform.svc.cluster.local",
+    "printer.home.arpa",
+    "build.acme.corp",
+    "shop.acme.shop",
+    "brand.berlin",
+    "studio.acme.digital",
+  ])("flags the bare host name %s", (host) => {
+    expect(scanText(`"seen on ${host} today"`).map((f) => f.match)).toEqual([host]);
+  });
+
+  test.each(["2a01:db9::1", "fd00::12", "::ffff:10.0.0.1", "fe80::1"])("flags the IPv6 address %s", (ip) => {
+    expect(scanText(`"node ${ip} down"`).map((f) => f.reason)).toContain("an IPv6 address outside 2001:db8::/32");
+    expect(scanText(`"http://[${ip}]:9090/"`).map((f) => f.reason)).toContain("an IPv6 address outside 2001:db8::/32");
+  });
+
+  test("passes documentation IPv6, times, op and action ids, subjects and file names", () => {
+    const text =
+      '"2001:db8::1", "http://[2001:db8:0:1::5]/", "2026-03-02T09:00:00Z", "10:15", "identity.session.get", "login.begin", ' +
+      '"console.chat.send", "lf.cap.<cap>.v1.<op>", "ops.v1.json", "v2.15", "1.14.8", "Stand 09:00 · ok"';
+    expect(scanText(text)).toEqual([]);
   });
 
   test("the deny list comes from the environment, comma-separated", () => {

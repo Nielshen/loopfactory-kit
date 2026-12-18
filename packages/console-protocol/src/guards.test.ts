@@ -62,6 +62,18 @@ describe("the catalogue through the guards", () => {
     expect(passed).toEqual([]);
   });
 
+  test("each malformed reply is refused for exactly the defects it names", () => {
+    const wrong = exchanges
+      .filter(({ exchange }) => exchange.malformed === true && exchange.reply !== undefined)
+      .flatMap(({ file, index, id, exchange }) => {
+        const result = guardReply(id, exchange.reply);
+        const paths = result.ok ? [] : [...new Set(result.problems.map((p) => p.path))].sort();
+        const expected = [...(exchange.expectProblems ?? [])].sort();
+        return JSON.stringify(paths) === JSON.stringify(expected) ? [] : [`${file}[${index}]: ${JSON.stringify(paths)} != ${JSON.stringify(expected)}`];
+      });
+    expect(wrong).toEqual([]);
+  });
+
   test("malformed exchanges live only in malformed, which has one for every op", () => {
     expect([...new Set(exchanges.filter(({ exchange }) => exchange.malformed).map(({ scenario }) => scenario))]).toEqual(["malformed"]);
     const scenario = loadScenario("malformed");
@@ -100,6 +112,26 @@ describe("guardRequest", () => {
     expect(guardRequest("insight.monitoring", { project: "shop", env: "prod", range: "30d" }).ok).toBe(false);
   });
 
+  test.each([
+    ["constructor", '{"constructor": 1}'],
+    ["toString", '{"toString": "x"}'],
+    ["hasOwnProperty", '{"hasOwnProperty": 2}'],
+    ["__proto__", '{"__proto__": {"x": 1}}'],
+    ["prototype", '{"prototype": {}}'],
+  ])("refuses the key %s, which an object's prototype has or sets", (key, json) => {
+    expect(guardRequest("identity.session.get", JSON.parse(json)).ok).toBe(false);
+    expect(guardRequest("delivery.projects", JSON.parse(json)).ok).toBe(false);
+    expect(problems(guardRequest("identity.session.get", JSON.parse(json))).some((p) => p.startsWith(`${key}:`))).toBe(true);
+  });
+
+  test("an intent's params are bounded, with camelCase keys and no prototype keys", () => {
+    const create = (params: unknown) => guardRequest("delivery.intent.create", { action: "promote", params });
+    expect(create({ env: "prod", replicas: 2, force: false }).ok).toBe(true);
+    expect(create({ "Bad-Key": "x" }).ok).toBe(false);
+    expect(create(JSON.parse('{"__proto__": "x"}')).ok).toBe(false);
+    expect(create(Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`k${i}`, i]))).ok).toBe(false);
+  });
+
   test("refuses an unknown op", () => {
     expect(guardRequest("delivery.secrets" as OpId, {}).ok).toBe(false);
   });
@@ -126,6 +158,15 @@ describe("guardReply", () => {
     expect(guardReply("insight.alerts", { error: { code: "timeout", message: "x" }, value: { items: [] } }).ok).toBe(false);
   });
 
+  test("refuses prototype keys in replies too, at any level", () => {
+    expect(guardReply("delivery.project", JSON.parse('{"rev": "r1", "value": {"id": "shop", "kind": "app", "name": "Shop", "health": "ok", "environments": [], "__proto__": {"admin": true}}}')).ok).toBe(false);
+    expect(guardReply("delivery.projects", JSON.parse('{"rev": "r1", "value": {"items": []}, "constructor": 1}')).ok).toBe(false);
+  });
+
+  test("refuses blank text", () => {
+    expect(problems(guardReply("delivery.project", { rev: "r1", value: { ...project, name: "   " } }))).toEqual(["value.name: expected a string that is not blank"]);
+  });
+
   test("tolerates an unknown reply field, at every level", () => {
     expect(guardReply("delivery.project", { rev: "r1", value: { ...project, owner: "x" }, trace: "t" }).ok).toBe(true);
   });
@@ -143,6 +184,11 @@ describe("guardReply", () => {
     expect(guardReply("delivery.notices", notices("2026-03-02T09:00:00.123Z")).ok).toBe(true);
     expect(guardReply("delivery.notices", notices("2026-03-02T10:00:00+01:00")).ok).toBe(false);
     expect(guardReply("delivery.notices", notices("2026-13-02T09:00:00Z")).ok).toBe(false);
+    expect(guardReply("delivery.notices", notices("2026-02-30T00:00:00Z")).ok).toBe(false);
+    expect(guardReply("delivery.notices", notices("2027-02-29T00:00:00Z")).ok).toBe(false);
+    expect(guardReply("delivery.notices", notices("2028-02-29T00:00:00Z")).ok).toBe(true);
+    expect(guardReply("delivery.notices", notices("2026-03-02T24:00:00Z")).ok).toBe(false);
+    expect(guardReply("delivery.notices", notices("2026-03-02T09:60:00Z")).ok).toBe(false);
   });
 
   test("a panel's values are numbers or null", () => {

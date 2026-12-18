@@ -2,6 +2,10 @@
   "exchanges": [
     {
       "malformed": true,
+      "expectProblems": [
+        "value.items[0].id",
+        "value.nextCursor"
+      ],
       "note": "A 64-bit integer id, and nextCursor null.",
       "reply": {
         "rev": "fx-malformed-deploys-1",

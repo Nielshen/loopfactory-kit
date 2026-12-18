@@ -25,7 +25,9 @@ capabilities it will call are in `src/platform/`.
 | `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time; standard library only |
-| `crates/api/` | the wire types of `/api/v1`: the error envelope so far |
+| `crates/api/` | the wire types of `/api/v1`: the error envelope and the types of every route of the console plan, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
+| `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
+| `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
 | `crates/domain/` | the pure rules: empty so far |
 | `wit/` | the world, and its dependencies vendored unchanged |
 | `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight` |

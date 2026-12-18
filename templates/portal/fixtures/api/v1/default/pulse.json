@@ -1,0 +1,44 @@
+{
+  "cursor": "fx-pulse-41",
+  "build": "fx-build-1",
+  "offen": {
+    "mine": 3,
+    "others": 1,
+    "rev": "41"
+  },
+  "channels": [
+    {
+      "id": "c-shop",
+      "lastSeq": "812",
+      "unread": 2,
+      "waiting": true
+    },
+    {
+      "id": "c-lager",
+      "lastSeq": "97",
+      "unread": 0,
+      "waiting": false
+    },
+    {
+      "id": "c-b2b",
+      "lastSeq": "305",
+      "unread": 1,
+      "waiting": true
+    },
+    {
+      "id": "c-plattform",
+      "unread": 0,
+      "waiting": false
+    }
+  ],
+  "revs": {
+    "glance": "fx-glance-7",
+    "projects": "fx-default-projects-1"
+  },
+  "sections": {
+    "chat": "ok",
+    "delivery": "ok",
+    "insight": "stale"
+  },
+  "pollMs": 4000
+}

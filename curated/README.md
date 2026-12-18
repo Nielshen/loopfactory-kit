@@ -60,8 +60,8 @@ Where a row offers two crates, an app picks one and stays with it.
 | RPC | `connectrpc`, `prost` | instead of the `tonic` transport; the runtime is still open |
 | Async helpers | `tokio` | only `rt`, `sync`, `time`, `macros`, `io-util` |
 | Serialisation | `serde`, `serde_json` | |
-| Validation | `garde`, `validator` | `garde` first |
-| TypeScript types, OpenAPI | `ts-rs`, `utoipa` | |
+| Validation | `garde`, `validator` | `garde` first, with its `derive` feature only |
+| TypeScript types, OpenAPI | `ts-rs`, `utoipa` | `ts-rs` native only, never compiled into a component; its output is committed |
 | Password hashing | `argon2`, `bcrypt` | `bcrypt` for old hashes only |
 | JWT, JOSE | `jsonwebtoken` | with the RustCrypto backend |
 | Cryptography | `ring`, or RustCrypto: `sha2`, `hmac`, `aes-gcm`, `ed25519-dalek`; `aws-lc-rs` | `aws-lc-rs` only with the WASI SDK |

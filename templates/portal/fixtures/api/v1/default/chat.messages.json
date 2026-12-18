@@ -1,0 +1,68 @@
+{
+  "items": [
+    {
+      "id": "fx-m-shop-2",
+      "channel": "c-shop",
+      "seq": "810",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T07:25:00Z",
+      "replies": 0,
+      "body": {
+        "type": "deploy",
+        "project": "shop",
+        "env": "dev",
+        "outcome": "succeeded",
+        "title": "Versandkosten nach Gewicht",
+        "commit": "2154923c8473a1b183f91cbb600e799205b408bb"
+      }
+    },
+    {
+      "id": "fx-m-shop-3",
+      "channel": "c-shop",
+      "seq": "811",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T08:40:00Z",
+      "replies": 1,
+      "body": {
+        "type": "alert",
+        "alert": "fx-a-1",
+        "severity": "warn",
+        "state": "firing",
+        "title": "Checkout langsam",
+        "env": "prod",
+        "link": {
+          "label": "Monitoring",
+          "url": "https://console.nordwerk.test/projekte/shop/monitoring"
+        }
+      }
+    },
+    {
+      "id": "fx-m-shop-4",
+      "channel": "c-shop",
+      "seq": "812",
+      "author": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "at": "2026-03-02T08:50:00Z",
+      "replies": 0,
+      "body": {
+        "type": "text",
+        "text": "@Mara Gutscheine auch für Firmenkunden?",
+        "mentions": [
+          "u-mara"
+        ]
+      }
+    }
+  ],
+  "nextCursor": "812"
+}

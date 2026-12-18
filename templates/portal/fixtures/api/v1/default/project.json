@@ -1,0 +1,48 @@
+{
+  "id": "shop",
+  "kind": "app",
+  "name": "Shop",
+  "health": "warn",
+  "environments": [
+    {
+      "name": "prod",
+      "kind": "prod",
+      "health": "warn",
+      "status": {
+        "ready": true
+      },
+      "version": {
+        "digest": "sha256:7df023da6f57e2710d1d1e7bb4657282300b17e53e81934a8e5f76e2db3cb486",
+        "commit": "b7a940b92bb398cf3be20baea9acec2479e7fe73",
+        "title": "Gutscheine im Checkout",
+        "ref": "v2.15"
+      },
+      "deployedAt": "2026-03-01T07:00:00Z",
+      "behindDev": 2,
+      "url": "https://shop.nordwerk.test"
+    },
+    {
+      "name": "dev",
+      "kind": "dev",
+      "health": "ok",
+      "status": {
+        "ready": true
+      },
+      "version": {
+        "digest": "sha256:c53043531e79f40dbbcafb6b31a7a49c195b9503e647a40f443047ea6bbc8a9e",
+        "commit": "2154923c8473a1b183f91cbb600e799205b408bb",
+        "title": "Versandkosten nach Gewicht",
+        "ref": "main"
+      },
+      "deployedAt": "2026-03-02T07:25:00Z",
+      "behindDev": 0,
+      "url": "https://dev.shop.nordwerk.test"
+    }
+  ],
+  "links": [
+    {
+      "label": "Website",
+      "url": "https://shop.nordwerk.test"
+    }
+  ]
+}

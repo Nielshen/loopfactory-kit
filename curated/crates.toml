@@ -89,6 +89,8 @@ version = "=1.0.157"
 [[crate]]
 name = "garde"
 purpose = "validation"
+features = ["derive"]
+note = "garde has no default features; derive is the one the portal's crates/api needs (no regex, url or email, which pull in regex and idna)"
 
 [[crate]]
 name = "validator"
@@ -98,6 +100,7 @@ note = "garde first"
 [[crate]]
 name = "ts-rs"
 purpose = "TypeScript types from Rust types"
+note = "native only: a target dependency for not(wasm32) and a derive behind cfg_attr, so no component compiles it; the generated files are committed"
 
 [[crate]]
 name = "utoipa"

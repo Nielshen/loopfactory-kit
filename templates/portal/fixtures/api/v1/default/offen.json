@@ -1,0 +1,144 @@
+{
+  "items": [
+    {
+      "id": "fx-i-alert-a-2",
+      "source": {
+        "type": "alert",
+        "alert": "fx-a-2",
+        "severity": "bad",
+        "state": "firing",
+        "env": "prod"
+      },
+      "reason": "firing",
+      "title": "Fehlerquote erhöht",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "projects": [
+        "b2b"
+      ],
+      "at": "2026-03-02T08:15:00Z",
+      "doneTitle": "Ausblenden, bis der Alarm wieder feuert",
+      "choices": [],
+      "actions": [
+        "done",
+        "ignore"
+      ],
+      "anchor": {
+        "channel": "c-b2b",
+        "message": "fx-m-b2b-7"
+      }
+    },
+    {
+      "id": "fx-i-task-t-1",
+      "source": {
+        "type": "task",
+        "task": "fx-t-1",
+        "kind": "secret-rotation-due",
+        "due": "2026-03-07T09:00:00Z"
+      },
+      "reason": "due",
+      "title": "API-Schlüssel des Zahlungsanbieters erneuern",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "projects": [
+        "shop"
+      ],
+      "at": "2026-03-02T06:00:00Z",
+      "doneTitle": "Erledigt, die Aufgabe kehrt zurück, falls die Prüfung rot bleibt",
+      "choices": [],
+      "actions": [
+        "done"
+      ],
+      "link": {
+        "label": "Zahlungsanbieter",
+        "url": "https://dashboard.payments.example/keys"
+      }
+    },
+    {
+      "id": "fx-i-mention-m-shop-4",
+      "source": {
+        "type": "mention",
+        "channel": "c-shop",
+        "message": "fx-m-shop-4"
+      },
+      "reason": "mentioned",
+      "title": "Gutscheine auch für Firmenkunden?",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "from": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "projects": [
+        "shop"
+      ],
+      "at": "2026-03-02T08:50:00Z",
+      "doneTitle": "Als beantwortet markieren",
+      "choices": [
+        {
+          "id": "ja",
+          "label": "Ja",
+          "recommended": true
+        },
+        {
+          "id": "nein",
+          "label": "Nein",
+          "recommended": false
+        }
+      ],
+      "actions": [
+        "choose",
+        "done",
+        "ignore"
+      ],
+      "anchor": {
+        "channel": "c-shop",
+        "message": "fx-m-shop-4"
+      }
+    },
+    {
+      "id": "fx-i-alert-a-1",
+      "source": {
+        "type": "alert",
+        "alert": "fx-a-1",
+        "severity": "warn",
+        "state": "firing",
+        "env": "prod"
+      },
+      "reason": "reopened",
+      "title": "Checkout langsam",
+      "holder": {
+        "id": "u-jonas",
+        "kind": "human",
+        "name": "Jonas Berg"
+      },
+      "mine": false,
+      "projects": [
+        "shop"
+      ],
+      "at": "2026-03-02T08:40:00Z",
+      "doneTitle": "Ausblenden, bis der Alarm wieder feuert",
+      "choices": [],
+      "actions": [
+        "done",
+        "ignore"
+      ],
+      "anchor": {
+        "channel": "c-shop"
+      }
+    }
+  ]
+}

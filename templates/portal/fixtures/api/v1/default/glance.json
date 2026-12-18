@@ -1,0 +1,47 @@
+{
+  "projects": [
+    {
+      "id": "b2b",
+      "name": "B2B-Portal",
+      "health": "bad",
+      "env": "prod"
+    },
+    {
+      "id": "shop",
+      "name": "Shop",
+      "health": "warn",
+      "env": "prod"
+    },
+    {
+      "id": "lager",
+      "name": "Lager",
+      "health": "ok"
+    }
+  ],
+  "health": {
+    "ok": 1,
+    "warn": 1,
+    "bad": 1,
+    "off": 0,
+    "unknown": 0
+  },
+  "alerts": {
+    "open": 2,
+    "worst": {
+      "id": "fx-a-2",
+      "title": "Fehlerquote erhöht",
+      "severity": "bad",
+      "project": "b2b",
+      "env": "prod",
+      "since": "2026-03-02T08:15:00Z"
+    }
+  },
+  "deploys": {
+    "today": 6,
+    "failed": 1
+  },
+  "tasks": {
+    "due": 1,
+    "overdue": 0
+  }
+}

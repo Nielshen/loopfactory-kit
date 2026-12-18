@@ -1,0 +1,55 @@
+{
+  "items": [
+    {
+      "id": "fx-d-06",
+      "project": "shop",
+      "env": "dev",
+      "at": "2026-03-02T07:25:00Z",
+      "outcome": "succeeded",
+      "version": {
+        "digest": "sha256:c53043531e79f40dbbcafb6b31a7a49c195b9503e647a40f443047ea6bbc8a9e",
+        "commit": "2154923c8473a1b183f91cbb600e799205b408bb",
+        "title": "Versandkosten nach Gewicht",
+        "ref": "main"
+      },
+      "by": {
+        "id": "a-ops",
+        "name": "ops-agent"
+      }
+    },
+    {
+      "id": "fx-d-05",
+      "project": "shop",
+      "env": "dev",
+      "at": "2026-03-02T06:40:00Z",
+      "outcome": "failed",
+      "version": {
+        "digest": "sha256:dbcf3ff5ea8f541b6a2cf9b0cc948bc8127351991a5026bcbc3415c793f2688c",
+        "commit": "be61e7c3b8a9b9e36d976465cbb92263d779603f",
+        "title": "Versandkosten nach Gewicht (1)",
+        "ref": "main"
+      },
+      "by": {
+        "id": "a-ops",
+        "name": "ops-agent"
+      }
+    },
+    {
+      "id": "fx-d-02",
+      "project": "shop",
+      "env": "prod",
+      "at": "2026-03-01T07:00:00Z",
+      "outcome": "succeeded",
+      "version": {
+        "digest": "sha256:7df023da6f57e2710d1d1e7bb4657282300b17e53e81934a8e5f76e2db3cb486",
+        "commit": "b7a940b92bb398cf3be20baea9acec2479e7fe73",
+        "title": "Gutscheine im Checkout",
+        "ref": "v2.15"
+      },
+      "by": {
+        "id": "u-mara",
+        "name": "Mara Lindqvist"
+      }
+    }
+  ]
+}

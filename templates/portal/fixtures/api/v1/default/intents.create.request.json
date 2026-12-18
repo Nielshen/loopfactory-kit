@@ -1,0 +1,8 @@
+{
+  "action": "delivery.promote",
+  "params": {
+    "from": "dev",
+    "project": "shop",
+    "to": "prod"
+  }
+}

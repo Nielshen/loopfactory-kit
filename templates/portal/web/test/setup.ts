@@ -7,8 +7,10 @@ GlobalRegistrator.register({ url: 'http://localhost/' });
 
 const { afterEach } = await import('bun:test');
 const { cleanup } = await import('@testing-library/react');
+const { disposeRuntimes } = await import('./render');
 
 afterEach(() => {
   cleanup();
+  disposeRuntimes();
   window.location.hash = '';
 });

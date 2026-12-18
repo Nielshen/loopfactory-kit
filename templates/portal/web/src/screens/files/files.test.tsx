@@ -1,15 +1,13 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '@testing-library/react';
 import { FilesApiError, type FilesApi } from '@loopfactory/files/client';
-import { createMockSource, mockSession } from '@/data/mock';
-import { createMockFilesApi } from '@/data/mock-files';
-import { SourceProvider } from '@/data/source';
 import { browser, safeDownloadUrl } from '@/lib/download';
-import { findEntry } from '@/navigation';
-import { Files } from './files';
-import { a11yViolations, renderConsole } from '../../../test/render';
+import { createMockFilesApi, mockUploader } from '../../../test/files-api';
+import { a11yViolations, asSession, renderConsole, scenario, withFeatures, type DemoUser } from '../../../test/render';
+
+/** Dateien is a module: the session lists its feature, and the console has its source. */
+const withFiles = (user: DemoUser = 'mara') => ({ overrides: withFeatures(['chat', 'offen', 'projects', 'monitoring', 'files'], user) });
 
 const spies: { mockRestore(): void }[] = [];
 afterEach(() => {
@@ -26,7 +24,7 @@ const pdf = (name: string, size = 2000) => new File([new Uint8Array(size)], name
 
 describe('Dateien', () => {
   test('is a module in the top navigation and lists my files with size, type and age', async () => {
-    renderConsole('#/dateien');
+    renderConsole('#/dateien', withFiles());
     expect(await screen.findByRole('heading', { name: 'Dateien', level: 1 })).toBeTruthy();
     expect(screen.getByRole('link', { name: /^Dateien/ }).getAttribute('aria-current')).toBe('page');
     const table = await screen.findByRole('table');
@@ -42,7 +40,7 @@ describe('Dateien', () => {
 
   test('owners switch to all files of the organisation, with who uploaded them', async () => {
     const user = userEvent.setup();
-    renderConsole('#/dateien');
+    renderConsole('#/dateien', withFiles());
     await user.click(await screen.findByRole('button', { name: 'Alle der Organisation' }));
     expect(await screen.findByRole('heading', { name: 'Alle Dateien', level: 2 })).toBeTruthy();
     expect(await screen.findByRole('rowheader', { name: 'Messestand.mp4' })).toBeTruthy();
@@ -51,7 +49,7 @@ describe('Dateien', () => {
 
   test('a developer uploads: progress, then the file is in the list', async () => {
     const user = userEvent.setup();
-    renderConsole('#/dateien', 'jonas');
+    renderConsole('#/dateien', withFiles('jonas'));
     await screen.findByRole('rowheader', { name: 'Messestand.mp4' });
     expect(screen.queryByRole('button', { name: 'Alle der Organisation' })).toBeNull();
     await user.upload(picker(), pdf('Lieferschein 4711.pdf'));
@@ -66,7 +64,7 @@ describe('Dateien', () => {
 
   test('a type the limits refuse fails at once, in words, without retry', async () => {
     const user = userEvent.setup({ applyAccept: false });
-    renderConsole('#/dateien', 'jonas');
+    renderConsole('#/dateien', withFiles('jonas'));
     await screen.findByRole('table');
     await user.upload(picker(), new File(['<b>x</b>'], 'seite.html', { type: 'text/html' }));
     const uploads = await screen.findByRole('region', { name: 'Uploads' });
@@ -77,7 +75,7 @@ describe('Dateien', () => {
 
   test('cancel stops an upload; nothing lands in the list', async () => {
     const user = userEvent.setup();
-    renderConsole('#/dateien', 'jonas');
+    renderConsole('#/dateien', withFiles('jonas'));
     await screen.findByRole('table');
     await user.upload(picker(), pdf('Entwurf.pdf'));
     const uploads = await screen.findByRole('region', { name: 'Uploads' });
@@ -91,7 +89,7 @@ describe('Dateien', () => {
     const user = userEvent.setup();
     const save = spyOn(browser, 'save').mockImplementation(() => {});
     spies.push(save);
-    renderConsole('#/dateien');
+    renderConsole('#/dateien', withFiles());
     await user.click(await screen.findByRole('button', { name: 'Angebot Nordwerk 2027.pdf herunterladen' }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save.mock.calls[0]?.[0]).toStartWith('https://objects.example.test/download/');
@@ -99,7 +97,7 @@ describe('Dateien', () => {
 
   test('delete asks first, then the file is gone', async () => {
     const user = userEvent.setup();
-    renderConsole('#/dateien');
+    renderConsole('#/dateien', withFiles());
     await user.click(await screen.findByRole('button', { name: 'Preisliste Q1.xlsx löschen' }));
     expect(screen.getByText('Wirklich löschen?')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Behalten' }));
@@ -111,7 +109,7 @@ describe('Dateien', () => {
   });
 
   test('a reader sees and downloads own files but cannot upload or delete', async () => {
-    renderConsole('#/dateien', 'lea');
+    renderConsole('#/dateien', withFiles('lea'));
     expect(await screen.findByRole('rowheader', { name: 'Notizen Kundentermin.txt' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Hochladen' })).toBeNull();
     expect(screen.queryByRole('button', { name: /löschen$/ })).toBeNull();
@@ -132,19 +130,14 @@ describe('download URLs', () => {
 });
 
 describe('Mehr laden', () => {
+  const mara = () => asSession(scenario('demo')['session']);
+
   function renderPaged(api: FilesApi) {
-    const source = { ...createMockSource({ user: 'mara' }), files: api };
-    const entry = findEntry('top', 'dateien');
-    if (entry === undefined) throw new Error('no Dateien entry');
-    return render(
-      <SourceProvider source={source}>
-        <Files entry={entry} />
-      </SourceProvider>,
-    );
+    return renderConsole('#/dateien', { ...withFiles(), files: { files: api, uploader: mockUploader(createMockFilesApi(mara())) } });
   }
 
   test('loads the next page once, however often it is clicked', async () => {
-    const mock = createMockFilesApi(mockSession('mara'), Date.now(), 1);
+    const mock = createMockFilesApi(mara(), Date.now(), 1);
     const cursors: (string | undefined)[] = [];
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -172,7 +165,7 @@ describe('Mehr laden', () => {
   });
 
   test('a page that fails to load says so', async () => {
-    const mock = createMockFilesApi(mockSession('mara'), Date.now(), 1);
+    const mock = createMockFilesApi(mara(), Date.now(), 1);
     const api: FilesApi = {
       ...mock,
       list: (query) => (query?.cursor === undefined ? mock.list(query) : Promise.reject(new FilesApiError(500, 'internal', 'x'))),

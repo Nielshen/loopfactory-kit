@@ -1,12 +1,112 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render } from '@testing-library/react';
 import axe from 'axe-core';
-import type { MockUser } from '@/data/mock';
-import { MockConsole } from '@/demo';
+import type { Session } from '@/api/gen';
+import { decode, isRecord, session as sessionDecoder } from '@/api/guards';
+import { Console } from '@/console';
+import { createFixtureFetch, type FetchLike, type FixtureFiles } from '@/dev/fixture-fetch';
+import { createRuntime, RuntimeProvider, type Runtime } from '@/runtime';
+import { FilesProvider, type FilesSource } from '@/screens/files/source';
+import { createMockFilesApi, mockUploader } from './files-api';
 
-/** Renders the whole console on a fresh mock source at a hash route, signed in as `user`. */
-export function renderConsole(hash: string = '#/', user: MockUser = 'mara') {
+const FIXTURES = join(import.meta.dir, '../../fixtures/api/v1');
+const PROTOCOL = join(import.meta.dir, '../../../../packages/console-protocol/v1/scenarios');
+
+/** The BFF fixtures of a scenario, as the fixture responder reads them. */
+export function scenario(name: string): Record<string, unknown> {
+  const dir = join(FIXTURES, name);
+  const files: Record<string, unknown> = {};
+  for (const file of readdirSync(dir)) {
+    if (file.endsWith('.json')) files[file.slice(0, -'.json'.length)] = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+  }
+  return files;
+}
+
+export function scenarios(): string[] {
+  return readdirSync(FIXTURES);
+}
+
+interface Exchange {
+  session?: string;
+  reply: { value?: Record<string, unknown> };
+}
+
+function exchanges(path: string): Exchange[] {
+  return JSON.parse(readFileSync(join(PROTOCOL, 'demo', path), 'utf8')).exchanges;
+}
+
+/** A session answer, decoded as the client would; a fixture it refuses fails the test. */
+export function asSession(value: unknown): Session {
+  const decoded = decode(sessionDecoder, value);
+  if (!decoded.ok) throw new Error(`not a session: ${decoded.reason}`);
+  return decoded.value;
+}
+
+export type DemoUser = 'mara' | 'jonas' | 'lea';
+
+/**
+ * The demo world as `user` sees it, from the protocol's demo scenario: the
+ * session's roles and permissions, and the projects without the platform's
+ * for everyone who does not run it.
+ */
+export function demoAccount(user: DemoUser): FixtureFiles {
+  const base = scenario('demo')['session'];
+  const reply = exchanges('identity/session.get.json').find((e) => e.session?.startsWith(`fx-demo-${user}`))?.reply.value;
+  if (reply === undefined || !isRecord(base)) throw new Error(`no demo session for ${user}`);
+  const session = asSession({ ...base, user: reply['user'], roles: reply['roles'], permissions: reply['permissions'] });
+  if (session.roles.includes('platform-admin')) return { session };
+  const projects = exchanges('delivery/projects.json').find((e) => e.session === undefined)?.reply.value;
+  return { session, projects };
+}
+
+/** The demo session with `features` instead of its own. */
+export function withFeatures(features: readonly string[], user: DemoUser = 'mara'): FixtureFiles {
+  const account = demoAccount(user);
+  return { ...account, session: { ...asSession(account['session']), features: [...features] } };
+}
+
+const runtimes = new Set<Runtime>();
+
+/** Stops what the renders made; `setup.ts` calls it after each test. */
+export function disposeRuntimes(): void {
+  for (const runtime of runtimes) runtime.dispose();
+  runtimes.clear();
+}
+
+export interface RenderOptions {
+  /** The scenario of `fixtures/api/v1`; `demo` by default. */
+  readonly scenario?: string;
+  /** Files that replace the scenario's, such as another account's session. */
+  readonly overrides?: FixtureFiles;
+  /** A files source; the test double over the demo session by default. */
+  readonly files?: FilesSource;
+  /** Wraps the responder, to watch or change what crosses it. */
+  readonly wrap?: (fetch: FetchLike) => FetchLike;
+}
+
+/**
+ * Renders the whole console at a hash route on its one data path: the
+ * client, the cache and `useResource` over the fixture responder.
+ */
+export function renderConsole(hash: string = '#/', options: RenderOptions = {}) {
   window.location.hash = hash;
-  return render(<MockConsole user={user} />);
+  const files = scenario(options.scenario ?? 'demo');
+  const responder = createFixtureFetch({ files, ...(options.overrides ? { overrides: options.overrides } : {}) });
+  const fetch = options.wrap ? options.wrap(responder) : responder;
+  const runtime = createRuntime({ fetch });
+  runtimes.add(runtime);
+  const session = asSession(options.overrides?.['session'] ?? files['session']);
+  const api = createMockFilesApi(session);
+  const source = options.files ?? { files: api, uploader: mockUploader(api) };
+  const view = render(
+    <RuntimeProvider runtime={runtime}>
+      <FilesProvider source={source}>
+        <Console />
+      </FilesProvider>
+    </RuntimeProvider>,
+  );
+  return { ...view, runtime };
 }
 
 /** axe-core violations in the document. Contrast is held by the tokens' own test. */

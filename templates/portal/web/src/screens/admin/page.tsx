@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import { Icon, type IconName } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
 import type { NavEntry } from '@/navigation';
-import { to } from '@/router';
 
 /** A page of the console outside chat and projects: title, one line, content. */
 export function Page({ title, icon, lead, aside, children }: { title: string; icon: IconName; lead?: ReactNode; aside?: ReactNode; children: ReactNode }) {
@@ -37,22 +36,6 @@ export function EmptyEntry({ entry }: { entry: NavEntry }) {
             Eingeschaltet in <code className="rounded-[var(--radius-chip)] bg-muted px-1 font-mono text-[13px]">src/navigation.ts</code>; ohne den Eintrag verschwindet es aus der Konsole.
           </p>
         )}
-      </section>
-    </Page>
-  );
-}
-
-/** A page the session's roles do not cover. The server refuses the data anyway. */
-export function NoAccess({ entry, roles }: { entry: NavEntry; roles: string }) {
-  return (
-    <Page title={entry.label} icon={entry.icon}>
-      <section aria-label="Kein Zugriff" className="surface flex flex-col items-start gap-2.5 px-6 py-8">
-        <Badge tone="warn">Kein Zugriff</Badge>
-        <h2 className="m-0 text-lg font-[650]">Deine Rolle sieht {entry.label} nicht.</h2>
-        <p className="m-0 text-muted-foreground">Du bist angemeldet als {roles}. Wer mehr braucht, fragt eine Admin.</p>
-        <a href={to('verwaltung/team')} className="jump text-sm">
-          Team &amp; Zugriff ↗
-        </a>
       </section>
     </Page>
   );

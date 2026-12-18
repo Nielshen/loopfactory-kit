@@ -1,4 +1,4 @@
-import type { Environment, EnvironmentKind } from '@/data/contracts';
+import type { Environment, EnvironmentKind } from '@/api/gen';
 
 const RANK: Record<EnvironmentKind, number> = { sandbox: 0, dev: 1, prod: 2 };
 

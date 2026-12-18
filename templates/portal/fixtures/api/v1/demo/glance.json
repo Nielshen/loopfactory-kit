@@ -1,0 +1,46 @@
+{
+  "projects": [
+    {
+      "id": "mara-b2b",
+      "name": "Mara B2B",
+      "health": "ok"
+    },
+    {
+      "id": "shop",
+      "name": "Shop",
+      "health": "bad",
+      "env": "prod"
+    },
+    {
+      "id": "lager",
+      "name": "Lager",
+      "health": "ok"
+    }
+  ],
+  "health": {
+    "ok": 2,
+    "warn": 0,
+    "bad": 1,
+    "off": 0,
+    "unknown": 0
+  },
+  "alerts": {
+    "open": 3,
+    "worst": {
+      "id": "fx-da-1",
+      "title": "Checkout langsam",
+      "severity": "bad",
+      "project": "shop",
+      "env": "prod",
+      "since": "2026-03-02T08:35:00Z"
+    }
+  },
+  "deploys": {
+    "today": 4,
+    "failed": 0
+  },
+  "tasks": {
+    "due": 1,
+    "overdue": 1
+  }
+}

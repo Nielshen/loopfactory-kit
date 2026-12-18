@@ -1,0 +1,203 @@
+{
+  "items": [
+    {
+      "id": "i-alert-fx-da-1",
+      "source": {
+        "type": "alert",
+        "alert": "fx-da-1",
+        "severity": "bad",
+        "state": "firing",
+        "env": "prod"
+      },
+      "reason": "firing",
+      "title": "Checkout langsam",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "projects": [
+        "shop"
+      ],
+      "at": "2026-03-02T08:35:00Z",
+      "doneTitle": "Ausblenden, bis der Alarm wieder feuert",
+      "choices": [],
+      "actions": [
+        "done",
+        "ignore"
+      ],
+      "anchor": {
+        "channel": "shop",
+        "message": "m-shop-3"
+      }
+    },
+    {
+      "id": "i-mention-b2b-3",
+      "source": {
+        "type": "mention",
+        "channel": "mara-b2b",
+        "message": "m-mara-b2b-3"
+      },
+      "reason": "mentioned",
+      "title": "Netto oder brutto?",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "from": {
+        "id": "a-dev",
+        "kind": "agent",
+        "name": "dev-agent"
+      },
+      "projects": [
+        "mara-b2b"
+      ],
+      "at": "2026-03-02T07:40:00Z",
+      "doneTitle": "Beantwortet",
+      "choices": [
+        {
+          "id": "netto",
+          "label": "Netto",
+          "recommended": true
+        },
+        {
+          "id": "brutto",
+          "label": "Brutto",
+          "recommended": false
+        }
+      ],
+      "actions": [
+        "choose",
+        "done",
+        "ignore"
+      ],
+      "anchor": {
+        "channel": "mara-b2b",
+        "message": "m-mara-b2b-3"
+      }
+    },
+    {
+      "id": "i-mention-b2b-7",
+      "source": {
+        "type": "mention",
+        "channel": "mara-b2b",
+        "message": "m-mara-b2b-7"
+      },
+      "reason": "mentioned",
+      "title": "Budget pro Konto bei Rahmenverträgen?",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "from": {
+        "id": "u-jonas",
+        "kind": "human",
+        "name": "Jonas Falk"
+      },
+      "projects": [
+        "mara-b2b"
+      ],
+      "at": "2026-03-02T08:42:00Z",
+      "doneTitle": "Beantwortet",
+      "choices": [],
+      "actions": [
+        "done",
+        "ignore"
+      ],
+      "anchor": {
+        "channel": "mara-b2b",
+        "message": "m-mara-b2b-7"
+      }
+    },
+    {
+      "id": "i-task-fx-dt-1",
+      "source": {
+        "type": "task",
+        "task": "fx-dt-1",
+        "kind": "secret-rotation-overdue",
+        "due": "2026-03-01T09:00:00Z"
+      },
+      "reason": "overdue",
+      "title": "Zugang des Mail-Versands erneuern",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "projects": [
+        "mara-b2b"
+      ],
+      "at": "2026-03-01T09:00:00Z",
+      "doneTitle": "Erledigt, die Aufgabe kehrt zurück, falls die Prüfung rot bleibt",
+      "choices": [],
+      "actions": [
+        "done"
+      ],
+      "link": {
+        "label": "Mail-Anbieter",
+        "url": "https://mail.example/settings/keys"
+      }
+    },
+    {
+      "id": "i-task-fx-dt-2",
+      "source": {
+        "type": "task",
+        "task": "fx-dt-2",
+        "kind": "secret-exception-recheck",
+        "due": "2026-03-09T09:00:00Z"
+      },
+      "reason": "due",
+      "title": "Ausnahme für den Lieferanten-Zugang prüfen",
+      "holder": {
+        "id": "u-mara",
+        "kind": "human",
+        "name": "Mara Lindqvist"
+      },
+      "mine": true,
+      "projects": [
+        "lager"
+      ],
+      "at": "2026-03-09T09:00:00Z",
+      "doneTitle": "Erledigt, die Aufgabe kehrt zurück, falls die Prüfung rot bleibt",
+      "choices": [],
+      "actions": [
+        "done"
+      ]
+    },
+    {
+      "id": "i-alert-fx-da-2",
+      "source": {
+        "type": "alert",
+        "alert": "fx-da-2",
+        "severity": "warn",
+        "state": "firing",
+        "env": "prod"
+      },
+      "reason": "firing",
+      "title": "Freigabe-Mails verzögert",
+      "holder": {
+        "id": "a-ops",
+        "kind": "agent",
+        "name": "ops-agent"
+      },
+      "mine": false,
+      "projects": [
+        "mara-b2b"
+      ],
+      "at": "2026-03-02T08:20:00Z",
+      "doneTitle": "Ausblenden, bis der Alarm wieder feuert",
+      "choices": [],
+      "actions": [],
+      "anchor": {
+        "channel": "mara-b2b",
+        "message": "m-mara-b2b-4"
+      }
+    }
+  ]
+}

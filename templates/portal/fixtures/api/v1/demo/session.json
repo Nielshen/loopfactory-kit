@@ -1,0 +1,46 @@
+{
+  "user": {
+    "id": "u-mara",
+    "name": "Mara Lindqvist",
+    "loginName": "mara@nordwerk.test"
+  },
+  "organisation": {
+    "id": "nordwerk",
+    "name": "Nordwerk"
+  },
+  "roles": [
+    "owner",
+    "platform-admin"
+  ],
+  "features": [
+    "chat",
+    "offen",
+    "projects",
+    "monitoring"
+  ],
+  "permissions": [
+    "identity.session.get",
+    "identity.logout",
+    "delivery.projects",
+    "delivery.project",
+    "delivery.deployments",
+    "delivery.notices",
+    "insight.monitoring",
+    "insight.alerts",
+    "insight.tasks",
+    "insight.health",
+    "console.platform.view",
+    "console.chat.read",
+    "console.chat.send",
+    "console.chat.export",
+    "console.offen.act"
+  ],
+  "poll": {
+    "focusedMs": 4000,
+    "visibleMs": 15000,
+    "hiddenMs": 60000
+  },
+  "build": "fx-demo-build-1",
+  "expiresAt": "2026-03-02T20:30:00Z",
+  "idleExpiresAt": "2026-03-02T10:00:00Z"
+}

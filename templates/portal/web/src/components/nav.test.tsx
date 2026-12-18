@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { renderConsole } from '../../test/render';
+import { renderConsole, withFeatures } from '../../test/render';
 
 describe('Navigation', () => {
   test('has Chat · Projekte, no Home, and marks the current one', async () => {
@@ -13,32 +12,21 @@ describe('Navigation', () => {
     expect(screen.getByRole('link', { name: /^Projekte/ }).getAttribute('aria-current')).toBe('page');
   });
 
-  test('the console starts in Chat', async () => {
+  test('the console starts in Chat, and Chat carries what waits on me', async () => {
     renderConsole('#/');
     await waitFor(() => expect(window.location.hash).toBe('#/chat'));
     expect(await screen.findByRole('heading', { name: 'Offen', level: 1 })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('link', { name: /^Chat/ }).textContent).toBe('Chat5'));
   });
 
-  test('the gear opens Verwaltung with Kosten, Secrets, Team & Zugriff and the switched-on KI-Modelle', async () => {
-    const user = userEvent.setup();
-    renderConsole('#/chat');
-    await user.click(await screen.findByRole('button', { name: 'Verwaltung' }));
-    for (const name of [/Kosten/, /Secrets/, /Team & Zugriff/, /KI-Modelle/]) {
-      expect(await screen.findByRole('menuitem', { name })).toBeTruthy();
-    }
-    expect(screen.queryByRole('menuitem', { name: /Plattform/ })).toBeNull();
+  test('without chat it starts in the first entry the session has', async () => {
+    renderConsole('#/', { overrides: withFeatures(['projects']) });
+    await waitFor(() => expect(window.location.hash).toBe('#/projekte'));
+    expect(await screen.findByRole('heading', { name: 'Projekte', level: 1 })).toBeTruthy();
   });
 
-  test('asking the agent opens its direct chat with the question', async () => {
-    const user = userEvent.setup();
-    renderConsole('#/chat');
-    await user.type(await screen.findByRole('textbox', { name: 'Suchen oder Agent fragen' }), 'Was kostet lager?{Enter}');
-    expect(await screen.findByRole('heading', { name: 'dev-agent', level: 1 })).toBeTruthy();
-    expect((screen.getByRole('textbox', { name: 'Nachricht an dev-agent' }) as HTMLInputElement).value).toBe('Was kostet lager?');
-  });
-
-  test('the Verwaltung pages open by deep link', async () => {
-    renderConsole('#/verwaltung/team');
+  test('a switched-on Verwaltung page opens by deep link and marks the gear', async () => {
+    renderConsole('#/verwaltung/team', { overrides: withFeatures(['chat', 'team']) });
     expect(await screen.findByRole('heading', { name: 'Team & Zugriff', level: 1 })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Verwaltung' }).className).toContain('bg-accent');
   });

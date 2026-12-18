@@ -1,0 +1,8 @@
+{
+  "action": "promote",
+  "params": {
+    "fromEnv": "dev",
+    "project": "shop",
+    "toEnv": "prod"
+  }
+}

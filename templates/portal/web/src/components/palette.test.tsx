@@ -13,20 +13,20 @@ const labels = (items: readonly PaletteItem[]) => items.map((i) => i.label);
 describe('What the palette offers', () => {
   test('sections, projects, channels and tabs the session switches on', () => {
     const items = paletteItems(session, projects, channels);
-    expect(labels(items.filter((i) => i.group === 'Bereiche'))).toEqual(['Offen', 'Chat', 'Projekte']);
-    expect(labels(items.filter((i) => i.group === 'Projekte'))).toEqual(['Loopfactory-Plattform', 'Mara B2B', 'Shop', 'Lager']);
-    expect(labels(items.filter((i) => i.group === 'Kanäle'))).toContain('# mara-b2b');
-    expect(labels(items.filter((i) => i.group === 'Tabs'))).toContain('Shop › Monitoring');
+    expect(labels(items.filter((i) => i.group === 'areas'))).toEqual(['Offen', 'Chat', 'Projekte']);
+    expect(labels(items.filter((i) => i.group === 'projects'))).toEqual(['Loopfactory-Plattform', 'Mara B2B', 'Shop', 'Lager']);
+    expect(labels(items.filter((i) => i.group === 'channels'))).toContain('# mara-b2b');
+    expect(labels(items.filter((i) => i.group === 'tabs'))).toContain('Shop › Monitoring');
     expect(items.find((i) => i.label === 'Shop › Monitoring')?.target).toBe('/projekte/shop/monitoring');
     expect(items.find((i) => i.label === '# mara-b2b')?.target).toBe('/chat/mara-b2b');
   });
 
   test('nothing whose feature is off', () => {
     const items = paletteItems({ ...session, features: ['chat'] }, projects, channels);
-    expect(items.some((i) => i.group === 'Projekte' || i.group === 'Tabs')).toBe(false);
-    expect(labels(items.filter((i) => i.group === 'Bereiche'))).toEqual(['Chat']);
+    expect(items.some((i) => i.group === 'projects' || i.group === 'tabs')).toBe(false);
+    expect(labels(items.filter((i) => i.group === 'areas'))).toEqual(['Chat']);
     const noMonitoring = paletteItems({ ...session, features: ['projects'] }, projects, channels);
-    expect(noMonitoring.some((i) => i.group === 'Tabs' || i.group === 'Kanäle')).toBe(false);
+    expect(noMonitoring.some((i) => i.group === 'tabs' || i.group === 'channels')).toBe(false);
   });
 
   test('search finds every word, starts first, and spells umlauts both ways', () => {
@@ -34,9 +34,9 @@ describe('What the palette offers', () => {
     expect(labels(search(items, 'shop mon'))).toEqual(['Shop › Monitoring']);
     expect(labels(search(items, 'mara')).slice(0, 2)).toEqual(['Mara B2B', '# mara-b2b']);
     // In a group: a label that starts with the word, then one with a word that does, then the rest.
-    const item = (label: string): PaletteItem => ({ id: label, group: 'Projekte', label, hint: 'App', icon: 'apps', target: '/x' });
+    const item = (label: string): PaletteItem => ({ id: label, group: 'projects', label, hint: 'App', icon: 'apps', target: '/x' });
     expect(labels(search(['Workshop', 'Alter Shop', 'Shop Neu'].map(item), 'shop'))).toEqual(['Shop Neu', 'Alter Shop', 'Workshop']);
-    const withUmlaut: PaletteItem = { id: 'x', group: 'Bereiche', label: 'Größe', hint: 'Bereich', icon: 'apps', target: '/x' };
+    const withUmlaut: PaletteItem = { id: 'x', group: 'areas', label: 'Größe', hint: 'Bereich', icon: 'apps', target: '/x' };
     expect(labels(search([withUmlaut], 'grosse'))).toEqual(['Größe']);
     expect(labels(search([withUmlaut], 'gro'))).toEqual(['Größe']);
     expect(search(items, 'zzz')).toEqual([]);

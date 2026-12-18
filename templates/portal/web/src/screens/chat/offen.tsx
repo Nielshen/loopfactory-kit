@@ -6,6 +6,7 @@ import { Empty } from '@/components/state/empty';
 import { failedDown, Stale } from '@/components/state/stale';
 import { Badge } from '@/components/ui/badge';
 import { split } from '@/lib/open';
+import { t } from '@/text';
 import { MineRow, OtherRow, useItemActions, useTriageKeys } from './items';
 import { useFocusKeeper, useRowKeys } from './triage';
 
@@ -29,25 +30,25 @@ export function Offen({ items, projects, snapshot }: { items: readonly BallItem[
     <section aria-labelledby="offen-title" className="surface flex min-w-0 flex-col">
       <header className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-3.5">
         <h1 id="offen-title" className="m-0 text-[19px] font-[650]">
-          Offen
+          {t('chat.offen.title')}
         </h1>
-        <span className="text-[13px] text-muted-foreground">alle Projekte</span>
+        <span className="text-[13px] text-muted-foreground">{t('chat.offen.all')}</span>
         <Stale snapshot={snapshot} section="insight" />
         <span className="flex-1" />
         {actions.toast}
       </header>
-      <Degraded snapshot={snapshot} section="insight" source={failedDown(snapshot) ? 'Offen' : 'Monitoring'}>
+      <Degraded snapshot={snapshot} section="insight" source={failedDown(snapshot) ? t('chat.offen.title') : t('projects.sources.insight')}>
         <div ref={lists} tabIndex={-1} className="flex flex-wrap items-start gap-4 px-3 pb-4 pt-3 outline-none">
           <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-0.5">
             <h2 id="mine-title" className="m-0 flex items-center gap-2 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
-              Bei mir
+              {t('chat.offen.mine')}
               <Badge tone="count" className="text-[11px]">
                 {mine.length}
               </Badge>
             </h2>
             {mine.length === 0 ? (
               // What is with others is the column beside it.
-              <Empty kind="done" title="Nichts offen bei dir." />
+              <Empty kind="done" title={t('chat.offen.mineEmpty')} />
             ) : (
               <ul aria-labelledby="mine-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
                 {mine.map((item) => (
@@ -58,10 +59,10 @@ export function Offen({ items, projects, snapshot }: { items: readonly BallItem[
           </div>
           <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-0.5">
             <h2 id="others-title" className="m-0 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
-              Bei anderen · {others.length}
+              {t('chat.offen.others', others.length)}
             </h2>
             {others.length === 0 ? (
-              <Empty kind="done" title="Bei anderen ist nichts offen." />
+              <Empty kind="done" title={t('chat.offen.othersEmpty')} />
             ) : (
               <ul aria-labelledby="others-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
                 {others.map((item) => (

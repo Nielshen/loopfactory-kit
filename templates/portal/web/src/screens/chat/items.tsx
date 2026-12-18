@@ -10,28 +10,26 @@ import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useOffenAction, useOffenUndo } from '@/resources';
 import { href, navigate } from '@/router';
-import { de } from '@/text/de';
+import { t } from '@/text';
 import { focusedItem, type FocusKeeper } from './triage';
-
-const VERB: Record<OffenAction, string> = { done: 'Erledigt', ignore: 'Ignoriert', choose: 'Entschieden' };
 
 type Tone = 'neutral' | 'warn' | 'bad' | 'info';
 
 /** The item's kind as a tag: what it is and how urgent. */
 export function tagOf(item: BallItem): { text: string; tone: Tone } {
-  if (item.reason === 'reopened') return { text: 'wieder offen', tone: 'warn' };
+  if (item.reason === 'reopened') return { text: t('chat.item.reopened'), tone: 'warn' };
   const source = item.source;
-  if (source.type === 'alert') return { text: 'Alarm', tone: source.severity === 'info' ? 'info' : source.severity };
-  if (source.type === 'task') return item.reason === 'overdue' ? { text: 'Überfällig', tone: 'warn' } : { text: 'Aufgabe', tone: 'neutral' };
-  return { text: 'Erwähnt', tone: 'neutral' };
+  if (source.type === 'alert') return { text: t('chat.item.alert'), tone: source.severity === 'info' ? 'info' : source.severity };
+  if (source.type === 'task') return item.reason === 'overdue' ? { text: t('chat.item.overdue'), tone: 'warn' } : { text: t('chat.item.task'), tone: 'neutral' };
+  return { text: t('chat.item.mentioned'), tone: 'neutral' };
 }
 
 /** Why it is open, in one line: the reason line. */
 export function reasonLine(item: BallItem): string {
   const source = item.source;
-  if (source.type === 'alert') return `feuert seit ${at(item.at)}${source.env === undefined ? '' : ` · ${source.env}`}`;
-  if (source.type === 'task') return `${item.reason === 'overdue' ? 'überfällig seit' : 'fällig'} ${at(source.due)}`;
-  return `${item.from?.name ?? 'Jemand'} hat ${item.mine ? 'dich' : item.holder.name} erwähnt · ${at(item.at)}`;
+  if (source.type === 'alert') return t('chat.item.firing', at(item.at), source.env);
+  if (source.type === 'task') return item.reason === 'overdue' ? t('chat.item.overdueSince', at(source.due)) : t('chat.item.due', at(source.due));
+  return t('chat.item.mention', item.from?.name, item.mine ? undefined : item.holder.name, at(item.at));
 }
 
 /** The reason line, and what ✓ does where the row offers it. */
@@ -96,12 +94,12 @@ export function useItemActions(keeper?: FocusKeeper): ItemActions {
     const entry: Taken = { item, pending: act(item, action, choice) };
     taken.current = [...taken.current, entry].slice(-UNDO_DEPTH);
     setUndoable(taken.current.length);
-    setLast({ text: `${VERB[action]}${label === undefined ? '' : ` (${label})`}: ${item.title}`, failed: false });
+    setLast({ text: t(`chat.item.taken.${action}`, item.title, label), failed: false });
     void entry.pending.then((result) => {
       if (result.ok) return;
       drop(entry);
       keeper?.forget();
-      setLast({ text: `Nicht gespeichert: ${item.title} · ${de.errors[result.error.code]}`, failed: true });
+      setLast({ text: t('chat.item.notSaved', item.title, t(`errors.${result.error.code}`)), failed: true });
     });
   };
   const undo = () => {
@@ -110,14 +108,14 @@ export function useItemActions(keeper?: FocusKeeper): ItemActions {
     drop(entry);
     const { item } = entry;
     keeper?.returning(item.id);
-    setLast({ text: `Rückgängig: ${item.title}`, failed: false });
+    setLast({ text: t('chat.item.undone', item.title), failed: false });
     void entry.pending.then(async (result) => {
       // A failed action has already put the item back and said so.
       if (!result.ok) return;
       const back = await takeBack(item, result.value.actionId);
       if (back.ok) return;
       keeper?.forget();
-      setLast({ text: `Nicht rückgängig gemacht: ${item.title} · ${de.errors[back.error.code]}`, failed: true });
+      setLast({ text: t('chat.item.notUndone', item.title, t(`errors.${back.error.code}`)), failed: true });
     });
   };
   const toast = (
@@ -130,7 +128,7 @@ export function useItemActions(keeper?: FocusKeeper): ItemActions {
       </span>
       {undoable > 0 && last?.failed !== true && (
         <Button size="sm" variant="ghost" {...(enabled ? { 'aria-keyshortcuts': 'z' } : {})} onClick={undo}>
-          Rückgängig
+          {t('chat.item.undo')}
         </Button>
       )}
     </span>
@@ -195,7 +193,7 @@ function SourceMark({ item }: { item: BallItem }) {
   if (item.from !== undefined) return <Avatar actor={item.from} size="sm" labelled />;
   const alert = item.source.type === 'alert';
   return (
-    <span role="img" aria-label={alert ? 'Alarm' : 'Aufgabe'} className="inline-flex size-5 flex-none items-center justify-center text-muted-foreground">
+    <span role="img" aria-label={alert ? t('chat.item.alert') : t('chat.item.task')} className="inline-flex size-5 flex-none items-center justify-center text-muted-foreground">
       <Icon name={alert ? 'alert' : 'key'} size={14} />
     </span>
   );
@@ -232,7 +230,7 @@ export function MineRow({ item, projects, run, compact = false }: { item: BallIt
         <strong className="truncate text-sm font-[650]">{item.title}</strong>
         <span className="text-xs text-muted-foreground">{whyLine(item)}</span>
         {!compact && chips.length > 0 && (
-          <span className="flex flex-wrap gap-1 pt-1" aria-label="Betroffene Projekte">
+          <span className="flex flex-wrap gap-1 pt-1" aria-label={t('chat.item.affected')}>
             {chips.map((name) => (
               <Badge key={name} tone="line" className="text-[11px]">
                 {name}
@@ -266,7 +264,7 @@ export function MineRow({ item, projects, run, compact = false }: { item: BallIt
         )}
         {item.actions.includes('ignore') && (
           <Button size="sm" variant="ghost" {...keyed('i')} onClick={() => run(item, 'ignore')}>
-            Ignorieren
+            {t('chat.item.ignore')}
           </Button>
         )}
         {!compact && item.link && (
@@ -275,8 +273,8 @@ export function MineRow({ item, projects, run, compact = false }: { item: BallIt
           </a>
         )}
         {jump && (
-          <a href={jump} className="jump" title={compact ? 'Zur Nachricht' : 'Zur Nachricht im Kanal'}>
-            {compact ? 'Zeigen ↓' : `# ${item.anchor?.channel ?? ''} ↗`}
+          <a href={jump} className="jump" title={compact ? t('chat.item.toMessage') : t('chat.item.toMessageInChannel')}>
+            {compact ? t('chat.item.show') : `# ${item.anchor?.channel ?? ''} ↗`}
           </a>
         )}
       </span>
@@ -301,9 +299,9 @@ export function OtherRow({ item, projects, compact = false }: { item: BallItem; 
         <span className="truncate text-sm font-semibold">{item.title}</span>
         <span className="text-xs text-muted-foreground">{compact || where === '' ? reasonLine(item) : `${where} · ${reasonLine(item)}`}</span>
       </span>
-      <HolderChip actor={item.holder} doing="dran" />
+      <HolderChip actor={item.holder} doing={t('chat.item.onIt')} />
       {jump && (
-        <a href={jump} className="jump" aria-label={`Öffnen: ${item.title}`}>
+        <a href={jump} className="jump" aria-label={t('chat.item.open', item.title)}>
           ↗
         </a>
       )}

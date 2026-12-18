@@ -11,17 +11,15 @@
 import { useId, useState } from 'react';
 import type { MonitoringRange, Panel, PanelName, PanelUnit } from '@/api/gen';
 import { Icon } from '@/components/icons';
-import { since as sinceText } from '@/lib/time';
+import { number } from '@/lib/format';
+import { clock, day, since as sinceText } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { de } from '@/text/de';
+import { t } from '@/text/lazy';
 
-/** The panels' names, in the order the screen shows them. */
-export const PANEL_TITLE: Record<PanelName, string> = {
-  http_rate: 'Anfragen',
-  http_5xx_rate: 'Fehlerquote',
-  http_p95: 'Antwortzeit p95',
-  host_memory: 'Speicher',
-};
+/** A panel's title. */
+export function panelTitle(name: PanelName): string {
+  return t(`monitoring.panels.${name}`);
+}
 
 /** The anchor of a panel: `/projekte/<id>/monitoring#panel-<name>`. */
 export function panelAnchor(name: PanelName): string {
@@ -30,11 +28,10 @@ export function panelAnchor(name: PanelName): string {
 
 /** A value in words of its unit. */
 export function formatValue(value: number, unit: PanelUnit): string {
-  const number = (n: number, digits = 0) => new Intl.NumberFormat('de-DE', { maximumFractionDigits: digits }).format(n);
-  if (unit === 'per-second') return `${number(value, 1)}/s`;
-  if (unit === 'ratio') return `${number(value * 100, 2)} %`;
-  if (unit === 'seconds') return value < 1 ? `${number(value * 1000)} ms` : `${number(value, 2)} s`;
-  return `${number(value / 1024 ** 3, 1)} GiB`;
+  if (unit === 'per-second') return t('monitoring.units.perSecond', number(value, 1));
+  if (unit === 'ratio') return t('monitoring.units.percent', number(value * 100, 2));
+  if (unit === 'seconds') return value < 1 ? t('monitoring.units.ms', number(value * 1000)) : t('monitoring.units.s', number(value, 2));
+  return t('monitoring.units.gib', number(value / 1024 ** 3, 1));
 }
 
 /** The time of the value at `index`, as an epoch in ms. */
@@ -44,10 +41,7 @@ export function timeOf(panel: Pick<Panel, 'start' | 'stepSeconds'>, index: numbe
 
 /** "14:02" within a day's range, "18.12. 14:02" over a week. */
 export function formatTime(ms: number, range: MonitoringRange): string {
-  const time = new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  if (range !== '7d') return time;
-  const date = new Date(ms);
-  return `${date.getDate()}.${date.getMonth() + 1}. ${time}`;
+  return range === '7d' ? `${day(ms)} ${clock(ms)}` : clock(ms);
 }
 
 /** The last value that is not a gap. */
@@ -61,12 +55,12 @@ export function lastValue(values: readonly (number | null)[]): number | undefine
 
 /** What the chart shows, in words: its accessible name. */
 export function describePanel(panel: Panel, env: string, range: MonitoringRange): string {
-  const title = PANEL_TITLE[panel.name];
+  const title = panelTitle(panel.name);
   const known = panel.values.filter((v): v is number => v !== null);
   const last = lastValue(panel.values);
-  if (last === undefined) return de.monitoring.empty(title, env, de.monitoring.ranges[range]);
+  if (last === undefined) return t('monitoring.empty', title, env, t(`monitoring.ranges.${range}`));
   const format = (v: number) => formatValue(v, panel.unit);
-  return de.monitoring.summary(title, env, de.monitoring.ranges[range], format(last), format(Math.max(...known)), format(Math.min(...known)));
+  return t('monitoring.summary', title, env, t(`monitoring.ranges.${range}`), format(last), format(Math.max(...known)), format(Math.min(...known)));
 }
 
 const WIDTH = 300;
@@ -122,18 +116,18 @@ function Values({ panel, range, title }: { panel: Panel; range: MonitoringRange;
   const [open, setOpen] = useState(false);
   return (
     <details className="text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="inline-flex min-h-6 cursor-pointer items-center font-semibold text-muted-foreground hover:text-foreground">{de.monitoring.table}</summary>
+      <summary className="inline-flex min-h-6 cursor-pointer items-center font-semibold text-muted-foreground hover:text-foreground">{t('monitoring.table')}</summary>
       {open && (
-        <div className="mt-1.5 max-h-60 overflow-auto rounded-lg border border-border" tabIndex={0} role="region" aria-label={`${title}: ${de.monitoring.table}`}>
+        <div className="mt-1.5 max-h-60 overflow-auto rounded-lg border border-border" tabIndex={0} role="region" aria-label={`${title}: ${t('monitoring.table')}`}>
           <table className="w-full border-collapse">
             <caption className="sr-only">{title}</caption>
             <thead>
               <tr className="text-left text-muted-foreground">
                 <th scope="col" className="px-2 py-1 font-semibold">
-                  {de.monitoring.time}
+                  {t('monitoring.time')}
                 </th>
                 <th scope="col" className="px-2 py-1 text-right font-semibold">
-                  {de.monitoring.value}
+                  {t('monitoring.value')}
                 </th>
               </tr>
             </thead>
@@ -141,7 +135,7 @@ function Values({ panel, range, title }: { panel: Panel; range: MonitoringRange;
               {panel.values.map((v, i) => (
                 <tr key={i} className="border-t border-border">
                   <td className="px-2 py-0.5 font-mono">{formatTime(timeOf(panel, i), range)}</td>
-                  <td className="px-2 py-0.5 text-right font-mono">{v === null ? de.monitoring.gap : formatValue(v, panel.unit)}</td>
+                  <td className="px-2 py-0.5 text-right font-mono">{v === null ? t('monitoring.gap') : formatValue(v, panel.unit)}</td>
                 </tr>
               ))}
             </tbody>
@@ -170,7 +164,7 @@ export function PanelFigure({
   className?: string;
 }) {
   const titleId = useId();
-  const title = PANEL_TITLE[panel.name];
+  const title = panelTitle(panel.name);
   const last = lastValue(panel.values);
   const first = panel.values.length > 0 ? formatTime(timeOf(panel, 0), range) : '';
   const end = panel.values.length > 0 ? formatTime(timeOf(panel, panel.values.length - 1), range) : '';
@@ -190,7 +184,7 @@ export function PanelFigure({
         {alert !== undefined && since !== undefined && (
           <span className={cn('inline-flex items-center gap-1 text-xs font-[650]', alert.severity === 'bad' ? 'text-bad' : 'text-warn')}>
             <Icon name="alert" size={13} />
-            {de.monitoring.alertSince(sinceText(alert.since))}
+            {t('monitoring.alertSince', sinceText(alert.since))}
           </span>
         )}
       </figcaption>
@@ -202,7 +196,7 @@ export function PanelFigure({
         <span>{first}</span>
         <span>{end}</span>
       </div>
-      <Values panel={panel} range={range} title={`${title} in ${env}`} />
+      <Values panel={panel} range={range} title={t('monitoring.inEnv', title, env)} />
     </figure>
   );
 }

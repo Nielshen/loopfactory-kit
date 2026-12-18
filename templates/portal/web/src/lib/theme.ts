@@ -3,11 +3,8 @@ import { useCallback, useState } from 'react';
 /** System follows the device; Hell and Dunkel override it. */
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
-export const THEME_CHOICES: readonly { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: 'System' },
-  { id: 'light', label: 'Hell' },
-  { id: 'dark', label: 'Dunkel' },
-];
+/** The choices in the order the account menu shows them; their names are in the catalogue. */
+export const THEME_CHOICES: readonly ThemeChoice[] = ['system', 'light', 'dark'];
 
 const KEY = 'loopfactory.theme';
 

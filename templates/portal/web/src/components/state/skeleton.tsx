@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useRuntime } from '@/runtime';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 export const SKELETON_DELAY_MS = 200;
 export const SKELETON_MIN_MS = 300;
@@ -55,7 +55,7 @@ export function Loading({
     <div aria-busy={loading || shown ? true : undefined} className={className}>
       {/* Always there, so that the text is announced when it comes. */}
       <p role="status" className="sr-only">
-        {shown ? de.states.loading(label) : ''}
+        {shown ? t('states.loading', label) : ''}
       </p>
       {shown ? skeleton : loading ? null : children}
     </div>

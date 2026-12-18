@@ -1,5 +1,6 @@
 import type { Session } from '@/api/gen';
 import { BRAND } from '@/brand';
+import { t } from '@/text';
 import { cn } from '@/lib/utils';
 import { entries, entryHref } from '@/navigation';
 import { hasFeature, useOffen } from '@/resources';
@@ -20,7 +21,7 @@ function MineCount() {
   const mine = useMineCount();
   if (mine === 0) return null;
   return (
-    <Badge tone="count" className="px-[5px] py-0 text-[11px]" title="Bei mir: du hast den Ball">
+    <Badge tone="count" className="px-[5px] py-0 text-[11px]" title={t('shell.mineCount')}>
       {mine}
     </Badge>
   );
@@ -34,11 +35,11 @@ function PaletteButton({ onPalette }: { onPalette: () => void }) {
       type="button"
       onClick={onPalette}
       aria-keyshortcuts="Meta+K Control+K"
-      title="Gehe zu: Projekt, Kanal oder Tab"
+      title={t('shell.paletteTitle')}
       className="ml-1 inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border-0 bg-muted px-3 text-sm font-semibold text-muted-foreground hover:text-foreground max-sm:size-10 max-sm:justify-center max-sm:px-0"
     >
       <Icon name="search" />
-      <span className="max-sm:sr-only">Gehe zu …</span>
+      <span className="max-sm:sr-only">{t('shell.goTo')}</span>
       <span aria-hidden="true" className="hidden items-center gap-0.5 md:inline-flex">
         {caps.map((cap) => (
           <kbd key={cap} className="key-cap h-5 min-w-5 px-1 text-[11px]">
@@ -62,10 +63,10 @@ export function Nav({ active, session, onPalette }: { active: string; session: S
 
   return (
     <nav
-      aria-label="Hauptnavigation"
+      aria-label={t('shell.mainNav')}
       className="relative z-20 flex min-h-14 w-full items-center gap-1 border-b border-border bg-card px-3 py-2 md:min-h-16 md:px-6"
     >
-      <a href="/" className="inline-flex items-center gap-2.5 pr-4 no-underline" aria-label={`${BRAND.name}: zum Start`}>
+      <a href="/" className="inline-flex items-center gap-2.5 pr-4 no-underline" aria-label={t('shell.home', BRAND.name)}>
         <span className="flex size-[30px] items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
           <Icon name={BRAND.mark} size={18} strokeWidth={2.4} />
         </span>
@@ -95,8 +96,8 @@ export function Nav({ active, session, onPalette }: { active: string; session: S
       {admin.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger
-            aria-label="Verwaltung"
-            title={`Verwaltung: ${admin.map((e) => e.label).join(', ')}`}
+            aria-label={t('shell.admin')}
+            title={t('shell.adminTitle', admin.map((e) => e.label).join(', '))}
             className={cn(
               'relative ml-1 flex size-10 cursor-pointer items-center justify-center rounded-full border-0 hover:bg-muted data-[state=open]:bg-accent data-[state=open]:text-accent-foreground max-sm:hidden',
               active === 'verwaltung' ? 'bg-accent text-accent-foreground' : 'bg-transparent text-foreground',
@@ -105,7 +106,7 @@ export function Nav({ active, session, onPalette }: { active: string; session: S
             <Icon name="gear" size={18} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuLabel>Verwaltung</DropdownMenuLabel>
+            <DropdownMenuLabel>{t('shell.admin')}</DropdownMenuLabel>
             {admin.map((entry) => (
               <DropdownMenuItem key={entry.id} asChild>
                 <a href={entryHref(entry)} title={entry.summary}>

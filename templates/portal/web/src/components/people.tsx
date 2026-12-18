@@ -1,5 +1,6 @@
 import type { Actor, Health } from '@/api/gen';
 import { cn } from '@/lib/utils';
+import { t } from '@/text';
 import { Badge } from './ui/badge';
 
 /** "ML" for Mara Lindqvist, "DA" for dev-agent: what an avatar shows. */
@@ -25,7 +26,7 @@ export function Avatar({
   labelled?: boolean;
 }) {
   const agent = actor.kind === 'agent';
-  const label = `${agent ? 'Agent' : 'Mensch'} ${actor.name}`;
+  const label = t('people.named', agent, actor.name);
   return (
     <span
       title={labelled ? label : actor.name}
@@ -49,11 +50,11 @@ export function Avatar({
 export function HolderChip({ actor, doing, live = false }: { actor: Actor; doing: string; live?: boolean }) {
   const agent = actor.kind === 'agent';
   return (
-    <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={`${agent ? 'Agent' : 'Mensch'} ${actor.name} hat den Ball`}>
+    <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={t('people.hasBall', agent, actor.name)}>
       <Avatar actor={actor} size="sm" className="bg-card" />
       <span className="sr-only">{actor.name}: </span>
       {doing}
-      {live && <span className="lf-live size-[7px] rounded-full bg-agent" aria-label="arbeitet gerade" role="img" />}
+      {live && <span className="lf-live size-[7px] rounded-full bg-agent" aria-label={t('people.working')} role="img" />}
     </Badge>
   );
 }
@@ -62,9 +63,9 @@ export function HolderChip({ actor, doing, live = false }: { actor: Actor; doing
 export function KindBadge({ actor }: { actor: Actor }) {
   const agent = actor.kind === 'agent';
   return (
-    <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={`${agent ? 'Agent' : 'Mensch'}: ${actor.name}`}>
+    <Badge tone={agent ? 'agent' : 'neutral'} className="pl-0.5" title={t('people.kindOf', agent, actor.name)}>
       <Avatar actor={actor} size="sm" className="bg-card" />
-      {agent ? 'Agent' : 'Mensch'}
+      {agent ? t('people.agent') : t('people.human')}
     </Badge>
   );
 }
@@ -93,9 +94,6 @@ const DOT: Record<Health, string> = {
   off: 'bg-muted-foreground shadow-[0_0_0_3px_var(--muted)]',
   unknown: 'bg-muted-foreground shadow-[0_0_0_3px_var(--muted)]',
 };
-
-/** A health in words, for the dot's label. */
-export const HEALTH_WORD: Record<Health, string> = { ok: 'gesund', warn: 'auffällig', bad: 'gestört', off: 'aus', unknown: 'unbekannt' };
 
 /** A status dot. Give `label` when the dot is the only sign of the state. */
 export function StatusDot({ health, label }: { health: Health; label?: string }) {

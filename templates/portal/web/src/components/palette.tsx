@@ -12,9 +12,10 @@ import { entries, entryHref } from '@/navigation';
 import { hasFeature, useChannels, useProjects } from '@/resources';
 import { href } from '@/router';
 import { tabHref, tabsFor } from '@/screens/projects/project';
+import { t } from '@/text/lazy';
 import { Icon, type IconName } from './icons';
 
-export type PaletteGroup = 'Bereiche' | 'Projekte' | 'Kanäle' | 'Tabs';
+export type PaletteGroup = 'areas' | 'projects' | 'channels' | 'tabs';
 
 export interface PaletteItem {
   readonly id: string;
@@ -28,29 +29,29 @@ export interface PaletteItem {
   readonly keywords?: string;
 }
 
-const GROUPS: readonly PaletteGroup[] = ['Bereiche', 'Projekte', 'Kanäle', 'Tabs'];
+const GROUPS: readonly PaletteGroup[] = ['areas', 'projects', 'channels', 'tabs'];
 
 /** Everything the session can go to, in the order the palette lists it. */
 export function paletteItems(session: Session, projects: readonly Project[], channels: readonly Channel[]): PaletteItem[] {
   const items: PaletteItem[] = [];
   const chat = hasFeature(session, 'chat');
   if (chat && hasFeature(session, 'offen')) {
-    items.push({ id: 'offen', group: 'Bereiche', label: 'Offen', hint: 'Chat', icon: 'inbox', target: href({ name: 'offen' }) });
+    items.push({ id: 'offen', group: 'areas', label: t('chat.offen.title'), hint: t('palette.hints.chat'), icon: 'inbox', target: href({ name: 'offen' }) });
   }
   for (const entry of entries('top', session.features)) {
-    items.push({ id: `top-${entry.id}`, group: 'Bereiche', label: entry.label, hint: 'Bereich', icon: entry.icon, target: entryHref(entry), keywords: entry.id });
+    items.push({ id: `top-${entry.id}`, group: 'areas', label: entry.label, hint: t('palette.hints.area'), icon: entry.icon, target: entryHref(entry), keywords: entry.id });
   }
   for (const entry of entries('verwaltung', session.features)) {
-    items.push({ id: `admin-${entry.id}`, group: 'Bereiche', label: entry.label, hint: 'Verwaltung', icon: entry.icon, target: entryHref(entry), keywords: entry.id });
+    items.push({ id: `admin-${entry.id}`, group: 'areas', label: entry.label, hint: t('shell.admin'), icon: entry.icon, target: entryHref(entry), keywords: entry.id });
   }
   const withProjects = hasFeature(session, 'projects');
   if (withProjects) {
     for (const p of projects) {
       items.push({
         id: `project-${p.id}`,
-        group: 'Projekte',
+        group: 'projects',
         label: p.name,
-        hint: p.kind === 'platform' ? 'Plattform' : 'App',
+        hint: p.kind === 'platform' ? t('palette.hints.platform') : t('palette.hints.app'),
         icon: p.kind === 'platform' ? 'server' : 'apps',
         target: href({ name: 'project', project: p.id, tab: 'ueberblick' }),
         keywords: p.id,
@@ -59,15 +60,15 @@ export function paletteItems(session: Session, projects: readonly Project[], cha
   }
   if (chat) {
     for (const c of channels) {
-      items.push({ id: `channel-${c.id}`, group: 'Kanäle', label: `# ${c.name}`, hint: 'Kanal', icon: 'chat', target: href({ name: 'channel', channel: c.id }), keywords: c.id });
+      items.push({ id: `channel-${c.id}`, group: 'channels', label: `# ${c.name}`, hint: t('palette.hints.channel'), icon: 'chat', target: href({ name: 'channel', channel: c.id }), keywords: c.id });
     }
   }
   if (withProjects) {
     // Überblick is the project itself; the other tabs are places of their own.
-    const tabs = tabsFor(session).filter((t) => t.id !== 'ueberblick');
+    const tabs = tabsFor(session).filter((tab) => tab.id !== 'ueberblick');
     for (const p of projects) {
-      for (const t of tabs) {
-        items.push({ id: `tab-${p.id}-${t.id}`, group: 'Tabs', label: `${p.name} › ${t.label}`, hint: 'Tab', icon: t.icon, target: tabHref(p.id, t.id), keywords: `${p.id} ${t.id}` });
+      for (const tab of tabs) {
+        items.push({ id: `tab-${p.id}-${tab.id}`, group: 'tabs', label: `${p.name} › ${tab.label}`, hint: t('palette.hints.tab'), icon: tab.icon, target: tabHref(p.id, tab.id), keywords: `${p.id} ${tab.id}` });
       }
     }
   }
@@ -202,7 +203,7 @@ export function Palette({ session, onChoose, onClose }: PaletteProps) {
   return (
     <dialog
       ref={dialog}
-      aria-label="Gehe zu"
+      aria-label={t('palette.label')}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -221,14 +222,14 @@ export function Palette({ session, onChoose, onClose }: PaletteProps) {
           ref={input}
           type="text"
           role="combobox"
-          aria-label="Gehe zu"
+          aria-label={t('palette.label')}
           aria-expanded={found.length > 0}
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={current < 0 ? undefined : optionId(current)}
           autoComplete="off"
           spellCheck={false}
-          placeholder="Projekt, Kanal oder Tab"
+          placeholder={t('palette.placeholder')}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -240,17 +241,17 @@ export function Palette({ session, onChoose, onClose }: PaletteProps) {
         <button
           type="button"
           onClick={onClose}
-          aria-label="Schließen"
-          title="Schließen (Esc)"
+          aria-label={t('palette.close')}
+          title={t('palette.closeTitle')}
           className="key-cap cursor-pointer border-0 max-sm:size-10 max-sm:rounded-full max-sm:bg-transparent max-sm:shadow-none"
         >
-          <span className="max-sm:hidden">Esc</span>
+          <span className="max-sm:hidden">{t('palette.esc')}</span>
           <span className="sm:hidden">
             <Icon name="close" />
           </span>
         </button>
       </div>
-      <div id={listId} role="listbox" aria-label="Ziele" className="max-h-[min(56vh,480px)] overflow-y-auto p-1.5">
+      <div id={listId} role="listbox" aria-label={t('palette.targets')} className="max-h-[min(56vh,480px)] overflow-y-auto p-1.5">
         {GROUPS.map((group) => {
           const inGroup = found.filter((item) => item.group === group);
           if (inGroup.length === 0) return null;
@@ -258,7 +259,7 @@ export function Palette({ session, onChoose, onClose }: PaletteProps) {
           return (
             <div key={group} role="group" aria-labelledby={labelId}>
               <div id={labelId} role="presentation" className="px-2.5 pb-1 pt-2.5 text-xs font-bold text-muted-foreground">
-                {group}
+                {t(`palette.groups.${group}`)}
               </div>
               {inGroup.map((item) => {
                 index += 1;
@@ -293,10 +294,10 @@ export function Palette({ session, onChoose, onClose }: PaletteProps) {
         })}
       </div>
       {found.length === 0 && (
-        <p className="m-0 px-4 pb-4 pt-1 text-sm text-muted-foreground">{loading ? 'Lädt …' : `Nichts gefunden für „${query.trim()}“.`}</p>
+        <p className="m-0 px-4 pb-4 pt-1 text-sm text-muted-foreground">{loading ? t('shell.loading') : t('palette.nothing', query.trim())}</p>
       )}
       <p role="status" className="sr-only">
-        {loading ? '' : found.length === 1 ? '1 Ziel' : `${found.length} Ziele`}
+        {loading ? '' : t('palette.found', found.length)}
       </p>
     </dialog>
   );

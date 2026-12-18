@@ -35,7 +35,8 @@ capabilities it calls are in `src/platform/`.
 | `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
 | `web/src/api/` | the one fetch client (`client.ts`, the only file that calls `fetch`), the decoders of every answer (`guards.ts`, tested against the fixtures; a new enum value is additive in v1, see `web/src/api/README.md`), the route map (`routes.ts`, held to `routes.snapshot.json` until K22 generates it), the error codes (`errors.ts`) |
 | `web/src/common/` | pure helpers that import nothing local: retry timing |
-| `web/src/text/de.ts` | the text catalogue: one sentence per error code |
+| `web/src/text/` | the text catalogue: `t(key, ...params)` over `de.ts` (the first page) and `de-lazy.ts` (the lazy chunks), one sentence per error code; `test/no-literals.test.ts` fails on a literal in JSX |
+| `web/src/lib/{time,format}.ts` | dates, relative times and numbers through `Intl` with `de-DE` |
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
 | `fixtures/api/v1/demo/` | the demo organisation the UI runs on in `dev:ui`, `build:demo` and the tests (see "Data") |
 | `crates/domain/` | the pure rules: page limits, and the chat's window, positions, cursors, send rate and key tokens (`chat.rs`, with property tests in `tests/chat.rs`) |

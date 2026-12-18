@@ -7,16 +7,17 @@ import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
 import { alertAnchor, monitoringHref } from '@/screens/projects/project';
+import { t } from '@/text';
 import type { Outgoing } from './composer';
 import { withMentions } from './parts';
 
 type Body<T extends MessageBody['type']> = Extract<MessageBody, { type: T }>;
 
-const OUTCOME: Record<DeploymentOutcome, { text: string; tone: 'ok' | 'bad' | 'warn' | 'neutral' }> = {
-  succeeded: { text: '✓ gesund', tone: 'ok' },
-  failed: { text: 'fehlgeschlagen', tone: 'bad' },
-  progressing: { text: 'läuft', tone: 'neutral' },
-  'rolled-back': { text: 'zurückgerollt', tone: 'warn' },
+const OUTCOME: Record<DeploymentOutcome, 'ok' | 'bad' | 'warn' | 'neutral'> = {
+  succeeded: 'ok',
+  failed: 'bad',
+  progressing: 'neutral',
+  'rolled-back': 'warn',
 };
 
 /** What makes a message a row of the channel for `j`, `k` and `r`. */
@@ -28,15 +29,14 @@ const ROW = 'rounded-xl outline-offset-2';
 
 /** A deploy: one line, with its environment, change, commit and outcome. */
 function DeployLine({ message, body }: { message: Message; body: Body<'deploy'> }) {
-  const outcome = OUTCOME[body.outcome];
   return (
     <li {...row(message)} className={cn('flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground', ROW)}>
       <Avatar actor={message.author} size="sm" labelled />
       <strong className="font-[650] text-foreground">{body.env}</strong>
       <span>{body.title}</span>
       {body.commit !== undefined && <code className="font-mono text-xs">{body.commit.slice(0, 7)}</code>}
-      <Badge tone={outcome.tone} className="text-[11px]">
-        {outcome.text}
+      <Badge tone={OUTCOME[body.outcome]} className="text-[11px]">
+        {t(`chat.outcome.${body.outcome}`)}
       </Badge>
       <a href={to(`projekte/${body.project}`)} className="jump">
         {body.project} ↗
@@ -52,14 +52,14 @@ function AlertCard({ body, projectId }: { body: Body<'alert'>; projectId: string
   const health = resolved ? 'ok' : body.severity === 'bad' ? 'bad' : 'warn';
   return (
     <div className={cn('flex max-w-[600px] flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-sm', !resolved && (body.severity === 'bad' ? 'bg-bad-soft' : 'bg-warn-soft'))}>
-      <StatusDot health={health} label={resolved ? 'behoben' : body.severity === 'bad' ? 'kritisch' : 'Warnung'} />
+      <StatusDot health={health} label={resolved ? t('chat.alert.resolved') : body.severity === 'bad' ? t('chat.alert.bad') : t('chat.alert.warn')} />
       <strong className="font-[650]">{body.title}</strong>
       {body.env !== undefined && <Badge tone="line">{body.env}</Badge>}
-      {resolved && <Badge tone="ok">behoben</Badge>}
+      {resolved && <Badge tone="ok">{t('chat.alert.resolved')}</Badge>}
       <span className="flex-1" />
       {projectId !== undefined && (
         <a href={monitoringHref(projectId, { env: body.env }, alertAnchor(body.alert))} className="jump">
-          Monitoring ↗
+          {t('chat.alert.monitoring')}
         </a>
       )}
       {body.link !== undefined && (
@@ -78,7 +78,7 @@ function Byline({ author, when }: { author: Message['author']; when: ReactNode }
       <strong className="text-sm font-[650]">{author.name}</strong>
       {agent && (
         <Badge tone="agent" className="text-[11px]">
-          Agent
+          {t('people.agent')}
         </Badge>
       )}
       <span className="text-xs text-muted-foreground">{when}</span>
@@ -88,7 +88,7 @@ function Byline({ author, when }: { author: Message['author']; when: ReactNode }
 
 /** "↪ Antwort an Jonas Falk": a reply, shown in the channel under its thread's name. */
 function ThreadLine({ parent }: { parent: Message | undefined }) {
-  return <span className="text-xs text-muted-foreground">↪ Antwort{parent === undefined ? ' im Thread' : ` an ${parent.author.name}`}</span>;
+  return <span className="text-xs text-muted-foreground">{t('chat.message.thread', parent?.author.name)}</span>;
 }
 
 /**
@@ -118,7 +118,7 @@ export function MessageItem({
         {body.type === 'alert' && <AlertCard body={body} projectId={projectId} />}
         {message.replies > 0 && (
           <span className="text-xs text-muted-foreground">
-            {message.replies} {message.replies === 1 ? 'Antwort' : 'Antworten'}
+            {t('chat.message.replies', message.replies)}
           </span>
         )}
       </div>
@@ -144,7 +144,7 @@ export function OutgoingItem({
   onRetry: () => void;
   onDiscard: () => void;
 }) {
-  const when = entry.state === 'sending' ? 'wird gesendet …' : entry.state === 'failed' ? 'nicht gesendet' : 'gesendet';
+  const when = t(`chat.message.${entry.state}`);
   return (
     <li {...row({ id: entry.key })} className={cn('flex items-start gap-3', ROW)}>
       <Avatar actor={author} labelled />
@@ -154,12 +154,12 @@ export function OutgoingItem({
         <p className="m-0">{withMentions(entry.text)}</p>
         {entry.state === 'failed' && (
           <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-bad">
-            <span>Nicht gesendet · {entry.error}</span>
+            <span>{t('chat.message.notSent', entry.error ?? '')}</span>
             <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
-              Erneut senden
+              {t('chat.message.resend')}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={onDiscard}>
-              Verwerfen
+              {t('chat.message.discard')}
             </Button>
           </p>
         )}

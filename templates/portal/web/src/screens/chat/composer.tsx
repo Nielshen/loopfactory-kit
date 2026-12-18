@@ -6,7 +6,7 @@ import { useOffline } from '@/components/state/offline';
 import { Button } from '@/components/ui/button';
 import { loadDraft, loadUnsent, saveDraft, saveUnsent, type Unsent } from '@/lib/draft';
 import { useSend } from '@/resources';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 /** A message on its way: shown at once, confirmed by the component or not sent. */
 export interface Outgoing extends Unsent {
@@ -35,7 +35,7 @@ export interface Outbox {
 export function useOutbox(channel: string, shown: ReadonlySet<string> | undefined): Outbox {
   const post = useSend();
   const [entries, setEntries] = useState<readonly Outgoing[]>(() =>
-    loadUnsent(channel).map((unsent) => ({ ...unsent, state: 'failed', error: 'Nicht bestätigt' })),
+    loadUnsent(channel).map((unsent) => ({ ...unsent, state: 'failed', error: t('chat.composer.unconfirmed') })),
   );
   useEffect(() => {
     saveUnsent(
@@ -53,7 +53,7 @@ export function useOutbox(channel: string, shown: ReadonlySet<string> | undefine
   const go = useCallback(
     (entry: Unsent) => {
       void post(channel, entry.replyTo === undefined ? { text: entry.text } : { text: entry.text, replyTo: entry.replyTo }, entry.key).then((result) => {
-        change(entry.key, result.ok ? { state: 'sent', error: undefined } : { state: 'failed', error: de.errors[result.error.code] });
+        change(entry.key, result.ok ? { state: 'sent', error: undefined } : { state: 'failed', error: t(`errors.${result.error.code}`) });
       });
     },
     [post, channel, change],
@@ -126,35 +126,35 @@ export function Composer({
       onCancelReply();
     }
   };
-  const to = replyTo === undefined ? undefined : typeof replyTo === 'string' ? 'im Thread' : `an ${replyTo.author.name} im Thread`;
+  const to = replyTo === undefined ? undefined : t('chat.composer.inThread', typeof replyTo === 'string' ? undefined : replyTo.author.name);
 
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
       {to !== undefined && (
         <p className="m-0 flex w-full items-center gap-2 text-[13px] text-muted-foreground">
-          <span>↪ Antwort {to}</span>
+          <span>{t('chat.composer.replyLine', to)}</span>
           <Button type="button" size="sm" variant="ghost" onClick={onCancelReply}>
-            Abbrechen
+            {t('chat.composer.cancel')}
           </Button>
         </p>
       )}
       <label className="flex min-h-[42px] flex-1 items-center rounded-[10px] bg-muted px-3">
-        <span className="sr-only">{to === undefined ? `Nachricht an ${title}` : `Antwort ${to}`}</span>
+        <span className="sr-only">{to === undefined ? t('chat.composer.to', title) : t('chat.composer.reply', to)}</span>
         <input
           ref={input}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={keys}
-          placeholder={to === undefined ? `Nachricht an ${title}` : `Antwort ${to}`}
+          placeholder={to === undefined ? t('chat.composer.to', title) : t('chat.composer.reply', to)}
           className="min-w-0 flex-1 border-0 bg-transparent text-base outline-none"
         />
       </label>
-      <Button type="submit" size="icon" variant="default" aria-label="Senden" disabled={offline} aria-describedby={offline ? 'lf-composer-offline' : undefined}>
+      <Button type="submit" size="icon" variant="default" aria-label={t('chat.composer.send')} disabled={offline} aria-describedby={offline ? 'lf-composer-offline' : undefined}>
         <Icon name="send" />
       </Button>
       {offline && (
         <p id="lf-composer-offline" className="m-0 w-full text-[13px] text-muted-foreground">
-          {de.states.offlineSend}
+          {t('states.offlineSend')}
         </p>
       )}
     </form>

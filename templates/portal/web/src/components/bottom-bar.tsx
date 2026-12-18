@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { chatRoute, entries, entryHref } from '@/navigation';
 import { hasFeature } from '@/resources';
 import { href, type Route } from '@/router';
+import { t } from '@/text';
 import { Icon, type IconName } from './icons';
 import { useMineCount } from './nav';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
@@ -48,7 +49,7 @@ function Item({ label, icon, target, current, count }: { label: string; icon: Ic
         {count !== undefined && count > 0 && (
           <span className="absolute left-1/2 top-1.5 ml-1.5 min-w-[18px] rounded-full bg-primary px-1 text-center text-[11px] leading-[18px] text-primary-foreground">
             {count}
-            <span className="sr-only"> bei dir</span>
+            <span className="sr-only">{t('shell.withYou')}</span>
           </span>
         )}
       </a>
@@ -69,23 +70,23 @@ export function BottomBar({ route, session, onPalette }: { route: Route; session
   const inMore = route.name === 'entry' || route.name === 'admin';
   return (
     <nav
-      aria-label="Schnellnavigation"
+      aria-label={t('shell.quickNav')}
       className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] sm:hidden"
     >
       <ul className="m-0 flex list-none p-0">
-        {offen && <Item label="Offen" icon="inbox" target={href({ name: 'offen' })} current={route.name === 'offen' || route.name === 'chat'} count={mine} />}
-        {projects && <Item label="Projekte" icon="apps" target={href({ name: 'projects' })} current={route.name === 'projects' || route.name === 'project'} />}
-        {chat && <Item label="Chat" icon="chat" target={href(chatRoute())} current={route.name === 'channel' || (!offen && route.name === 'chat')} />}
+        {offen && <Item label={t('chat.offen.title')} icon="inbox" target={href({ name: 'offen' })} current={route.name === 'offen' || route.name === 'chat'} count={mine} />}
+        {projects && <Item label={t('projects.title')} icon="apps" target={href({ name: 'projects' })} current={route.name === 'projects' || route.name === 'project'} />}
+        {chat && <Item label={t('chat.start.title')} icon="chat" target={href(chatRoute())} current={route.name === 'channel' || (!offen && route.name === 'chat')} />}
         <li className="flex min-w-0 flex-1">
           <DropdownMenu>
             <DropdownMenuTrigger className={cn(item, inMore ? 'text-primary shadow-[inset_0_3px_0_var(--primary)]' : 'text-muted-foreground')}>
               <Icon name="more" size={20} strokeWidth={3.2} />
-              <span>Mehr</span>
+              <span>{t('shell.more')}</span>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top" className="w-64">
               <DropdownMenuItem onSelect={onPalette}>
                 <Icon name="search" />
-                <span className="flex-1">Gehe zu …</span>
+                <span className="flex-1">{t('shell.goTo')}</span>
               </DropdownMenuItem>
               {more.map((entry) => (
                 <DropdownMenuItem key={entry.id} asChild>
@@ -98,7 +99,7 @@ export function BottomBar({ route, session, onPalette }: { route: Route; session
               {admin.length > 0 && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuLabel>Verwaltung</DropdownMenuLabel>
+                  <DropdownMenuLabel>{t('shell.admin')}</DropdownMenuLabel>
                   {admin.map((entry) => (
                     <DropdownMenuItem key={entry.id} asChild>
                       <a href={entryHref(entry)}>

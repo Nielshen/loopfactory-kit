@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useRuntime } from '@/runtime';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 /** Whether a newer build is out than the one this tab runs. */
 export function useNewBuild(): boolean {
@@ -28,9 +28,9 @@ export function NewBuildLine({ reload = () => window.location.reload() }: { relo
   if (!newer) return null;
   return (
     <p data-state="new-build" className="m-0 flex min-h-9 items-center justify-center gap-3 bg-accent px-4 text-sm font-semibold text-accent-foreground">
-      <span>{de.build.line}</span>
+      <span>{t('build.line')}</span>
       <Button type="button" size="sm" variant="default" onClick={reload}>
-        {de.build.reload}
+        {t('build.reload')}
       </Button>
     </p>
   );

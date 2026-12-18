@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import type { Snapshot } from '@/api/cache';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
-import { de } from '@/text/de';
+import { t } from '@/text';
 import { clockTime, failedDown, useAsOf, useDown, type Section } from './stale';
 
 export function Degraded({
@@ -30,7 +30,7 @@ export function Degraded({
   const asOf = useAsOf(snapshot, section);
   const down = useDown(snapshot, section);
   const failed = failedDown(snapshot);
-  const line = asOf === null ? de.states.unreachable(source) : `${de.states.unreachable(source)} · ${de.states.asOf(clockTime(asOf))}`;
+  const line = asOf === null ? t('states.unreachable', source) : `${t('states.unreachable', source)} · ${t('states.asOf', clockTime(asOf))}`;
   // The same elements up or down, so the children keep their place in the tree, and the focus in them.
   return (
     <div data-state={down ? 'degraded' : undefined} className={className}>

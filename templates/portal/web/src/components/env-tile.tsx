@@ -4,15 +4,14 @@
  * project stand in a fixed order, Sandboxen → dev → prod (`byStage`).
  * Health is never colour alone: an icon of its own shape and a word.
  */
-import type { Environment, EnvironmentKind, Health } from '@/api/gen';
+import type { Environment, Health } from '@/api/gen';
 import { CopyId, shortDigest, shortSha } from '@/components/copy-id';
 import { Icon, type IconName } from '@/components/icons';
-import { HEALTH_WORD } from '@/components/people';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
-import { ago, endsIn, minutesUntil } from '@/lib/time';
+import { ago, endsIn, full, minutesUntil } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { de } from '@/text/de';
+import { t } from '@/text';
 
 const HEALTH_ICON: Record<Health, IconName> = {
   ok: 'circle-check',
@@ -31,7 +30,7 @@ const HEALTH_TONE: Record<Health, string> = {
 };
 
 /** A health as an icon of its own shape and a word; `word` replaces the health's own. */
-export function HealthMark({ health, word = HEALTH_WORD[health], className }: { health: Health; word?: string; className?: string }) {
+export function HealthMark({ health, word = t(`people.health.${health}`), className }: { health: Health; word?: string; className?: string }) {
   return (
     <span data-health={health} className={cn('inline-flex items-center gap-1 text-xs font-[650]', HEALTH_TONE[health], className)}>
       <Icon name={HEALTH_ICON[health]} size={14} strokeWidth={2.2} />
@@ -46,11 +45,9 @@ export function shortVersion(env: Environment): string {
   return env.version.commit === undefined ? shortDigest(env.version.digest) : shortSha(env.version.commit);
 }
 
-const STAGE_NAME: Record<EnvironmentKind, string> = { sandbox: 'Sandbox', dev: 'dev', prod: 'prod' };
-
 /** A sandbox by its name, dev and prod by their stage. */
 export function stageName(env: Pick<Environment, 'kind' | 'name'>): string {
-  return env.kind === 'sandbox' ? env.name : STAGE_NAME[env.kind];
+  return env.kind === 'sandbox' ? env.name : t(`projects.stage.${env.kind}`);
 }
 
 /** The anchor of an environment's tile: `/projekte/<id>#env-<name>`. */
@@ -69,8 +66,8 @@ function hostOf(url: string): string {
 
 /** The tile's health: not ready says so, with its reason code. */
 function healthWord(env: Environment): string {
-  if (env.status.ready) return HEALTH_WORD[env.health];
-  return env.status.reason === undefined ? de.projects.notReady : `${de.projects.notReady}: ${env.status.reason}`;
+  if (env.status.ready) return t(`people.health.${env.health}`);
+  return t('projects.notReady', env.status.reason);
 }
 
 /** One environment: health, age, change, commit and digest to copy, ref, expiry, distance to dev. */
@@ -87,7 +84,7 @@ export function EnvTile({ env, now = Date.now() }: { env: Environment; now?: num
         <HealthMark health={env.status.ready ? env.health : env.health === 'ok' ? 'warn' : env.health} word={healthWord(env)} />
         <span className="flex-1" />
         {env.deployedAt !== undefined && (
-          <time dateTime={env.deployedAt} title={new Date(env.deployedAt).toLocaleString('de-DE')} className="text-xs text-muted-foreground">
+          <time dateTime={env.deployedAt} title={full(env.deployedAt)} className="text-xs text-muted-foreground">
             {ago(env.deployedAt, now)}
           </time>
         )}
@@ -97,21 +94,21 @@ export function EnvTile({ env, now = Date.now() }: { env: Environment; now?: num
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 text-xs">
           {version.commit !== undefined && (
             <>
-              <dt className="text-muted-foreground">Commit</dt>
+              <dt className="text-muted-foreground">{t('projects.commit')}</dt>
               <dd className="m-0 min-w-0">
-                <CopyId label="Commit" value={version.commit} short={shortSha(version.commit)} />
+                <CopyId label={t('projects.commit')} value={version.commit} short={shortSha(version.commit)} />
               </dd>
             </>
           )}
-          <dt className="text-muted-foreground">Digest</dt>
+          <dt className="text-muted-foreground">{t('projects.digest')}</dt>
           <dd className="m-0 min-w-0">
-            <CopyId label="Digest" value={version.digest} short={shortDigest(version.digest)} />
+            <CopyId label={t('projects.digest')} value={version.digest} short={shortDigest(version.digest)} />
           </dd>
         </dl>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         {version?.ref !== undefined && (
-          <Badge tone={env.kind === 'sandbox' ? 'info' : 'line'} className="font-mono text-[11px]" title={env.kind === 'prod' ? 'Release' : 'Branch'}>
+          <Badge tone={env.kind === 'sandbox' ? 'info' : 'line'} className="font-mono text-[11px]" title={env.kind === 'prod' ? t('projects.release') : t('projects.branch')}>
             {version.ref}
           </Badge>
         )}
@@ -133,7 +130,7 @@ export function EnvTile({ env, now = Date.now() }: { env: Environment; now?: num
             env.kind !== 'sandbox' && behind > 0 && 'font-[650] text-warn',
           )}
         >
-          {env.kind !== 'sandbox' && behind === 0 ? de.projects.upToDate : de.projects.behind(behind)}
+          {env.kind !== 'sandbox' && behind === 0 ? t('projects.upToDate') : t('projects.behind', behind)}
         </div>
       )}
     </Card>

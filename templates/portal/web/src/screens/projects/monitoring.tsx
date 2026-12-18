@@ -10,7 +10,7 @@
  */
 import type { Alert, AlertSeverity, Deployment, Monitoring, MonitoringRange, PanelName, Project } from '@/api/gen';
 import { envAnchor, HealthMark } from '@/components/env-tile';
-import { PANEL_TITLE, panelAnchor, PanelFigure } from '@/components/panel';
+import { panelAnchor, panelTitle, PanelFigure } from '@/components/panel';
 import { Segmented } from '@/components/segmented';
 import { Degraded } from '@/components/state/degraded';
 import { Empty } from '@/components/state/empty';
@@ -24,15 +24,14 @@ import { since } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useDeployments, useMonitoring, useRetry } from '@/resources';
 import { href, navigate, usePlace } from '@/router';
-import { de } from '@/text/de';
+import { t } from '@/text/lazy';
 import { deployAnchor } from './overview';
 import { alertAnchor, monitoringHref, PanelsSkeleton } from './project';
 
-const RANGES: readonly { id: MonitoringRange; label: string }[] = [
-  { id: '1h', label: '1 h' },
-  { id: '24h', label: '24 h' },
-  { id: '7d', label: '7 T' },
-];
+const RANGES: readonly { id: MonitoringRange; label: string }[] = (['1h', '24h', '7d'] as const).map((id) => ({
+  id,
+  label: t(`monitoring.rangesShort.${id}`),
+}));
 
 const isRange = (value: string | null): value is MonitoringRange => RANGES.some((r) => r.id === value);
 
@@ -70,7 +69,6 @@ export function worstByPanel(alerts: readonly Alert[], env: string): Map<PanelNa
 }
 
 const SEVERITY_HEALTH: Record<AlertSeverity, 'ok' | 'warn' | 'bad'> = { info: 'ok', warn: 'warn', bad: 'bad' };
-const SEVERITY_WORD: Record<AlertSeverity, string> = { info: 'Hinweis', warn: 'Warnung', bad: 'kritisch' };
 
 function AlertRow({
   alert,
@@ -102,25 +100,25 @@ function AlertRow({
         targeted && 'ring-2 ring-primary',
       )}
     >
-      <HealthMark health={open ? SEVERITY_HEALTH[alert.severity] : 'off'} word={open ? SEVERITY_WORD[alert.severity] : 'behoben'} />
+      <HealthMark health={open ? SEVERITY_HEALTH[alert.severity] : 'off'} word={open ? t(`monitoring.severity.${alert.severity}`) : t('monitoring.resolved')} />
       {open ? <strong className="font-[650]">{alert.title}</strong> : <span>{alert.title}</span>}
       {alert.summary !== undefined && <span className="text-[13px] text-muted-foreground">{alert.summary}</span>}
       <span className="flex-1" />
-      {alert.silenced && <Badge tone="line">stumm</Badge>}
+      {alert.silenced && <Badge tone="line">{t('monitoring.silenced')}</Badge>}
       {env !== undefined && <Badge tone="line">{env}</Badge>}
       <span className="text-xs text-muted-foreground">
-        seit <time dateTime={alert.since}>{since(alert.since)}</time>
+        {t('monitoring.since')} <time dateTime={alert.since}>{since(alert.since)}</time>
       </span>
       {(alert.panel !== undefined || deployHref !== undefined) && (
         <span className="flex basis-full flex-wrap gap-1.5">
           {alert.panel !== undefined && (
             <a href={monitoringHref(project.id, { env, range }, panelAnchor(alert.panel))} className="jump text-xs">
-              {de.monitoring.metric}: {PANEL_TITLE[alert.panel]}
+              {t('monitoring.metric')}: {panelTitle(alert.panel)}
             </a>
           )}
           {deployHref !== undefined && env !== undefined && (
             <a href={deployHref} className="jump text-xs">
-              {de.monitoring.lastDeploy(env)}
+              {t('monitoring.lastDeploy', env)}
             </a>
           )}
         </span>
@@ -134,11 +132,11 @@ function Alerts({ data, project, range, fragment }: { data: Monitoring; project:
   return (
     <section aria-labelledby="alerts-title" className="surface flex flex-col gap-1 px-[18px] py-4">
       <h2 id="alerts-title" className="m-0 text-base font-bold">
-        Alarme
+        {t('monitoring.alerts')}
       </h2>
       {data.alerts.length === 0 ? (
-        <Empty kind="done" title={de.monitoring.noAlerts}>
-          {de.monitoring.noAlertsText}
+        <Empty kind="done" title={t('monitoring.noAlerts')}>
+          {t('monitoring.noAlertsText')}
         </Empty>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -166,20 +164,20 @@ export function MonitoringTab({ project }: { project: Project }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2.5">
-        <h2 className="m-0 text-base font-bold">Kennzahlen</h2>
-        <Segmented label="Zeitraum" options={RANGES} value={range} onChange={(next) => show({ range: next })} />
-        <Segmented label="Umgebung" options={envs.map((e) => ({ id: e.name, label: e.name }))} value={env} onChange={(next) => show({ env: next })} />
+        <h2 className="m-0 text-base font-bold">{t('monitoring.metrics')}</h2>
+        <Segmented label={t('monitoring.range')} options={RANGES} value={range} onChange={(next) => show({ range: next })} />
+        <Segmented label={t('monitoring.env')} options={envs.map((e) => ({ id: e.name, label: e.name }))} value={env} onChange={(next) => show({ env: next })} />
         <Stale snapshot={monitoring} section="insight" />
       </div>
       {data === undefined && monitoring.state === 'forbidden' ? (
-        <Forbidden what="das Monitoring" />
+        <Forbidden what={t('monitoring.the')} />
       ) : failed !== null ? (
-        <ErrorState what="Monitoring" error={failed} works={de.monitoring.worksWithout} onRetry={() => retry('monitoring', { params: { id: project.id }, query: { env, range } })} />
+        <ErrorState what={t('projects.sources.insight')} error={failed} works={t('monitoring.worksWithout')} onRetry={() => retry('monitoring', { params: { id: project.id }, query: { env, range } })} />
       ) : (
-        <Loading loading={data === undefined} label="Monitoring" skeleton={<PanelsSkeleton />}>
+        <Loading loading={data === undefined} label={t('projects.sources.insight')} skeleton={<PanelsSkeleton />}>
           {data !== undefined && (
-            <Degraded snapshot={monitoring} section="insight" source={de.projects.sources.insight} className="flex flex-col gap-4">
-              <ul aria-label="Kennzahlen" className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-3 p-0">
+            <Degraded snapshot={monitoring} section="insight" source={t('projects.sources.insight')} className="flex flex-col gap-4">
+              <ul aria-label={t('monitoring.metrics')} className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-3 p-0">
                 {data.panels.map((panel) => {
                   const alert = firing.get(panel.name);
                   const marked = alert === undefined || alert.severity === 'info' ? undefined : { severity: alert.severity, since: alert.since };

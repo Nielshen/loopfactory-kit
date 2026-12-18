@@ -30,22 +30,28 @@ jobs:
       - run: bun run test
       - run: bun run build
 
-  # The wasm-app template: Rust tests with fakes, the component build, and a
-  # smoke test of the component under `wash dev` against a local nats-server.
+  # The component templates: Rust tests, the component build, and a smoke
+  # test of the component under `wash dev` (wasm-app also against a local
+  # nats-server).
   component:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [wasm-app, portal]
     env:
       WASH_VERSION: 2.14.0
       WASH_SHA256: 6b59bc85f92ad82a81390323042b20b6a3c09f8d8ded50c13da1c535d76f12b9
       NATS_VERSION: 2.15.4
       NATS_SHA256: f18e89a0646174fef4eae3ba9f6e8bec96f277657f089f1c2e6b51d3f37b9d85
       # sha256 of static.rust-lang.org/dist/channel-rust-<channel>.toml for the
-      # channel in templates/wasm-app/rust-toolchain.toml; change both together.
+      # channel in the templates' rust-toolchain.toml; change them together
+      # (scripts/templates.test.ts checks that the templates share one).
       RUST_MANIFEST_SHA256: 5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273
     defaults:
       run:
-        working-directory: templates/wasm-app
+        working-directory: templates/${{ matrix.template }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

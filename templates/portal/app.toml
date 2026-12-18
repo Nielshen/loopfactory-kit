@@ -1,0 +1,8 @@
+# What the app asks the platform for; everything else is denied.
+# Checked by `bunx lf-manifest check` (@loopfactory/manifest).
+# The portal serves its UI and asks for nothing yet: the console's API adds
+# what it needs here.
+schema = 1
+
+[network]
+public = ["portal.example.com"]

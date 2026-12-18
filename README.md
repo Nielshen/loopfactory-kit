@@ -39,9 +39,10 @@ customer can do.
 
 ```sh
 bun install
-bun run check   # typecheck, lint, tests, template build
-bun run --cwd templates/portal dev   # the console template on mock data
-(cd templates/wasm-app && cargo test) # the component template, see its README
+bun run check                            # typecheck, lint, tests, template build
+bun run --cwd templates/portal/web dev   # the console template on mock data
+(cd templates/portal && cargo test)      # the console's component, see its README
+(cd templates/wasm-app && cargo test)    # the component template, see its README
 ```
 
 ## Licence

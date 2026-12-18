@@ -23,6 +23,7 @@
 
 pub mod auth;
 pub mod glance;
+pub mod offen;
 pub mod projects;
 pub mod session;
 

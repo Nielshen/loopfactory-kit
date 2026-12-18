@@ -136,8 +136,8 @@ fn assert_refused(answer: &Answer, what: &str) {
     assert!(answer.headers.get("set-cookie").is_none(), "{what}");
 }
 
-/// `/api` has no route yet, so a request that passes is the fallback's
-/// 404, and one that does not is 403, before any routing. (A `HEAD`
+/// On a path of `/api` without a route, a request that passes is the
+/// fallback's 404, and one that does not is 403, before any routing. (A `HEAD`
 /// answer has no body, so the status is what each cell compares.)
 #[test]
 fn the_api_matrix() {
@@ -145,7 +145,7 @@ fn the_api_matrix() {
         let mut counted = [0usize; 2];
         for cell in cells() {
             let host = host(configured);
-            let res = send_to(&host, request("/api/v1/offen", cell, None));
+            let res = send_to(&host, request("/api/v1/no-route", cell, None));
             let what = format!("{cell:?} with origin {configured:?}");
             if allowed(cell, configured) {
                 counted[0] += 1;

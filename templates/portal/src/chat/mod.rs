@@ -6,7 +6,9 @@
 //! | stream `chat` | `chat.<org>.<channel>.msg` | every message, published with the client's message id, so the stream drops a retry |
 //! | bucket `chat-state` | `page.<org>.<channel>` | the channel's newest 200 messages (at most 512 KiB), the last position, and the ids of the last 200 it let go of; written with compare-and-set |
 //! | | `cursor.<org>.<user>` | the user's read cursor per channel, and their sends of the last minute |
-//! | | `pulse.<org>` | the organisation's last position per channel, which the pulse reads |
+//! | | `pulse.<org>` | the organisation's last position per channel and its Offen revision, which the pulse reads |
+//! | | `offen.<org>.<user>` | the user's Offen actions: done, ignored, answered, taken back ([`offen`]) |
+//! | | `mentions.<org>` | the organisation's mentions (at most 300), and which their holder settled ([`offen`]) |
 //!
 //! `<org>`, `<channel>` and `<user>` are ids made safe for a subject and a
 //! key by [`portal_domain::chat::token`]. Every key and subject names the
@@ -55,6 +57,7 @@
 //! pause), the API's chat types, `portal_domain`, `serde` and
 //! `serde_json`, never `axum` or the host.
 
+pub mod offen;
 pub mod page;
 pub mod store;
 
@@ -62,6 +65,7 @@ use std::fmt;
 
 use portal_domain::chat::token;
 
+pub use self::offen::{Act, Mention, OffenStore};
 pub use self::page::PageRead;
 pub use self::store::{Backoff, ChatStore, Draft, Jittered, NoBackoff, PulseRecord, Sent};
 use crate::kit::KitError;
@@ -180,6 +184,20 @@ pub fn pulse_key(org: &str) -> Result<String, ChatError> {
     Ok(format!("pulse.{}", checked("organisation", org)?))
 }
 
+/// The key of a user's Offen actions in an organisation.
+pub fn ledger_key(org: &str, user: &str) -> Result<String, ChatError> {
+    Ok(format!(
+        "offen.{}.{}",
+        checked("organisation", org)?,
+        checked("user", user)?
+    ))
+}
+
+/// The key of an organisation's mentions.
+pub fn mentions_key(org: &str) -> Result<String, ChatError> {
+    Ok(format!("mentions.{}", checked("organisation", org)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +209,8 @@ mod tests {
         assert_eq!(page_key("o-1", "c-shop").unwrap(), "page.o-1.c-shop");
         assert_eq!(cursor_key("o-1", "user:1").unwrap(), "cursor.o-1.user=3A1");
         assert_eq!(pulse_key("o-1").unwrap(), "pulse.o-1");
+        assert_eq!(ledger_key("o-1", "u.1").unwrap(), "offen.o-1.u=2E1");
+        assert_eq!(mentions_key("o-1").unwrap(), "mentions.o-1");
         assert_eq!(stream_id("o-1", "c-shop", "m1").unwrap(), "o-1.c-shop.m1");
         assert_eq!(page_key("o-1", ""), Err(ChatError::Invalid("channel")));
         assert_eq!(page_key("", "c"), Err(ChatError::Invalid("organisation")));

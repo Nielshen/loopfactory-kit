@@ -56,13 +56,18 @@ pub enum Sent {
 }
 
 /// The organisation's record under `pulse.<org>`: the last position of
-/// each channel. Fields this build does not know are kept as they are.
+/// each channel, and the revision of Offen. Fields this build does not
+/// know are kept as they are.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PulseRecord {
     /// The last position per channel id.
     #[serde(default)]
     pub channels: BTreeMap<String, u64>,
+    /// Raised by every write to Offen in the organisation
+    /// ([`super::offen::OffenStore`]): an action, a Rückgängig, a mention.
+    #[serde(default)]
+    pub offen: u64,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -151,9 +156,9 @@ impl<H: Host, B> fmt::Debug for ChatStore<H, B> {
 }
 
 /// A record and the revision it was read at; `None` if the key is absent.
-struct Read<T> {
-    value: T,
-    revision: Option<u64>,
+pub(super) struct Read<T> {
+    pub(super) value: T,
+    pub(super) revision: Option<u64>,
 }
 
 impl<H: Host> ChatStore<H> {
@@ -438,7 +443,10 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
     }
 
     /// The JSON record under `key`, or its default when absent.
-    async fn read<T: DeserializeOwned + Default>(&self, key: &str) -> Result<Read<T>, ChatError> {
+    pub(super) async fn read<T: DeserializeOwned + Default>(
+        &self,
+        key: &str,
+    ) -> Result<Read<T>, ChatError> {
         Ok(match self.kv.get_revision(key).await? {
             None => Read {
                 value: T::default(),
@@ -469,7 +477,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
     /// Reads the JSON record under `key`, lets `apply` change it, and
     /// writes it by compare-and-set, again on a lost race. `apply` returns
     /// whether there is anything to write, or an error that ends it.
-    async fn change<T, F>(&self, key: &str, mut apply: F) -> Result<(), ChatError>
+    pub(super) async fn change<T, F>(&self, key: &str, mut apply: F) -> Result<(), ChatError>
     where
         T: Serialize + DeserializeOwned + Default,
         F: FnMut(&mut T) -> Result<bool, ChatError>,

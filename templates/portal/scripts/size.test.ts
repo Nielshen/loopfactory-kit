@@ -85,6 +85,8 @@ test('within the budgets it passes and prints each size with its change', () => 
   expect(out).toContain('component, release');
   expect(out).toContain('2,000 B');
   expect(out).toContain('+500 B (+33.3 %)');
+  writeFileSync(join(dir, 'scripts/size.json'), JSON.stringify({ component: 2500 }));
+  expect(run(dir).out).toContain('−500 B (−20.0 %)');
   expect(out).toContain('new');
   expect(out).not.toContain('OVER');
 });

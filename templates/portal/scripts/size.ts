@@ -112,8 +112,9 @@ function change(now: number, before: number | undefined): string {
   if (before === undefined) return 'new';
   const delta = now - before;
   if (delta === 0) return '±0 B';
-  const percent = before === 0 ? '' : ` (${delta > 0 ? '+' : ''}${((delta / before) * 100).toFixed(1)} %)`;
-  return `${delta > 0 ? '+' : '−'}${Math.abs(delta).toLocaleString('en')} B${percent}`;
+  const sign = delta > 0 ? '+' : '−';
+  const percent = before === 0 ? '' : ` (${sign}${Math.abs((delta / before) * 100).toFixed(1)} %)`;
+  return `${sign}${Math.abs(delta).toLocaleString('en')} B${percent}`;
 }
 
 export interface Report {

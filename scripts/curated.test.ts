@@ -54,3 +54,29 @@ test('npm.toml and the README tables name the same packages', async () => {
   const table = new Set([...readme.slice(start, end).matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? ''));
   expect([...table].sort()).toEqual([...listed].sort());
 });
+
+test('every dependency of a template is on the curated npm list, with its use', async () => {
+  const toml = Bun.TOML.parse(await text('npm.toml')) as { package?: (Named & { use?: string })[] };
+  const use = new Map((toml.package ?? []).map((entry) => [entry.name, entry.use]));
+  const unlisted: string[] = [];
+  const root = new URL('..', dir).pathname;
+  const seen: string[] = [];
+  for (const pattern of ['templates/*/package.json', 'templates/*/web/package.json']) {
+    for await (const path of new Bun.Glob(pattern).scan(root)) seen.push(path);
+  }
+  for (const path of seen) {
+    const manifest = (await Bun.file(new URL(`../${path}`, dir)).json()) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const runtime = Object.keys(manifest.dependencies ?? {});
+    const dev = Object.keys(manifest.devDependencies ?? {});
+    for (const name of [...runtime, ...dev]) {
+      if (name.startsWith('@loopfactory/')) continue;
+      if (!use.has(name)) unlisted.push(`${path}: ${name} is not listed`);
+      else if (runtime.includes(name) && use.get(name) !== 'runtime') unlisted.push(`${path}: ${name} is listed for dev only`);
+    }
+  }
+  expect(seen).toContain('templates/wasm-app/package.json');
+  expect(unlisted).toEqual([]);
+});

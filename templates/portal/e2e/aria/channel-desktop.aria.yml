@@ -1,0 +1,53 @@
+- link "Zum Inhalt springen":
+  - /url: "#inhalt"
+- status
+- navigation "Hauptnavigation":
+  - 'link "loopfactory: zum Start"':
+    - /url: /
+    - text: ""
+  - link "Chat 3":
+    - /url: /chat
+  - link "Projekte":
+    - /url: /projekte
+  - button "Gehe zu …"
+  - 'button "Konto: Mara Lindqvist"': ML
+- main:
+  - status
+  - navigation "Kanäle":
+    - link "Offen 3":
+      - /url: /chat/offen
+    - text: Kanal suchen
+    - textbox "Kanal suchen"
+    - heading "Apps" [level=2]
+    - list "Apps":
+      - listitem:
+        - link "shop wartet auf dich":
+          - /url: /chat/c-shop
+          - text: ""
+          - img "wartet auf dich"
+      - listitem:
+        - link "lager":
+          - /url: /chat/c-lager
+      - listitem:
+        - link "b2b wartet auf dich":
+          - /url: /chat/c-b2b
+          - text: ""
+          - img "wartet auf dich"
+    - heading "Kanäle" [level=2]
+    - list "Kanäle":
+      - listitem:
+        - link "plattform":
+          - /url: /chat/plattform
+  - region "# lager":
+    - heading "# lager" [level=1]
+    - link "Lager ↗":
+      - /url: /projekte/lager
+    - status
+    - 'log "Verlauf von #lager"':
+      - list "Nachrichten":
+        - listitem:
+          - paragraph: Noch keine Nachrichten.
+          - paragraph: Schreib die erste unten.
+    - text: "Nachricht an #lager"
+    - 'textbox "Nachricht an #lager"'
+    - button "Senden"

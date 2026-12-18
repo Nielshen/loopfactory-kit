@@ -10,8 +10,23 @@
 # reads rust-toolchain.toml).
 # Uses 127.0.0.1:4222 and :8000; the fake login page takes a free port.
 # The logs stay in artifacts/smoke/.
+#
+#   test/smoke.sh [--journeys]
+#
+# With --journeys, the browser journeys (e2e/) run against the same
+# component and NATS after the smoke test; their report goes to
+# artifacts/verify/. They need a Chromium headless shell: CHROMIUM_PATH,
+# or `bun x playwright install --only-shell chromium` once.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+journeys=false
+for arg in "$@"; do
+  case "$arg" in
+    --journeys) journeys=true ;;
+    *) echo "usage: test/smoke.sh [--journeys]" >&2; exit 2 ;;
+  esac
+done
 
 component=target/wasm32-wasip2/release/portal.wasm
 
@@ -40,6 +55,16 @@ if ! bun test/smoke.ts http://127.0.0.1:8000 127.0.0.1:4222 2>&1 | tee "$logs/sm
   exit 1
 fi
 
+# The browser journeys, on the same component and NATS; e2e/platform.setup.ts
+# starts the fake capabilities again. A red journey fails the run after the
+# checks below.
+journeys_failed=false
+if [ "$journeys" = true ]; then
+  if ! APP_URL=http://127.0.0.1:8000 NATS_ADDRESS=127.0.0.1:4222 bun x --bun playwright test -c e2e/playwright.config.ts; then
+    journeys_failed=true
+  fi
+fi
+
 # The release component is valid WebAssembly and a valid component.
 wasm-tools validate "$component"
 echo "smoke: the component validates"
@@ -58,3 +83,8 @@ if ! wash inspect "$component" 2>/dev/null | diff -u test/component.wit.snapshot
   exit 1
 fi
 echo "smoke: the component's WIT matches the snapshot"
+
+if [ "$journeys_failed" = true ]; then
+  echo "smoke: a browser journey failed; see artifacts/verify/playwright.json" >&2
+  exit 1
+fi

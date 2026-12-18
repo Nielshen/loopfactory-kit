@@ -1,4 +1,5 @@
-import { defineConfig, type PlaywrightTestConfig } from '@playwright/test';
+import { defineConfig } from '@playwright/test';
+import { matrix, WIDTHS } from './harness.ts';
 
 /**
  * The browser journeys, against the component under `wash dev`. Run them
@@ -8,20 +9,6 @@ import { defineConfig, type PlaywrightTestConfig } from '@playwright/test';
  */
 const baseURL = process.env['APP_URL'] ?? 'http://127.0.0.1:8000';
 const executablePath = process.env['CHROMIUM_PATH'];
-
-const widths = {
-  phone: { viewport: { width: 390, height: 844 }, hasTouch: true },
-  desktop: { viewport: { width: 1280, height: 800 } },
-} as const;
-const themes = ['light', 'dark'] as const;
-
-const projects: PlaywrightTestConfig['projects'] = Object.entries(widths).flatMap(([width, device]) =>
-  themes.map((theme) => ({
-    name: `${width}-${theme}`,
-    testDir: 'journeys',
-    use: { ...device, colorScheme: theme },
-  })),
-);
 
 export default defineConfig({
   outputDir: '../artifacts/verify/test-results',
@@ -39,8 +26,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    ...projects,
+    ...matrix('journeys'),
     // Proves the guard: each planted fault must turn the first journey red.
-    { name: 'planted', testDir: 'planted', use: widths.desktop },
+    { name: 'planted', testDir: 'planted', use: WIDTHS.desktop },
   ],
 });

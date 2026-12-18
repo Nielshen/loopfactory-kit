@@ -1,0 +1,74 @@
+- link "Zum Inhalt springen":
+  - /url: "#inhalt"
+- status
+- navigation "Hauptnavigation":
+  - 'link "loopfactory: zum Start"':
+    - /url: /
+    - text: ""
+  - button "Gehe zu …"
+  - 'button "Konto: Mara Lindqvist"': ML
+- main:
+  - heading "Projekte" [level=1]
+  - status
+  - region "Apps · 3":
+    - heading "Apps · 3" [level=2]
+    - article "Shop":
+      - heading "Shop" [level=3]:
+        - link "Shop":
+          - /url: /projekte/shop
+      - text: auffällig
+      - link "2 offen":
+        - /url: /chat/c-shop
+      - term: Sandboxen
+      - definition: "0"
+      - term: dev
+      - definition: /\d+/
+      - term: prod
+      - definition: 2 hinter dev
+      - link "# shop ↗":
+        - /url: /chat/c-shop
+      - link "Website ↗ (öffnet shop.nordwerk.test)":
+        - /url: https://shop.nordwerk.test
+    - article "Lager":
+      - heading "Lager" [level=3]:
+        - link "Lager":
+          - /url: /projekte/lager
+      - text: gesund
+      - term: Sandboxen
+      - definition: "0"
+      - term: dev
+      - definition: sha256:a7d3f696bb8e
+      - term: prod
+      - definition: auf Stand
+      - link "# lager ↗":
+        - /url: /chat/c-lager
+    - article "B2B-Portal":
+      - heading "B2B-Portal" [level=3]:
+        - link "B2B-Portal":
+          - /url: /projekte/b2b
+      - text: gestört
+      - link "1 offen":
+        - /url: /chat/c-b2b
+      - term: Sandboxen
+      - definition: "1"
+      - term: dev
+      - definition: "07081e8"
+      - term: prod
+      - definition: Störung
+      - link "# b2b ↗":
+        - /url: /chat/c-b2b
+      - link "Portal ↗ (öffnet b2b.nordwerk.test)":
+        - /url: https://b2b.nordwerk.test
+- navigation "Schnellnavigation":
+  - list:
+    - listitem:
+      - link "Offen 3 bei dir":
+        - /url: /chat/offen
+    - listitem:
+      - link "Projekte":
+        - /url: /projekte
+    - listitem:
+      - link "Chat":
+        - /url: /chat/c-lager
+    - listitem:
+      - button "Mehr"

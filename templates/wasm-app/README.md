@@ -148,12 +148,19 @@ with its result, its time and what the guard found), Playwright's JSON
 report, the logs, and a trace and a screenshot for each failure.
 
 A journey fails, besides on its own assertions, when the guard in
-`e2e/fixtures.ts` finds any of these:
+`e2e/guard.ts` finds any of these, on every page of the browser context:
 
 - an axe violation of WCAG 2.2 A or AA, at each `guard.axe()` step;
 - a content security policy violation;
 - a console error or an uncaught exception;
-- a request or WebSocket to another origin (it is also stopped).
+- a request or WebSocket to another origin than the app's and the
+  `allowedOrigins` a journey reaches on purpose (it is also stopped).
+
+`e2e/guard.ts` and `e2e/harness.ts` (the two widths and themes, and the
+reading of Playwright's report into the summary) are the same files in
+every template of the kit; `scripts/templates.test.ts` in the kit holds
+them equal. A finding a journey expects is named with `guard.allow()` and
+lands in the summary as `excused`, with its reason.
 
 `e2e/planted/` proves the guard: it plants an inline script, an unlabeled
 button and an image from another origin (once under the CSP, once with

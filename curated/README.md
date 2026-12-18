@@ -237,4 +237,7 @@ Neither ships to the browser, and neither downloads a browser on
 install. A browser is never fetched at test time in CI: the workflow
 installs one Chromium headless shell build, pinned by version and
 sha256, and Playwright moves only together with that pin. A template's
-`bun run verify` runs the journeys; see `templates/wasm-app/README.md`.
+`bun run verify` runs the journeys; see `templates/wasm-app/README.md`
+and, for the console's journeys named after its acceptance criteria,
+`templates/portal/README.md`. Both templates pin the same two versions,
+and share the guard and the harness (`e2e/guard.ts`, `e2e/harness.ts`).

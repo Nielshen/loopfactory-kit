@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { createFilesClient, FilesApiError, type FilesApi, type FileView, type SignRequest } from '@loopfactory/files/client';
 import { nativeXhr } from '../../test/native-xhr';
-import { createUploadQueue, failure, precheck, uppyEngine, type Uploader, type UploadRow } from './uploads';
+import { createUploadQueue, failure, lazyEngine, precheck, type TransferEngine, type TransferEvents, type Uploader, type UploadRow } from './uploads';
+import { uppyEngine } from './uppy';
 
 const MiB = 1024 * 1024;
 const cleanups: (() => unknown)[] = [];
@@ -188,5 +189,78 @@ describe('upload checks and messages', () => {
     expect(failure(new FilesApiError(413, 'quota_exceeded', ''))).toBe('Das Kontingent der Organisation ist voll.');
     expect(failure(new FilesApiError(403, 'forbidden', ''), 'Löschen')).toBe('Keine Berechtigung zum Löschen.');
     expect(failure(new FilesApiError(500, 'internal', ''), 'Herunterladen')).toBe('Herunterladen fehlgeschlagen.');
+  });
+});
+
+describe('the engine loaded on the first upload', () => {
+  /** An engine that records what reaches it. */
+  function recording() {
+    const calls: string[] = [];
+    const engine: TransferEngine = {
+      send: (id, _file, key, events) => {
+        calls.push(`send ${id} ${key}`);
+        events.done();
+      },
+      retry: (id) => void calls.push(`retry ${id}`),
+      cancel: (id) => void calls.push(`cancel ${id}`),
+      destroy: () => void calls.push('destroy'),
+    };
+    return { calls, engine };
+  }
+  const events = (log: string[], id: string): TransferEvents => ({
+    progress: () => undefined,
+    done: () => void log.push(`done ${id}`),
+    failed: (error) => void log.push(`failed ${id} ${String(error)}`),
+  });
+  const file = new File(['x'], 'a.txt', { type: 'text/plain' });
+
+  test('loads nothing until a send, then once, and hands it every send that waited', async () => {
+    const { calls, engine } = recording();
+    let loads = 0;
+    const log: string[] = [];
+    const lazy = lazyEngine(async () => {
+      loads += 1;
+      return engine;
+    });
+    expect(loads).toBe(0);
+    lazy.send('a', file, 'k-a', events(log, 'a'));
+    lazy.send('b', file, 'k-b', events(log, 'b'));
+    lazy.cancel('b');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(loads).toBe(1);
+    expect(calls).toEqual(['send a k-a']);
+    lazy.send('c', file, 'k-c', events(log, 'c'));
+    expect(calls).toEqual(['send a k-a', 'send c k-c']);
+    expect(log).toEqual(['done a', 'done c']);
+    lazy.destroy();
+    expect(calls.at(-1)).toBe('destroy');
+  });
+
+  test('a load that fails fails the sends; their retry loads again', async () => {
+    const { calls, engine } = recording();
+    let fail = true;
+    const log: string[] = [];
+    const lazy = lazyEngine(async () => {
+      if (fail) throw new Error('chunk gone');
+      return engine;
+    });
+    lazy.send('a', file, 'k-a', events(log, 'a'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(log).toEqual(['failed a Error: chunk gone']);
+    fail = false;
+    lazy.retry('a');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual(['send a k-a']);
+    expect(log.at(-1)).toBe('done a');
+  });
+
+  test('a destroy while it loads destroys what loads', async () => {
+    const { calls, engine } = recording();
+    const lazy = lazyEngine(async () => engine);
+    lazy.send('a', file, 'k-a', events([], 'a'));
+    lazy.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual(['destroy']);
   });
 });

@@ -1,15 +1,23 @@
+import { useRef } from 'react';
 import type { BallItem, Project } from '@/api/gen';
 import { Badge } from '@/components/ui/badge';
 import { split } from '@/lib/open';
-import { MineRow, OtherRow, useItemActions } from './items';
+import { MineRow, OtherRow, useItemActions, useTriageKeys } from './items';
+import { useFocusKeeper, useRowKeys } from './triage';
 
 /**
  * "Offen", the chat's first entry: what waits on me and what others hold,
- * across all projects. Acting on an item makes it disappear.
+ * across all projects. Acting on an item makes it disappear, and the
+ * focus moves on to the next row, so `j`, `e`, `e`, `i` works through the
+ * list without a pointer.
  */
 export function Offen({ items, projects }: { items: readonly BallItem[]; projects: readonly Project[] }) {
   const { mine, others } = split(items);
-  const { run, toast } = useItemActions();
+  const lists = useRef<HTMLDivElement>(null);
+  const keeper = useFocusKeeper(lists);
+  const actions = useItemActions(keeper);
+  useRowKeys(lists);
+  useTriageKeys(lists, items, actions);
   return (
     <section aria-labelledby="offen-title" className="surface flex min-w-0 flex-col">
       <header className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-3.5">
@@ -18,9 +26,9 @@ export function Offen({ items, projects }: { items: readonly BallItem[]; project
         </h1>
         <span className="text-[13px] text-muted-foreground">alle Projekte</span>
         <span className="flex-1" />
-        {toast}
+        {actions.toast}
       </header>
-      <div className="flex flex-wrap items-start gap-4 px-3 pb-4 pt-3">
+      <div ref={lists} tabIndex={-1} className="flex flex-wrap items-start gap-4 px-3 pb-4 pt-3 outline-none">
         <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-0.5">
           <h2 id="mine-title" className="m-0 flex items-center gap-2 px-2.5 pb-1 pt-1 text-xs font-bold text-muted-foreground">
             Bei mir
@@ -29,11 +37,11 @@ export function Offen({ items, projects }: { items: readonly BallItem[]; project
             </Badge>
           </h2>
           {mine.length === 0 ? (
-            <p className="m-0 px-2 py-2.5 text-sm text-muted-foreground">Nichts bei dir.</p>
+            <p className="m-0 px-2 py-2.5 text-sm text-muted-foreground">Nichts offen bei dir.</p>
           ) : (
             <ul aria-labelledby="mine-title" className="m-0 flex list-none flex-col gap-0.5 p-0">
               {mine.map((item) => (
-                <MineRow key={item.id} item={item} projects={projects} run={run} />
+                <MineRow key={item.id} item={item} projects={projects} run={actions.run} />
               ))}
             </ul>
           )}

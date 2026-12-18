@@ -1,7 +1,7 @@
 {
   "items": [
     {
-      "id": "fx-i-alert-a-2",
+      "id": "alert-000000000000a002",
       "source": {
         "type": "alert",
         "alert": "fx-a-2",
@@ -33,7 +33,7 @@
       }
     },
     {
-      "id": "fx-i-task-t-1",
+      "id": "task-0000000000007001",
       "source": {
         "type": "task",
         "task": "fx-t-1",
@@ -63,7 +63,7 @@
       }
     },
     {
-      "id": "fx-i-mention-m-shop-4",
+      "id": "mention-000000000005b004",
       "source": {
         "type": "mention",
         "channel": "c-shop",
@@ -110,7 +110,7 @@
       }
     },
     {
-      "id": "fx-i-alert-a-1",
+      "id": "alert-000000000000a001",
       "source": {
         "type": "alert",
         "alert": "fx-a-1",

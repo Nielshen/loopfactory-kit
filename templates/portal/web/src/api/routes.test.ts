@@ -28,6 +28,7 @@ const PENDING: RouteKey[] = [
   'intents.status',
   'offen',
   'offen.action',
+  'offen.undo',
   'pulse',
 ];
 

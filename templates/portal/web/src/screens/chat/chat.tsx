@@ -259,11 +259,13 @@ export function Chat({
           <Start offen={items} projects={projectList} glance={withProjects} />
         ) : (
           <Channel
+            key={channel.id}
             channel={channel}
             items={items}
             projects={projectList}
             session={session}
             {...(highlight ? { highlight } : {})}
+            reply={query.has('antwort')}
             prefill={query.get('frage') ?? ''}
           />
         )}

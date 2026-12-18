@@ -14,9 +14,17 @@
  *   `monitoring` keeps the alerts of the project. Nothing found is `404`.
  * - Every answer carries an `ETag` of its body and the session's build as
  *   `Lf-Build`; `If-None-Match` on an unchanged body is `304`.
- * - Writes change the responder's own copy: an Offen action takes the item
- *   out of `offen`, a message is appended to its channel (once per
- *   `Idempotency-Key`), a read mark answers as sent.
+ * - Writes change the responder's own copy, as the component would:
+ *   - an Offen action takes the item out of `offen`; a key used before
+ *     answers its action again, for another item or verb it is `409`; an
+ *     item of someone else is `403`, an action it does not offer `400`;
+ *   - Rückgängig puts the item back where it was and answers the action,
+ *     also a second time; an action the responder did not take is `404`;
+ *   - a message is appended to its channel (once per `Idempotency-Key`);
+ *   - a read mark moves the channel's `readSeq`;
+ *   - each moves the `pulse` as the component's pulse record would: the
+ *     Offen counts and `rev`, the channel's `lastSeq` and `unread`. So a
+ *     second runtime over the same responder is another tab.
  * - The query is ignored, except `after` on `chat.messages`.
  */
 import { isRecord } from '@/api/guards';
@@ -56,20 +64,27 @@ const MATCHERS: readonly Matcher[] = Object.keys(ROUTES)
     pattern: new RegExp(`^${ROUTES[route].path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '([^/]+)')}$`),
   }));
 
-/** The route and its one path parameter, if the request names a route of the map. */
-export function matchRoute(method: string, pathname: string): { route: RouteKey; id: string | undefined } | undefined {
+/** A request's route, its first path parameter and, on Rückgängig, the action's id. */
+export interface Matched {
+  readonly route: RouteKey;
+  readonly id: string | undefined;
+  readonly action?: string;
+}
+
+/** The route and its path parameters, if the request names a route of the map. */
+export function matchRoute(method: string, pathname: string): Matched | undefined {
   for (const matcher of MATCHERS) {
     if (matcher.method !== method) continue;
     const found = matcher.pattern.exec(pathname);
     if (found === null) continue;
-    const raw = found[1];
-    let id: string | undefined;
+    let decoded: (string | undefined)[];
     try {
-      id = raw === undefined ? undefined : decodeURIComponent(raw);
+      decoded = found.slice(1, 3).map((raw) => (raw === undefined ? undefined : decodeURIComponent(raw)));
     } catch {
       return undefined;
     }
-    return { route: matcher.route, id };
+    const [id, action] = decoded;
+    return action === undefined ? { route: matcher.route, id } : { route: matcher.route, id, action };
   }
   return undefined;
 }
@@ -104,11 +119,23 @@ function errorBody(code: string, message: string): unknown {
   return { error: { code, message, requestId: 'fx-request' } };
 }
 
+/** An Offen action the responder took: what it took out and where it was. */
+interface Taken {
+  readonly item: string;
+  /** The action and its choice: a key used again must name the same. */
+  readonly verb: string;
+  readonly value: unknown;
+  readonly at: number;
+  undone: boolean;
+}
+
 export function createFixtureFetch(options: FixtureOptions): FetchLike {
   const state = new Map<string, unknown>(Object.entries(structuredClone({ ...options.files, ...options.overrides })));
   const now = options.now ?? Date.now;
   /** Messages sent here, by `Idempotency-Key`: a retry answers the same one. */
   const sent = new Map<string, unknown>();
+  /** Offen actions taken here, by `Idempotency-Key`, which is the action's id. */
+  const taken = new Map<string, Taken>();
   let actions = 0;
 
   const build = (): string => text(state.get('session'), 'build') ?? 'fx-build';
@@ -161,6 +188,71 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
     return whole === undefined ? notFound(route) : { status: 200, body: whole };
   }
 
+  /** Moves the pulse record as a write in the component does. */
+  function pulse(change: (record: Record<string, unknown>) => Record<string, unknown>): void {
+    const record = state.get('pulse');
+    if (isRecord(record)) state.set('pulse', change(record));
+  }
+
+  function offenMoved(): void {
+    const items = list(state.get('offen'));
+    const mine = items.filter((item) => isRecord(item) && item['mine'] === true).length;
+    pulse((record) => {
+      const offen = isRecord(record['offen']) ? record['offen'] : {};
+      const rev = String(Number(text(offen, 'rev') ?? '0') + 1);
+      return { ...record, offen: { ...offen, mine, others: items.length - mine, rev } };
+    });
+  }
+
+  function channelMoved(id: string, change: Record<string, unknown>): void {
+    const move = (channels: readonly unknown[]) => channels.map((c) => (text(c, 'id') === id && isRecord(c) ? { ...c, ...change } : c));
+    const channels = state.get('chat.channels');
+    if (isRecord(channels)) state.set('chat.channels', { ...channels, items: move(list(channels)) });
+    pulse((record) => ({ ...record, channels: move(Array.isArray(record['channels']) ? record['channels'] : []) }));
+  }
+
+  function act(id: string | undefined, body: unknown, key: string | null): { status: number; body: unknown } {
+    const verb = `${text(body, 'action') ?? ''}:${text(body, 'choice') ?? ''}`;
+    const actionId = key ?? `fx-action-${actions + 1}`;
+    const earlier = taken.get(actionId);
+    if (earlier !== undefined) {
+      if (earlier.item !== id || earlier.verb !== verb) return { status: 409, body: errorBody('conflict', 'the key was used for another action') };
+      return { status: 200, body: { actionId, item: id } };
+    }
+    const offen = state.get('offen');
+    const items = list(offen);
+    const at = items.findIndex((item) => text(item, 'id') === id);
+    const item = items[at];
+    if (id === undefined || !isRecord(offen) || !isRecord(item)) return notFound(`item ${id ?? ''}`);
+    if (item['mine'] !== true) return { status: 403, body: errorBody('forbidden', 'the item is not yours') };
+    const action = text(body, 'action');
+    const offered = Array.isArray(item['actions']) ? item['actions'] : [];
+    const choices = Array.isArray(item['choices']) ? item['choices'] : [];
+    const choice = text(body, 'choice');
+    if (action === undefined || !offered.includes(action) || (action === 'choose') !== (choice !== undefined) || (choice !== undefined && !choices.some((c) => text(c, 'id') === choice))) {
+      return { status: 400, body: errorBody('invalid', 'the item does not offer it') };
+    }
+    state.set('offen', { ...offen, items: items.filter((_, i) => i !== at) });
+    actions += 1;
+    taken.set(actionId, { item: id, verb, value: item, at, undone: false });
+    offenMoved();
+    return { status: 200, body: { actionId, item: id } };
+  }
+
+  function undo(id: string | undefined, actionId: string | undefined): { status: number; body: unknown } {
+    const action = actionId === undefined ? undefined : taken.get(actionId);
+    if (action === undefined || action.item !== id) return notFound(`action ${actionId ?? ''}`);
+    const offen = state.get('offen');
+    if (!action.undone && isRecord(offen)) {
+      const items = [...list(offen)];
+      items.splice(Math.min(action.at, items.length), 0, action.value);
+      state.set('offen', { ...offen, items });
+      action.undone = true;
+      offenMoved();
+    }
+    return { status: 200, body: { actionId, item: id } };
+  }
+
   function nextSeq(): string {
     const seqs = list(state.get('chat.messages'))
       .concat([...sent.values()])
@@ -169,15 +261,10 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
     return (BigInt(max) + 1n).toString();
   }
 
-  function write(route: RouteKey, id: string | undefined, body: unknown, key: string | null): { status: number; body: unknown } {
-    if (route === 'offen.action') {
-      const offen = state.get('offen');
-      const items = list(offen);
-      if (id === undefined || !isRecord(offen) || !items.some((item) => text(item, 'id') === id)) return notFound(`item ${id ?? ''}`);
-      state.set('offen', { ...offen, items: items.filter((item) => text(item, 'id') !== id) });
-      actions += 1;
-      return { status: 200, body: { actionId: key ?? `fx-action-${actions}`, item: id } };
-    }
+  function write(found: Matched, body: unknown, key: string | null): { status: number; body: unknown } {
+    const { route, id } = found;
+    if (route === 'offen.action') return act(id, body, key);
+    if (route === 'offen.undo') return undo(id, found.action);
     if (route === 'chat.send') {
       if (id === undefined || !list(state.get('chat.channels')).some((c) => text(c, 'id') === id)) return notFound(`channel ${id ?? ''}`);
       const messageText = text(body, 'text');
@@ -199,11 +286,13 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
         body: { type: 'text', text: messageText, mentions: [] },
       };
       sent.set(messageKey, message);
+      channelMoved(id, { lastSeq: message.seq });
       return { status: 200, body: message };
     }
     if (route === 'chat.read') {
       const seq = text(body, 'seq');
       if (id === undefined || seq === undefined) return { status: 400, body: errorBody('invalid', 'seq is missing') };
+      channelMoved(id, { readSeq: seq, unread: 0 });
       return { status: 200, body: { channel: id, seq } };
     }
     const whole = state.get(route);
@@ -238,7 +327,7 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
       return respond(400, errorBody('invalid', 'the body is not JSON'), null);
     }
     const answer =
-      method === 'GET' ? read(found.route, found.id, target.searchParams) : write(found.route, found.id, body, headers.get('idempotency-key'));
+      method === 'GET' ? read(found.route, found.id, target.searchParams) : write(found, body, headers.get('idempotency-key'));
     return respond(answer.status, answer.body, method === 'GET' ? headers.get('if-none-match') : null);
   };
 }

@@ -391,17 +391,29 @@ and Architektur) is not drawn; its place comes back with its route.
   today's deploys, and the owner's tasks due and overdue.
 - **Chat, Offen** (`offen`): the first sidebar entry and the default view,
   with its count: "Bei mir" and "Bei anderen" across all projects, each
-  row with why it is open (mentioned, alert, task, overdue). Rows carry the
-  item's actions: quick answers from its choices, ✓ and Ignorieren; acting
-  takes the item out at once and says what was done, and brings it back
-  when the component refuses. One item across projects shows the projects
-  as chips; avatars tell humans from agents and bots.
+  row with why it is open (mentioned, alert, task, overdue) and what ✓
+  does. Rows carry the item's actions: quick answers from its choices, ✓
+  and Ignorieren; acting takes the item out at once, says what was done
+  and offers Rückgängig, and brings it back when the component refuses.
+  From the keyboard (`src/screens/chat/triage.tsx`): `j` and `k` move the
+  focus through the rows, Enter opens the item, `e` ✓, `i` Ignorieren,
+  `1` … `9` a quick answer, `z` Rückgängig, `r` the reply in the item's
+  thread; the focus moves on to the next row. One item across projects
+  shows the projects as chips; avatars tell humans from agents and bots.
 - **Chat, channels:** Plattform, Apps and the general channels, a marker on
   project channels with something waiting on me, and on each project
   channel a slim "N offen hier ▾" strip filtered to its project. Messages
   are text with mentions, deploy lines and alert cards that link to
-  Monitoring. The composer sends with an idempotency key and keeps the
-  text when sending fails.
+  Monitoring, in a `role="log"` with a "Neu" line where the read mark was
+  when the channel opened; opening it moves the read mark. A message
+  shows at once as "wird gesendet" and stays as "nicht gesendet" with the
+  reason, Erneut senden and Verwerfen when it fails; its id is its
+  idempotency key, the same on every retry. Drafts and unsent messages
+  are kept per channel in `sessionStorage` (`src/lib/draft.ts`). When the
+  pulse moves the channel's `lastSeq`, its messages reload; a new one
+  below the viewport shows a "N neue Nachrichten ↓" pill instead of
+  moving the page. `j` and `k` move through the messages, `r` answers the
+  focused one in its thread, Escape leaves the thread.
 - **Projekte:** the group Plattform pinned on top (for those who may read
   it), then the apps, each with its prod state, version, how far prod is
   behind dev, what is open for me and its channel.
@@ -418,9 +430,10 @@ and Architektur) is not drawn; its place comes back with its route.
   progress, cancel, retry and errors in words; download through a
   short-lived URL; delete after a confirm. Readers see and download but
   upload and delete nothing. The upload engine is Uppy, headless
-  (`@uppy/core` and `@uppy/aws-s3`, MIT, `src/lib/uploads.ts`): one PUT or
+  (`@uppy/core` and `@uppy/aws-s3`, MIT, `src/lib/uppy.ts`): one PUT or
   S3 multipart straight from the browser to the object store, every
-  request signed by the files endpoints.
+  request signed by the files endpoints. It is a chunk of its own, loaded
+  on the first upload (`lazyEngine` in `src/lib/uploads.ts`).
 - **The shell:** routes are paths (`/chat`, `/chat/offen`,
   `/chat/<channel>/<message>`, `/projekte/<id>/<tab>`,
   `/verwaltung/<page>`; `src/router.ts`), so every place has one address,
@@ -455,7 +468,9 @@ three apps, Offen, the channels and their messages. In the `demo` mode of
 Vite (`bun run --cwd web dev:ui`, `bun run --cwd web build:demo`)
 `src/dev/fixture-fetch.ts` answers `/api/v1` in the page from a scenario,
 `?scenario=<name>` picks one, `demo` is the default; it keeps what you do
-(an Offen action, a sent message) until the page reloads. The tests render
+(an Offen action and its Rückgängig, a sent message, a read mark) until
+the page reloads, and moves the pulse as the component would, so a second
+runtime over the same responder is another tab. The tests render
 the console on the same responder (`test/render.tsx`), as Jonas
 (Entwickler) or Lea (Lesen) by overriding the session.
 

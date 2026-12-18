@@ -1,9 +1,12 @@
+import type { ReactNode } from 'react';
 import type { DeploymentOutcome, Message, MessageBody } from '@/api/gen';
 import { Avatar, StatusDot } from '@/components/people';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { to } from '@/router';
+import type { Outgoing } from './composer';
 import { withMentions } from './parts';
 
 type Body<T extends MessageBody['type']> = Extract<MessageBody, { type: T }>;
@@ -15,11 +18,18 @@ const OUTCOME: Record<DeploymentOutcome, { text: string; tone: 'ok' | 'bad' | 'w
   'rolled-back': { text: 'zurückgerollt', tone: 'warn' },
 };
 
+/** What makes a message a row of the channel for `j`, `k` and `r`. */
+function row(message: Pick<Message, 'id'>) {
+  return { id: `msg-${message.id}`, 'data-row': '', 'data-message': message.id, tabIndex: -1 };
+}
+
+const ROW = 'rounded-xl outline-offset-2';
+
 /** A deploy: one line, with its environment, change, commit and outcome. */
 function DeployLine({ message, body }: { message: Message; body: Body<'deploy'> }) {
   const outcome = OUTCOME[body.outcome];
   return (
-    <li id={`msg-${message.id}`} className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+    <li {...row(message)} className={cn('flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground', ROW)}>
       <Avatar actor={message.author} size="sm" labelled />
       <strong className="font-[650] text-foreground">{body.env}</strong>
       <span>{body.title}</span>
@@ -60,36 +70,97 @@ function AlertCard({ body, projectId }: { body: Body<'alert'>; projectId: string
   );
 }
 
-function Byline({ message }: { message: Message }) {
-  const agent = message.author.kind === 'agent';
+function Byline({ author, when }: { author: Message['author']; when: ReactNode }) {
+  const agent = author.kind === 'agent';
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <strong className="text-sm font-[650]">{message.author.name}</strong>
+      <strong className="text-sm font-[650]">{author.name}</strong>
       {agent && (
         <Badge tone="agent" className="text-[11px]">
           Agent
         </Badge>
       )}
-      <span className="text-xs text-muted-foreground">{at(message.at)}</span>
+      <span className="text-xs text-muted-foreground">{when}</span>
     </div>
   );
 }
 
-/** One message of a channel: a deploy as a line, text and alerts with their author. */
-export function MessageItem({ message, highlighted = false, projectId }: { message: Message; highlighted?: boolean; projectId?: string | undefined }) {
+/** "↪ Antwort an Jonas Falk": a reply, shown in the channel under its thread's name. */
+function ThreadLine({ parent }: { parent: Message | undefined }) {
+  return <span className="text-xs text-muted-foreground">↪ Antwort{parent === undefined ? ' im Thread' : ` an ${parent.author.name}`}</span>;
+}
+
+/**
+ * One message of a channel: a deploy as a line, text and alerts with their
+ * author. `parent` is the message a reply answers, when the page has it.
+ */
+export function MessageItem({
+  message,
+  highlighted = false,
+  projectId,
+  parent,
+}: {
+  message: Message;
+  highlighted?: boolean;
+  projectId?: string | undefined;
+  parent?: Message | undefined;
+}) {
   const body = message.body;
   if (body.type === 'deploy') return <DeployLine message={message} body={body} />;
   return (
-    <li id={`msg-${message.id}`} className={cn('flex items-start gap-3 rounded-xl', highlighted && 'bg-accent/50 p-2')}>
+    <li {...row(message)} className={cn('flex items-start gap-3', ROW, highlighted && 'bg-accent/50 p-2')}>
       <Avatar actor={message.author} labelled />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <Byline message={message} />
+        <Byline author={message.author} when={at(message.at)} />
+        {message.replyTo !== undefined && <ThreadLine parent={parent} />}
         {body.type === 'text' && <p className="m-0">{withMentions(body.text)}</p>}
         {body.type === 'alert' && <AlertCard body={body} projectId={projectId} />}
         {message.replies > 0 && (
           <span className="text-xs text-muted-foreground">
             {message.replies} {message.replies === 1 ? 'Antwort' : 'Antworten'}
           </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * A message of mine on its way: greyed while it is sent, with the reason
+ * and Erneut senden when it was not. It has the id it will have, so the
+ * row stays where it is when the component confirms it.
+ */
+export function OutgoingItem({
+  entry,
+  author,
+  parent,
+  onRetry,
+  onDiscard,
+}: {
+  entry: Outgoing;
+  author: Message['author'];
+  parent: Message | undefined;
+  onRetry: () => void;
+  onDiscard: () => void;
+}) {
+  const when = entry.state === 'sending' ? 'wird gesendet …' : entry.state === 'failed' ? 'nicht gesendet' : 'gesendet';
+  return (
+    <li {...row({ id: entry.key })} className={cn('flex items-start gap-3', ROW)}>
+      <Avatar actor={author} labelled />
+      <div className={cn('flex min-w-0 flex-1 flex-col gap-1.5', entry.state === 'sending' && 'opacity-60')}>
+        <Byline author={author} when={when} />
+        {entry.replyTo !== undefined && <ThreadLine parent={parent} />}
+        <p className="m-0">{withMentions(entry.text)}</p>
+        {entry.state === 'failed' && (
+          <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-bad">
+            <span>Nicht gesendet · {entry.error}</span>
+            <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
+              Erneut senden
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={onDiscard}>
+              Verwerfen
+            </Button>
+          </p>
         )}
       </div>
     </li>

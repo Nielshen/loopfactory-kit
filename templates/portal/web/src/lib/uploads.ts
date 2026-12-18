@@ -1,13 +1,10 @@
 /**
  * Uploads for the Dateien page: a small queue of rows (what the page shows)
- * over a transfer engine (what moves the bytes). The real engine is Uppy,
- * headless: `@uppy/core` and `@uppy/aws-s3`, signed by the files endpoints,
- * straight from the browser to the object store. No Uppy UI; the page draws
- * the rows with the console's own components.
+ * over a transfer engine (what moves the bytes). The real engine is Uppy
+ * (`uppy.ts`), a chunk of its own that `lazyEngine` loads on the first
+ * upload, so the console's first load does not carry it.
  */
-import AwsS3 from '@uppy/aws-s3';
-import Uppy from '@uppy/core';
-import { FilesApiError, partSizeFor, typeAllowed, type FilesApi, type FilesLimits, type FileView } from '@loopfactory/files/client';
+import { FilesApiError, typeAllowed, type FilesApi, type FilesLimits, type FileView } from '@loopfactory/files/client';
 
 export type UploadState = 'starting' | 'uploading' | 'verifying' | 'done' | 'failed';
 
@@ -197,76 +194,65 @@ export function createUploadQueue({ api, limits, onUploaded, engine }: Parameter
   };
 }
 
-interface UploadMeta {
-  [key: string]: unknown;
-  localId: string;
-  objectKey: string;
-}
-
 /**
- * Uppy as the transfer engine: one PUT up to the multipart threshold, S3
- * multipart above it, every request signed by `api.sign`. Part size and the
- * single-or-multipart choice follow the server's limits exactly, because the
- * server signs each part for its length.
+ * An engine that loads on the first `send`: until then nothing is fetched.
+ * Sends wait for the load; a load that fails fails them, and their retry
+ * loads again. A cancel or a destroy while it loads is kept.
  */
-export function uppyEngine(api: FilesApi, limits: FilesLimits): TransferEngine {
-  const uppy = new Uppy<UploadMeta, Record<string, never>>({
-    autoProceed: true,
-    // Our own ids, so the same file can go up twice.
-    onBeforeFileAdded: (file) => ({ ...file, id: file.meta.localId }),
-  });
-  const events = new Map<string, TransferEvents>();
-  uppy.use(AwsS3<UploadMeta, Record<string, never>>, {
-    shouldUseMultipart: (file) => (file.size ?? 0) > limits.multipartThresholdBytes,
-    getChunkSize: ({ size }) => partSizeFor(size, limits.partBytes),
-    // The key the server chose at start; the server refuses any other.
-    generateObjectKey: (file) => file.meta.objectKey,
-    // Metadata would go as unsigned x-amz-meta-* headers, which stores refuse.
-    allowedMetaFields: false,
-    signRequest: (request) =>
-      api.sign({
-        method: request.method,
-        key: request.key,
-        ...('uploadId' in request ? { uploadId: request.uploadId } : {}),
-        ...('partNumber' in request ? { partNumber: request.partNumber } : {}),
-      }),
-  });
-  uppy.on('upload-progress', (file, progress) => {
-    if (file !== undefined) events.get(file.id)?.progress(progress.bytesUploaded, progress.bytesTotal ?? file.size ?? 0);
-  });
-  uppy.on('upload-success', (file) => {
-    if (file === undefined) return;
-    events.get(file.id)?.done();
-    events.delete(file.id);
-    uppy.removeFile(file.id);
-  });
-  uppy.on('upload-error', (file, error) => {
-    if (file !== undefined) events.get(file.id)?.failed(error);
-  });
+export function lazyEngine(load: () => Promise<TransferEngine>): TransferEngine {
+  let engine: TransferEngine | null = null;
+  let loading: Promise<TransferEngine> | null = null;
+  let destroyed = false;
+  /** Sends that wait for the engine, or whose load failed, by id. */
+  const waiting = new Map<string, { file: File; key: string; events: TransferEvents; failed: boolean }>();
+
+  function flush(): void {
+    if (loading !== null) return;
+    loading = load();
+    loading.then(
+      (loaded) => {
+        if (destroyed) {
+          loaded.destroy();
+          return;
+        }
+        engine = loaded;
+        const queued = [...waiting.entries()].filter(([, w]) => !w.failed);
+        for (const [id] of queued) waiting.delete(id);
+        for (const [id, w] of queued) loaded.send(id, w.file, w.key, w.events);
+      },
+      (error: unknown) => {
+        loading = null;
+        for (const w of waiting.values()) {
+          if (w.failed) continue;
+          w.failed = true;
+          w.events.failed(error);
+        }
+      },
+    );
+  }
+
   return {
-    send(id, file, key, on) {
-      events.set(id, on);
-      try {
-        uppy.addFile({ name: file.name, type: file.type, data: file, meta: { localId: id, objectKey: key } });
-      } catch (error) {
-        events.delete(id);
-        on.failed(error);
-      }
+    send(id, file, key, events) {
+      if (destroyed) return;
+      if (engine !== null) return engine.send(id, file, key, events);
+      waiting.set(id, { file, key, events, failed: false });
+      flush();
     },
     retry(id) {
-      void uppy.retryUpload(id);
+      const w = waiting.get(id);
+      if (w === undefined) return engine?.retry(id);
+      if (!w.failed) return;
+      w.failed = false;
+      flush();
     },
     cancel(id) {
-      events.delete(id);
-      // Uppy aborts a running multipart upload in the store through a signed DELETE.
-      if (uppy.getFile(id) !== undefined) uppy.removeFile(id);
+      waiting.delete(id);
+      engine?.cancel(id);
     },
     destroy() {
-      events.clear();
-      uppy.destroy();
+      destroyed = true;
+      waiting.clear();
+      engine?.destroy();
     },
   };
 }
-
-/** The real uploader: the queue on Uppy. */
-export const createUppyUploader: UploaderFactory = (options) => createUploadQueue({ ...options, engine: uppyEngine(options.api, options.limits) });

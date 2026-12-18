@@ -31,6 +31,8 @@ export interface RouteTypes {
   glance: Io<'GET', '/api/v1/glance', A.Glance>;
   offen: Io<'GET', '/api/v1/offen', A.OffenPage, A.OffenQuery>;
   'offen.action': Io<'POST', '/api/v1/offen/{id}/actions', A.OffenActionAccepted, never, A.OffenActionRequest, true>;
+  /** Rückgängig: takes the action back; a second time answers the same. */
+  'offen.undo': Io<'DELETE', '/api/v1/offen/{id}/actions/{actionId}', A.OffenActionAccepted>;
   'chat.channels': Io<'GET', '/api/v1/chat/channels', A.ChannelList>;
   'chat.messages': Io<'GET', '/api/v1/chat/channels/{id}/messages', A.MessagePage, A.MessagesQuery>;
   'chat.send': Io<'POST', '/api/v1/chat/channels/{id}/messages', A.Message, never, A.SendMessageRequest, true>;
@@ -60,6 +62,7 @@ export const ROUTES: { readonly [K in RouteKey]: RouteSpec<K> } = {
   glance: { method: 'GET', path: '/api/v1/glance', answer: G.glance, keyed: false },
   offen: { method: 'GET', path: '/api/v1/offen', answer: G.offen, keyed: false },
   'offen.action': { method: 'POST', path: '/api/v1/offen/{id}/actions', answer: G.offenAction, keyed: true },
+  'offen.undo': { method: 'DELETE', path: '/api/v1/offen/{id}/actions/{actionId}', answer: G.offenAction, keyed: false },
   'chat.channels': { method: 'GET', path: '/api/v1/chat/channels', answer: G.channels, keyed: false },
   'chat.messages': { method: 'GET', path: '/api/v1/chat/channels/{id}/messages', answer: G.messages, keyed: false },
   'chat.send': { method: 'POST', path: '/api/v1/chat/channels/{id}/messages', answer: G.message, keyed: true },

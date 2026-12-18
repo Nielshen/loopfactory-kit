@@ -87,6 +87,9 @@ const FIXTURES: &[(&str, Check)] = &[
     ("offen.action.json", |n| {
         drop(round_trip::<OffenActionAccepted>(n));
     }),
+    ("offen.undo.json", |n| {
+        drop(round_trip::<OffenActionAccepted>(n));
+    }),
     ("chat.channels.json", |n| drop(round_trip::<ChannelList>(n))),
     ("chat.messages.json", |n| drop(round_trip::<MessagePage>(n))),
     ("chat.send.request.json", |n| {

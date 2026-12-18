@@ -1,28 +1,35 @@
 //! Entity tags from the capabilities' revisions, and `304 Not Modified`.
 //!
 //! A read op of a capability answers a `rev`; a route's `ETag` is made of
-//! the build and the revisions its answer was composed from:
+//! the build, the user, and the revisions its answer was composed from:
 //!
 //! ```text
-//! "<build>.<rev>"                   a route on one read op
-//! "<build>.<part>.<part>…"          a route composed of several (glance)
+//! "<build>.<user>.<rev>"            a route on one read op
+//! "<build>.<user>.<part>.<part>…"   a route composed of several (glance)
 //! ```
 //!
 //! Each part is percent-encoded so that `"`, `,`, `.`, `%` and `\` never
 //! appear raw: the tag stays one valid `entity-tag`, splits back into its
-//! parts, and survives the comma-separated list of `If-None-Match`. The
-//! build is part of the tag because the component composes the answer: a
-//! new build may answer the same revisions differently, so it must not
-//! confirm an old build's body.
+//! parts, and survives the comma-separated list of `If-None-Match`.
+//!
+//! - **The build** is in the tag because the component composes the
+//!   answer: a new build may answer the same revisions differently, so it
+//!   must not confirm an old build's body.
+//! - **The user** is in the tag because the browser's cache outlives a
+//!   session that merely expired: a revision need not differ between two
+//!   users' views of one organisation, so a `304` must never confirm one
+//!   user's body to another. Answers also carry `Vary: Cookie`.
 //!
 //! A route on one read op passes the revision of a matching
-//! `If-None-Match` to the capability as `ifRev`; when the capability
-//! answers `notModified`, the route answers `304` without building a
-//! body. A composed route compares its tag after the calls (see
+//! `If-None-Match` to the capability as `ifRev`, and keeps the user it
+//! names. When the capability answers `notModified` for that revision and
+//! the checked session is that user, the route answers `304` without
+//! building a body; for another user it reads again without `ifRev`. A
+//! composed route compares its tag after the calls (see
 //! `routes::glance`).
 
 use axum::body::Body;
-use axum::http::header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH};
+use axum::http::header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH, VARY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 
@@ -41,12 +48,14 @@ const IF_NONE_MATCH_MAX: usize = 4096;
 pub struct ETag(String);
 
 impl ETag {
-    /// The tag of an answer made from `parts`, usually revisions. `None`
-    /// stands for a source that gave no revision (one the caller may not
-    /// read, say), and is an empty part.
-    pub fn of(parts: &[Option<&str>]) -> Self {
+    /// The tag of `user`'s answer made from `parts`, usually revisions.
+    /// `None` stands for a source that gave no revision (one the caller
+    /// may not read, say), and is an empty part.
+    pub fn of(user: &str, parts: &[Option<&str>]) -> Self {
         let mut tag = String::from("\"");
         encode_into(&mut tag, BUILD);
+        tag.push('.');
+        encode_into(&mut tag, user);
         for part in parts {
             tag.push('.');
             encode_into(&mut tag, part.unwrap_or_default());
@@ -55,9 +64,9 @@ impl ETag {
         Self(tag)
     }
 
-    /// The tag of a route on one read op.
-    pub fn of_rev(rev: &str) -> Self {
-        Self::of(&[Some(rev)])
+    /// The tag of `user`'s answer of a route on one read op.
+    pub fn of_rev(user: &str, rev: &str) -> Self {
+        Self::of(user, &[Some(rev)])
     }
 
     /// The tag as it is on the wire, quotes included.
@@ -80,23 +89,34 @@ impl ETag {
     }
 }
 
-/// The revision to pass as `ifRev`: the one of the first tag in
-/// `If-None-Match` that this build made for a route on one read op.
-pub fn if_rev(headers: &HeaderMap) -> Option<String> {
+/// What a browser's `If-None-Match` claims for a route on one read op:
+/// the user it cached the answer for, and the revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cached {
+    pub user: String,
+    /// Passed to the capability as `ifRev`.
+    pub rev: String,
+}
+
+/// The first tag in `If-None-Match` that this build made for a route on
+/// one read op.
+pub fn cached(headers: &HeaderMap) -> Option<Cached> {
     candidates(headers).find_map(|opaque| {
         let mut parts = opaque.split('.').map(decode);
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(Some(build)), Some(Some(rev)), None) if build == BUILD && !rev.is_empty() => {
-                Some(rev)
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(Some(build)), Some(Some(user)), Some(Some(rev)), None)
+                if build == BUILD && !user.is_empty() && !rev.is_empty() =>
+            {
+                Some(Cached { user, rev })
             }
             _ => None,
         }
     })
 }
 
-/// Sets `ETag` and the private, revalidating `Cache-Control` on an
-/// answer. A tag the header cannot carry is left out, and so is the
-/// caching: the frame then sets `no-store`.
+/// Sets `ETag`, the private, revalidating `Cache-Control` and `Vary:
+/// Cookie` on an answer. A tag the header cannot carry is left out, and
+/// so is the caching: the frame then sets `no-store`.
 pub fn tag(response: &mut Response, etag: &ETag) {
     if let Ok(value) = HeaderValue::from_str(etag.as_str()) {
         let headers = response.headers_mut();
@@ -105,6 +125,7 @@ pub fn tag(response: &mut Response, etag: &ETag) {
             CACHE_CONTROL,
             HeaderValue::from_static(CACHE_REVALIDATE_PRIVATE),
         );
+        headers.insert(VARY, HeaderValue::from_static("cookie"));
     }
 }
 
@@ -206,34 +227,39 @@ mod tests {
             "\\",
             "~!",
         ] {
-            let etag = ETag::of_rev(rev);
+            let etag = ETag::of_rev("u.1", rev);
             assert!(HeaderValue::from_str(etag.as_str()).is_ok(), "{rev}");
             assert_eq!(etag.as_str().matches('"').count(), 2, "{rev}");
             assert!(!etag.as_str().contains(','), "{rev}");
-            assert_eq!(if_rev(&asking(&[etag.as_str()])).as_deref(), Some(rev));
+            let cached = cached(&asking(&[etag.as_str()])).unwrap();
+            assert_eq!((cached.user.as_str(), cached.rev.as_str()), ("u.1", rev));
             assert!(etag.matches(&asking(&[etag.as_str()])));
         }
     }
 
     #[test]
-    fn a_tag_names_the_build() {
-        assert_eq!(ETag::of_rev("41").as_str(), format!("\"{BUILD}.41\""));
+    fn a_tag_names_the_build_and_the_user() {
+        assert_eq!(
+            ETag::of_rev("u", "41").as_str(),
+            format!("\"{BUILD}.u.41\"")
+        );
+        assert_ne!(ETag::of_rev("u", "41"), ETag::of_rev("v", "41"));
         // Another build's tag, or one of several parts, is no ifRev.
-        assert_eq!(if_rev(&asking(&["\"other-build.41\""])), None);
-        let composed = ETag::of(&[Some("1"), None, Some("3")]);
-        assert_eq!(composed.as_str(), format!("\"{BUILD}.1..3\""));
-        assert_eq!(if_rev(&asking(&[composed.as_str()])), None);
+        assert_eq!(cached(&asking(&["\"other-build.u.41\""])), None);
+        let composed = ETag::of("u", &[Some("1"), None, Some("3")]);
+        assert_eq!(composed.as_str(), format!("\"{BUILD}.u.1..3\""));
+        assert_eq!(cached(&asking(&[composed.as_str()])), None);
         assert!(composed.matches(&asking(&[composed.as_str()])));
     }
 
     #[test]
     fn if_none_match_is_a_list_of_weak_or_strong_tags() {
-        let etag = ETag::of_rev("7");
+        let etag = ETag::of_rev("u", "7");
         let list = format!("\"nope\", W/{}, *", etag.as_str());
         assert!(etag.matches(&asking(&[&list])));
-        assert_eq!(if_rev(&asking(&[&list])).as_deref(), Some("7"));
+        assert_eq!(cached(&asking(&[&list])).unwrap().rev, "7");
         assert!(etag.matches(&asking(&["\"x\"", etag.as_str()])));
-        for other in ["*", "", "7", "\"7\"", &format!("\"{BUILD}.8\"")] {
+        for other in ["*", "", "7", "\"7\"", &format!("\"{BUILD}.u.8\"")] {
             assert!(!etag.matches(&asking(&[other])), "{other:?}");
         }
         assert!(!etag.matches(&HeaderMap::new()));
@@ -242,22 +268,24 @@ mod tests {
     #[test]
     fn a_malformed_or_overlong_tag_gives_no_rev() {
         for bad in [
-            format!("\"{BUILD}.\""),
-            format!("\"{BUILD}.%4\""),
-            format!("\"{BUILD}.%41\""),
-            format!("\"{BUILD}.%2e\""),
-            format!("\"{BUILD}.a.b\""),
-            format!("{BUILD}.41"),
+            format!("\"{BUILD}.u.\""),
+            format!("\"{BUILD}..41\""),
+            format!("\"{BUILD}.u.%4\""),
+            format!("\"{BUILD}.u.%41\""),
+            format!("\"{BUILD}.u.%2e\""),
+            format!("\"{BUILD}.u.a.b\""),
+            format!("\"{BUILD}.41\""),
+            format!("{BUILD}.u.41"),
         ] {
-            assert_eq!(if_rev(&asking(&[&bad])), None, "{bad}");
+            assert_eq!(cached(&asking(&[&bad])), None, "{bad}");
         }
-        let long = format!("\"{BUILD}.{}\"", "x".repeat(IF_NONE_MATCH_MAX));
-        assert_eq!(if_rev(&asking(&[&long])), None);
+        let long = format!("\"{BUILD}.u.{}\"", "x".repeat(IF_NONE_MATCH_MAX));
+        assert_eq!(cached(&asking(&[&long])), None);
     }
 
     #[test]
     fn not_modified_has_the_tag_and_no_body() {
-        let etag = ETag::of_rev("41");
+        let etag = ETag::of_rev("u", "41");
         let response = not_modified(&etag);
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(response.headers()[ETAG], etag.as_str());

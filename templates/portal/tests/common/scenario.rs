@@ -233,7 +233,11 @@ impl ScenarioBus {
             let roles: Vec<&str> = roles.iter().map(String::as_str).collect();
             let table = permissions();
             if spec.id() == "identity.session.get" {
-                return Ok(self.session_for(&table, &roles));
+                return Ok(Self::session_for(
+                    &table,
+                    session.unwrap_or_default(),
+                    &roles,
+                ));
             }
             if !allowed(&table, &spec.id(), &roles) {
                 return Ok(serde_json::to_vec(&json!({
@@ -271,11 +275,12 @@ impl ScenarioBus {
         Ok(serde_json::to_vec(reply).unwrap())
     }
 
-    /// The owner's session of `default` with `roles` and their
-    /// permissions.
-    fn session_for(&self, table: &Value, roles: &[&str]) -> Vec<u8> {
+    /// The owner's session of `default` for another user, `u-<handle>`,
+    /// with `roles` and their permissions.
+    fn session_for(table: &Value, handle: &str, roles: &[&str]) -> Vec<u8> {
         let fixture = resolve("default", &wire::IDENTITY_SESSION_GET);
         let mut value = fixture["exchanges"][0]["reply"]["value"].clone();
+        value["user"]["id"] = json!(format!("u-{handle}"));
         value["roles"] = json!(roles);
         value["permissions"] = json!(permissions_for(table, roles));
         serde_json::to_vec(&json!({ "value": value })).unwrap()

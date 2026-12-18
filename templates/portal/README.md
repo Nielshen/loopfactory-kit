@@ -223,22 +223,27 @@ change: `ROUTES_GEN=write cargo test --test routes_read`).
 | Route | Bus calls in scenario `default` | `ETag` |
 |---|---|---|
 | `GET /api/v1/session` | `identity.session.get` | no, `no-store` |
-| `GET /api/v1/glance` | the session, `delivery.projects`, `insight.alerts`, `insight.tasks`, `delivery.deployments` since midnight UTC; one more call per further page of today's deploys (at most 5 pages) | today's date and every revision; `304` on a match |
-| `GET /api/v1/projects` | the session, `delivery.projects` | the `rev`; `ifRev` to the capability |
+| `GET /api/v1/glance` | the session, `delivery.projects`, `insight.alerts`, `insight.tasks`, `delivery.deployments` since midnight UTC; one more call per further page of today's deploys (at most 5 pages) | the user, today's date and every revision; `304` on a match |
+| `GET /api/v1/projects` | the session, `delivery.projects` | the user and the `rev`; `ifRev` to the capability |
 | `GET /api/v1/projects/{id}` | the session, `delivery.project` | the same |
 | `GET /api/v1/projects/{id}/monitoring?env&range` | the session, `insight.monitoring` | the same |
 | `GET /api/v1/projects/{id}/deployments?env&after&limit` | the session, `delivery.deployments` | the same |
 
-- **The session first.** Every route joins `identity.session.get` with its
+- **Inputs, then the session.** A malformed path id or query is `400`
+  before any call. Then every route joins `identity.session.get` with its
   reads. A failed session decides the answer (`401`, or `503`/`504` when
   `identity` is down or slow), so no data leaves without a checked
   session. A session whose `permissions` lack an op the answer needs gets
   `403`, even if the capability answered.
 - **Joined calls** share the 8 s handler budget; a route's calls per
   scenario are pinned by the tests.
-- **`ETag`** is `"<build>.<rev>"`, each part percent-encoded; answers with
-  one are `private, no-cache`. A matching `If-None-Match` becomes the
-  capability's `ifRev`, and its `notModified` a `304` without a body.
+- **`ETag`** is `"<build>.<user>.<rev>"`, each part percent-encoded;
+  answers with one are `private, no-cache` and `Vary: Cookie`. A matching
+  `If-None-Match` becomes the capability's `ifRev`, and its `notModified`
+  a `304` without a body, but only for the user the tag names: a browser
+  keeps its cache when a session merely expires, so another user's
+  request is read again without `ifRev`. `notModified` for a revision not
+  asked for is `502`.
 - **Pages** (`http/page.rs`): `limit` 1 to 100, 50 by default (the
   numbers live in `crates/domain` and are the protocol's too); `after`
   and `nextCursor` are opaque and pass through unchanged.

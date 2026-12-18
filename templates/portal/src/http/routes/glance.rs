@@ -9,8 +9,11 @@
 //! | deploys today and how many failed | `delivery.deployments` since midnight UTC, following `nextCursor` while a page is all of today, at most [`DEPLOY_PAGES`] pages |
 //!
 //! One round of five joined calls, then one call per further page of
-//! today's deploys. The `ETag` is made of today's date and the revision of
-//! every read, so it changes when any source or the day does. No `ifRev`
+//! today's deploys. `insight.tasks` is in the round for every role, since
+//! the roles are known only when the round is back. The `ETag` is made of
+//! the user, today's date and the revision of every read, so it changes
+//! when any source or the day does, and never confirms another user's
+//! body. No `ifRev`
 //! goes to the capabilities: an answer from part of them is no answer, and
 //! asking the others again would add a round trip. A matching
 //! `If-None-Match` still gets `304` without a body.
@@ -53,10 +56,9 @@ pub async fn get<H: Host + Ambient>(
     request: Request<Body>,
 ) -> Response {
     let (parts, _) = request.into_parts();
-    let today = rfc3339_ms(host.now_unix_ms())
-        .get(..10)
-        .unwrap_or_default()
-        .to_owned();
+    let Some(today) = rfc3339_ms(host.now_unix_ms()).get(..10).map(str::to_owned) else {
+        return respond(Err(ApiError::internal().with_cause("clock")));
+    };
     let platform = platform(&host, &parts);
     respond(glance(&platform, &parts, &today).await)
 }
@@ -106,7 +108,7 @@ async fn glance<H: Host + Ambient>(
         tasks.as_ref().map(|(rev, _)| rev.as_str()),
     ];
     tag.extend(deploy_revs.iter().map(|rev| Some(rev.as_str())));
-    let etag = ETag::of(&tag);
+    let etag = ETag::of(&session.user.id, &tag);
     if etag.matches(&parts.headers) {
         return Ok(etag::not_modified(&etag));
     }

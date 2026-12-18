@@ -9,6 +9,7 @@
 //!
 //! Every read route:
 //!
+//! 0. refuses a malformed path id or query with `400`, before any call;
 //! 1. builds the request's [`Platform`] with the caller of
 //!    [`caller`](super::session::caller) (the cookie's handle, `Lf-User-Initiated`) and
 //!    the handler's [`Budget`];

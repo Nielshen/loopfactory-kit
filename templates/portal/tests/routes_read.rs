@@ -233,7 +233,7 @@ fn a_current_etag_goes_to_the_capability_as_if_rev_and_answers_304() {
         let host = ScenarioHost::new("default");
         let first = owner_get(&host, path);
         let etag = first.header("etag").unwrap().to_owned();
-        assert!(etag.starts_with(&format!("\"{BUILD}.")), "{etag}");
+        assert!(etag.starts_with(&format!("\"{BUILD}.u-mara.")), "{etag}");
 
         host.forget();
         let again = send_on(
@@ -264,7 +264,7 @@ fn a_current_etag_goes_to_the_capability_as_if_rev_and_answers_304() {
         } else {
             assert_eq!(reads.len(), 1, "{path}");
             let rev = reads[0].body["ifRev"].as_str().unwrap();
-            assert_eq!(etag, format!("\"{BUILD}.{rev}\""), "{path}");
+            assert_eq!(etag, format!("\"{BUILD}.u-mara.{rev}\""), "{path}");
         }
     }
 }
@@ -272,7 +272,7 @@ fn a_current_etag_goes_to_the_capability_as_if_rev_and_answers_304() {
 #[test]
 fn another_build_s_or_an_old_tag_gets_the_whole_answer() {
     let host = ScenarioHost::new("default");
-    for tag in ["\"old-build.fx-default-projects-1\"", "\"x\"", "*"] {
+    for tag in ["\"old-build.u-mara.fx-default-projects-1\"", "\"x\"", "*"] {
         host.forget();
         let res = send_on(
             &host,
@@ -282,6 +282,65 @@ fn another_build_s_or_an_old_tag_gets_the_whole_answer() {
         let read = &host.calls()[1];
         assert_eq!(read.body.get("ifRev"), None, "{tag}");
     }
+}
+
+/// A browser keeps its cache when a session merely expires; the next
+/// user's request then carries the last user's tag. It gets a whole answer
+/// of its own, never a `304` for the other user's body.
+#[test]
+fn a_304_never_crosses_users() {
+    const OTHER: &str = "fx-matrix-other-0001";
+    for route in READ_ROUTES.iter().filter(|r| r.etag) {
+        let path = path_of(route);
+        let host = ScenarioHost::new("default");
+        host.roles(OTHER, &["entwickler"]);
+        let mine = owner_get(&host, path).header("etag").unwrap().to_owned();
+
+        host.forget();
+        let theirs = send_on(
+            &host,
+            get_as(Some(OTHER), path, &[("if-none-match", &mine)]),
+        );
+        assert_eq!(theirs.status, 200, "{path}: {}", theirs.text());
+        assert!(!theirs.body.is_empty(), "{path}");
+        let tag = theirs.header("etag").unwrap();
+        assert_ne!(tag, mine, "{path}");
+        assert!(tag.contains("u-fx-matrix-other-0001"), "{tag}");
+        assert_eq!(theirs.header("vary"), Some("cookie"), "{path}");
+        if route != &GLANCE {
+            // The capability said notModified for the other user's tag;
+            // the route read again without ifRev.
+            let reads: Vec<_> = host
+                .calls()
+                .into_iter()
+                .filter(|c| c.op() != "identity.session.get")
+                .collect();
+            assert_eq!(reads.len(), 2, "{path}");
+            assert!(reads[0].body.get("ifRev").is_some(), "{path}");
+            assert!(reads[1].body.get("ifRev").is_none(), "{path}");
+        }
+    }
+}
+
+#[test]
+fn not_modified_for_another_revision_breaks_the_protocol() {
+    let host = ScenarioHost::new("default");
+    let etag = owner_get(&host, "/api/v1/projects")
+        .header("etag")
+        .unwrap()
+        .to_owned();
+    host.reply(
+        &DELIVERY_PROJECTS,
+        json!({"rev": "other", "notModified": true}),
+    );
+    let res = send_on(
+        &host,
+        get_as(Some(OWNER), "/api/v1/projects", &[("if-none-match", &etag)]),
+    );
+    assert_error(&res, 502, "unavailable");
+    // And without an ifRev sent at all.
+    let res = owner_get(&host, "/api/v1/projects");
+    assert_error(&res, 502, "unavailable");
 }
 
 #[test]

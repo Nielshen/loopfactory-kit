@@ -1,0 +1,32 @@
+# The protected core of the portal (the console plan, sections 5.6 and 7.3).
+#
+# A copy of the template is not meant to edit these files: `lf-kit update`
+# replaces them whole with the kit's new version, and `lf-kit verify` fails
+# when one differs from the hash `kit.lock` records. The copy may still
+# change them (it owns them), but the change is then visible, and a change
+# to login code is reviewed by a person (rule 6 of curated/README.md).
+#
+# One path per line; a path that ends in `/` is a directory, with every
+# file below it. This file is protected too. It is also the list the
+# template-parity check compares (task K24).
+
+# Session and security middleware
+src/http/session.rs
+src/http/security.rs
+src/http/csrf.rs
+
+# The capability clients and the component's only host seam
+src/platform/
+src/host.rs
+
+# The kit traits and their fakes, the same in every component template
+src/kit/
+
+# The fetch client, the cache and the poller
+web/src/api/client.ts
+web/src/api/cache.ts
+web/src/api/pulse.ts
+
+# The lint and dependency gates
+clippy.toml
+deny.toml

@@ -1,0 +1,6 @@
+{
+  "template": "demo",
+  "version": "0.1.0",
+  "description": "Already applied by the copy at 0.1.0: must not run again.",
+  "replacements": [{ "in": ["src/"], "from": "one", "to": "uno" }]
+}

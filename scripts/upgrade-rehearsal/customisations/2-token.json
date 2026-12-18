@@ -1,0 +1,9 @@
+{
+  "description": "A token override: the customer's primary colour and radius, after the kit's tokens.",
+  "edits": [
+    {
+      "file": "web/src/index.css",
+      "append": "\n/* Acme Werke: the customer's colour and radius. */\n:root {\n  --primary: oklch(0.55 0.18 30);\n  --radius: 0.25rem;\n}\n"
+    }
+  ]
+}

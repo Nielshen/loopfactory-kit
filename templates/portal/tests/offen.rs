@@ -13,8 +13,8 @@ use common::scenario::{FIXTURE_NOW_MS, OWNER, ScenarioHost, get_as, owner_get, s
 use portal::chat::offen::MENTIONS_MAX;
 use portal::chat::{Act, BUCKET, Mention, OffenStore, PulseRecord};
 use portal::http::routes::offen::{OFFEN, OFFEN_ACTION, OFFEN_ROUTES, OFFEN_UNDO};
-use portal::kit::KitError;
 use portal::kit::fake::{KvOp, block_on};
+use portal::kit::{Host, KitError, Kv};
 use portal::platform::wire::{INSIGHT_ALERTS, INSIGHT_TASKS};
 use portal_api::{Actor, ActorKind, OffenActionAccepted, OffenPage};
 use portal_domain::ball::{Kind, Verb, item_id};
@@ -425,6 +425,14 @@ fn the_degraded_insight_scenario_answers_no_items_at_all() {
 }
 
 #[test]
+fn a_time_that_is_not_rfc_3339_breaks_the_protocol() {
+    let host = ScenarioHost::new("default");
+    alerts(&host, &[alert("x", "R", "shop", "bad", "yesterday")]);
+    assert_error(&owner_get(&host, "/api/v1/offen"), 502, "unavailable");
+    assert_eq!(kv_writes(&host), 0);
+}
+
+#[test]
 fn a_source_that_answers_empty_closes_its_items() {
     let host = ScenarioHost::new("default");
     alerts(&host, &[]);
@@ -487,6 +495,33 @@ fn mentions_are_mine_or_with_others_until_their_holder_settles_them() {
     accepted(&post(&host, &mine, "k-2", "done"));
     host.advance(TASK_RECHECK_MS * 30);
     assert_eq!(ids(&offen(&host)), [task(), theirs]);
+}
+
+#[test]
+fn a_retry_settles_a_mention_its_first_request_did_not_reach() {
+    let host = ScenarioHost::new("default");
+    host.roles(JONAS, &["entwickler"]);
+    let jonas = format!("u-{JONAS}");
+    record(&host, mention(&jonas, "m-1"));
+    let theirs = item_id(Kind::Mention, &["c-shop", "m-1", &jonas]);
+    let key = format!("mentions.{ORG}");
+    let unsettled = host.kit().kv_value(BUCKET, &key).unwrap();
+    let body = json!({ "action": "done" });
+    let first = accepted(&post_as(&host, JONAS, &theirs, Some("j-1"), &body));
+    // The first request died after the ledger's write: the mention is
+    // not settled, and Mara still sees it with Jonas.
+    block_on(host.kv(BUCKET).put(&key, unsettled)).unwrap();
+    assert!(ids(&offen(&host)).contains(&theirs));
+    let rev = offen_rev(&host);
+    assert_eq!(
+        accepted(&post_as(&host, JONAS, &theirs, Some("j-1"), &body)),
+        first
+    );
+    assert!(
+        !ids(&offen(&host)).contains(&theirs),
+        "the retry settled it"
+    );
+    assert!(offen_rev(&host) > rev);
 }
 
 #[test]

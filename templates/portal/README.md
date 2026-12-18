@@ -25,7 +25,7 @@ capabilities it calls are in `src/platform/`.
 | `src/log.rs` | the one log function: a JSON line per request |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
 | `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
-| `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc). The routes come in K5c |
+| `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc); and the Offen store (`offen.rs`): each user's actions under `offen.<org>.<user>`, the organisation's mentions under `mentions.<org>`, and the Offen revision in the pulse record. The chat routes come in K5c |
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Stream`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
 | `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |

@@ -6,9 +6,11 @@
 //! | `offen.<org>.<user>` | `{ "v": 1, "next": 7, "actions": [ { "id": "a6", "key": "<Idempotency-Key>", "item": "alert-…", "action": "done", "choice"?: "ja", "atMs": …, "sinceMs": …, "undone": false } ] }`: the user's [`Ledger`], the newest 500 actions |
 //! | `mentions.<org>` | `{ "v": 1, "items": [ { "channel", "message", "holder", "from", "title", "atMs", "projects", "settled"?: "a6" } ] }`: at most [`MENTIONS_MAX`] mentions, the oldest settled ones leaving first; `settled` is the holder's action that settled it, so that others see it leave "Bei anderen" |
 //!
-//! Every write is a compare-and-set ([`ChatStore`]'s), and every write
-//! that changes something raises `offen` in the organisation's pulse
-//! record, so that every tab refetches Offen.
+//! Every write is a compare-and-set ([`ChatStore`]'s), and every action,
+//! Rückgängig and new mention raises `offen` in the organisation's pulse
+//! record, so that every tab refetches Offen. A replayed action or a
+//! repeated Rückgängig raises it again: that costs a refetch, and repairs
+//! a raise its first request did not reach.
 //!
 //! **An action** ([`OffenStore::act`]) is one action per
 //! `Idempotency-Key` of the user: a key that took an action answers that

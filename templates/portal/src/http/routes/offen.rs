@@ -19,12 +19,13 @@
 //!
 //! **An action** needs `console.offen.act` and an `Idempotency-Key` (1 to
 //! 128 of `A-Z a-z 0-9 . _ : -`). A key the user used for the same action
-//! answers that action again, without reading the source (`200`, the same
+//! answers that action again, whatever the source answers (`200`, the same
 //! `actionId`); for another item or verb it is `409`. Otherwise the item
 //! must be open and the user's (`404`, `403`), and offer the action
 //! (`400`). Done is not resolved: it hides the item for the user, and the
 //! item returns as `reopened` when its source fires again, or still fires
-//! after its re-check. **Rückgängig** answers the action it took back,
+//! after its re-check. Two requests with different keys on one open item
+//! may both take an action; the later one is the mark. **Rückgängig** answers the action it took back,
 //! also when it was taken back before; an action the user does not have
 //! on the item is `404`.
 //!
@@ -186,6 +187,7 @@ async fn list_page<H: Host + Ambient>(host: &Arc<H>, parts: &Parts) -> Result<Re
         tasks: source(&session, &INSIGHT_TASKS, tasks)?,
         mentions: Vec::new(),
     };
+    sources.check_times()?;
     let store = OffenStore::new(&**host);
     let (org, user) = (session.organisation.id.as_str(), session.user.id.as_str());
     let (ledger, mentions) = join(store.ledger(org, user), mentions_of(&store, &session)).await;
@@ -222,7 +224,7 @@ async fn take<H: Host + Ambient>(
     let store = OffenStore::new(&**host).with_backoff(Jittered(&**host));
     let ledger = store.ledger(org, user).await.map_err(|e| store_error(&e))?;
     if let Some(earlier) = ledger.by_key(&key) {
-        return replay(earlier, id, &verb);
+        return replay(&store, (org, user), earlier, id, &verb).await;
     }
     let sources = Sources::of(read, &session, &store).await?;
     let now = host.now_unix_ms();
@@ -365,7 +367,27 @@ impl Sources {
                     .map_err(|e| store_error(&e))?;
             }
         }
+        sources.check_times()?;
         Ok(sources)
+    }
+
+    /// A time the projection cannot read breaks the protocol: an alert's
+    /// `since` or a task's `due` that is not RFC 3339 fails the request
+    /// as a malformed reply, never becomes 1970.
+    fn check_times(&self) -> Result<(), ApiError> {
+        let malformed = |op: &OpSpec, what: &str| {
+            failed(
+                op,
+                &PlatformError::Malformed(format!("{what} is not RFC 3339")),
+            )
+        };
+        if self.alerts().iter().any(|a| unix_ms(&a.since).is_none()) {
+            return Err(malformed(&INSIGHT_ALERTS, "since"));
+        }
+        if self.tasks().iter().any(|t| unix_ms(&t.due).is_none()) {
+            return Err(malformed(&INSIGHT_TASKS, "due"));
+        }
+        Ok(())
     }
 
     fn alerts(&self) -> &[insight::Alert] {
@@ -511,6 +533,7 @@ fn alert_fact(alert: &insight::Alert) -> AlertFact {
             insight::AlertState::Resolved => AlertState::Resolved,
         },
         project: alert.project.clone(),
+        // Checked by `Sources::check_times`.
         since_ms: unix_ms(&alert.since).unwrap_or(0),
         silenced: alert.silenced,
     }
@@ -520,6 +543,7 @@ fn task_fact(task: &insight::Task) -> TaskFact {
     TaskFact {
         id: task.id.clone(),
         overdue: task.kind == TaskKind::SecretRotationOverdue,
+        // Checked by `Sources::check_times`.
         due_ms: unix_ms(&task.due).unwrap_or(0),
         project: task.project.clone(),
     }
@@ -615,11 +639,35 @@ fn verb(request: &OffenActionRequest) -> Verb {
 
 /// The answer to a key used before: that action, or `409` when it was
 /// another.
-fn replay(earlier: &Action, id: &str, verb: &Verb) -> Result<Response, ApiError> {
-    if earlier.item == id && earlier.verb == *verb {
-        Ok(answer(&accepted(&earlier.id, id), None))
-    } else {
-        Err(key_reused())
+///
+/// A matching replay goes through [`OffenStore::act`] once more, which
+/// answers it as replayed and repeats the writes after the ledger's (the
+/// mention's `settled`, the pulse), in case the first request died between
+/// them.
+async fn replay<H: Host, B: crate::chat::Backoff>(
+    store: &OffenStore<H, B>,
+    (org, user): (&str, &str),
+    earlier: &Action,
+    id: &str,
+    verb: &Verb,
+) -> Result<Response, ApiError> {
+    if earlier.item != id || earlier.verb != *verb {
+        return Err(key_reused());
+    }
+    let act = Act {
+        key: earlier.key.clone(),
+        item: earlier.item.clone(),
+        verb: earlier.verb.clone(),
+        at_ms: earlier.at_ms,
+        since_ms: earlier.since_ms,
+    };
+    match store
+        .act(org, user, &act)
+        .await
+        .map_err(|e| store_error(&e))?
+    {
+        Taken::New(action) | Taken::Replayed(action) => Ok(answer(&accepted(&action, id), None)),
+        Taken::KeyReused => Err(key_reused()),
     }
 }
 

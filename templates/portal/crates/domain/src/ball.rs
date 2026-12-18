@@ -533,18 +533,18 @@ fn number(id: &str) -> Option<u64> {
 impl Ledger {
     /// The ledger of stored parts: `next` is the number of the next action
     /// id, raised past every id it holds, so that no id is given twice.
-    pub fn from_parts(next: u64, mut actions: Vec<Action>) -> Self {
-        let skip = actions.len().saturating_sub(LEDGER_MAX);
-        actions.drain(..skip);
+    pub fn from_parts(next: u64, actions: Vec<Action>) -> Self {
         let past = actions
             .iter()
             .filter_map(|action| number(&action.id))
             .max()
             .map_or(0, |n| n.saturating_add(1));
-        Self {
+        let mut ledger = Self {
             next: next.max(past),
             actions,
-        }
+        };
+        ledger.trim();
+        ledger
     }
 
     /// The number of the next action id.
@@ -600,9 +600,23 @@ impl Ledger {
             since_ms,
             undone: false,
         });
-        let skip = self.actions.len().saturating_sub(LEDGER_MAX);
-        self.actions.drain(..skip);
+        self.trim();
         Taken::New(id)
+    }
+
+    /// Drops actions down to [`LEDGER_MAX`]: first the oldest that are no
+    /// item's mark (taken back, or followed by a newer action on their
+    /// item), then the oldest of all.
+    fn trim(&mut self) {
+        while self.actions.len() > LEDGER_MAX {
+            let spare = self.actions.iter().enumerate().position(|(at, action)| {
+                action.undone
+                    || self.actions.get(at + 1..).is_some_and(|later| {
+                        later.iter().any(|l| l.item == action.item && !l.undone)
+                    })
+            });
+            self.actions.remove(spare.unwrap_or(0));
+        }
     }
 
     /// Takes back the action `id` on `item`.
@@ -767,6 +781,27 @@ mod tests {
         for bad in ["", "x.1.a", "m..a", "m.1.", "m.-1.a", "m.1"] {
             assert_eq!(Position::decode(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn trimming_keeps_the_marks_longest() {
+        let mut ledger = Ledger::default();
+        ledger.take("keep", "kept", Verb::Ignore, 0, 0);
+        for i in 0..LEDGER_MAX {
+            ledger.take(&format!("k{i}"), "busy", Verb::Done, 1, 0);
+        }
+        assert_eq!(ledger.actions().len(), LEDGER_MAX);
+        assert!(ledger.mark("kept").is_some(), "the only mark of its item");
+        assert_eq!(ledger.latest("busy").map(|a| a.key.as_str()), Some("k499"));
+        let mut marks = Ledger::default();
+        for i in 0..=LEDGER_MAX {
+            marks.take(&format!("k{i}"), &format!("i{i}"), Verb::Done, 1, 0);
+        }
+        assert!(
+            marks.mark("i0").is_none(),
+            "with only marks, the oldest goes"
+        );
+        assert!(marks.mark("i1").is_some());
     }
 
     #[test]

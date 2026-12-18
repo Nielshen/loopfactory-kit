@@ -93,7 +93,13 @@ so no body can change an object's prototype when a consumer merges it. A reply i
 - **Unknown reply fields are ignored,** at every level, so the platform can
   add a field within v1.
 - **Paged ops** take `after` (an opaque cursor) and `limit` (50 by default,
-  100 at most) and answer `nextCursor`, absent on the last page.
+  100 at most) and answer `nextCursor`, absent on the last page. One
+  exception, in the component's own API: a chat page read with `after`
+  (and the newest page) always carries `nextCursor`, the sequence of the
+  newest message it includes, so that a client moves its cursor and read
+  mark past a message it drops as unknown (`MessagePage` in the portal's
+  `crates/api/src/chat.rs`). This is additive under the tolerant-reader
+  rule: an older client reads the field as it did.
 - **Times** are RFC 3339 in UTC. **Ids, revisions and cursors** are
   strings. **No integer** is larger than 2^32 - 1. **Optional fields** are
   absent, never `null`; `null` appears only as a gap in a panel's

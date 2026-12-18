@@ -6,6 +6,9 @@
 | `guards.ts` | a decoder per answer of `/api/v1`, and `decode()` |
 | `routes.ts` | the route map: method, path, decoder, query and body type per route; hand-written until K22 generates it, held to `routes.snapshot.json` by `routes.test.ts` |
 | `errors.ts` | the error codes the client reports; their sentences are in `text/de.ts` |
+| `cache.ts` | the resource cache: keys, stale-while-revalidate, dedupe, optimistic patches, structural sharing (see its header) |
+| `pulse.ts` | the pulse poller, which invalidates what changed, and the helpers screens read off it |
+| `use-resource.ts` | `useResource(key, loader)` and `usePulse(poller)`, the only way a screen reads data |
 | `gen/` | generated from `crates/api`; never edited |
 
 ## The rule for values: a new enum value is additive in v1
@@ -33,6 +36,40 @@ once before decoding); a missing required field; a wrong type; `null`
 where the type has none; a count that is not a whole number from 0 to
 2^32 - 1. An interval under 1 s (`pollMs`, the poll hints) is raised to
 1 s and noted.
+
+## The cache and the pulse
+
+- The cache is cleared on `session-expired` (`connect(cache, client)`), on
+  logout (`logout(client, cache)`), and when a `session` answer names
+  another user than the last one; that last case reloads what the screens
+  watch at once. A clear also drops the last pulse, its cursor and `ETag`,
+  and cancels the pulse in flight.
+- After a clear, the first pulse that succeeds (a sign-in again, in this
+  tab or another) invalidates every resource, so the screens the clear
+  left `loading` load again (`pulse.test.ts`, "a 401, a sign-in
+  elsewhere").
+- A screen never polls. The pulse invalidates `offen` on `offen.rev`,
+  `glance` on `revs.glance`, `projects` and every path below it on
+  `revs.projects`, and `chat/channels` when a channel's entry changed. The
+  open channel reads `messages?after=` itself when its `lastSeq` moved.
+- The Offen badge: `pulse.offen` also counts items this build drops from
+  the list as unknown. Show `offenBadge(pulse.offen, offenSnapshot)`: the
+  decoded list's counts while that list is complete and `ready`, else the
+  pulse's.
+- The read mark, settled in the protocol: a chat page read with `after`
+  (or the newest page) always carries `nextCursor`, the sequence of the
+  newest message the component included (`MessagePage` in
+  `crates/api/src/chat.rs`, held by `crates/api/tests/fixtures.rs`). So
+  `PUT …/read` takes `readMark(page)`, never the last message shown, which
+  may come before a dropped one (`pulse.test.ts`, "the protocol's
+  nextCursor").
+- `useResource`'s `stale` means the value is behind the server and nothing
+  is reloading it, or the last reload failed (`error` says why). A reload
+  after an invalidation is quiet: the state stays `ready`.
+- A write that got no answer (status 0) is rolled back and its resource
+  reloaded, since the component may have applied it.
+- A loader's value becomes the cache's: structural sharing never changes
+  it, but the loader must not either.
 
 ## Casts
 

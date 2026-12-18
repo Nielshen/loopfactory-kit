@@ -6,7 +6,11 @@
 //! protocol's do). The portal neither reads nor makes a cursor: it passes
 //! the browser's `after` to the capability unchanged, and the capability's
 //! `nextCursor` back to the browser unchanged, once it is a cursor the
-//! API takes back. An absent `nextCursor` is the last page.
+//! API takes back. An absent `nextCursor` is the last page, with one
+//! exception: a chat page read with `after`, or the newest one, always
+//! carries the sequence of its newest message, even when it is the last
+//! page (`portal_api::MessagePage`), so that a client can move past a
+//! message it drops as unknown.
 
 use std::collections::BTreeMap;
 

@@ -113,9 +113,13 @@ async function updateIn(request: Parameters<typeof updateCopy>[0]): Promise<Upda
     const ok = matching.length > 0 && (named.length === 0 || named.some((path) => matching.includes(path)));
     return ok ? matching : undefined;
   };
-  const oneMatch = fits('one-pass');
-  const style: RenameStyle = oneMatch === undefined && fits('two-pass') !== undefined ? 'two-pass' : 'one-pass';
-  const matching = oneMatch ?? fits('two-pass');
+  // The style that rebuilds more of the locked files; a tie is the harness's rule now. For a
+  // hyphen-free app name the two differ only in a word that holds the name (`portals`).
+  const onePass = fits('one-pass');
+  const twoPass = fits('two-pass');
+  const style: RenameStyle =
+    twoPass !== undefined && (onePass === undefined || twoPass.length > onePass.length) ? 'two-pass' : 'one-pass';
+  const matching = style === 'two-pass' ? twoPass : onePass;
   if (matching === undefined)
     return `the template at ${lock.commit} with the app name ${app} gives none of the files ${LOCK_FILE} lists; is the app name right (--app)?`;
   if (style === 'two-pass') notes.push(`the copy was renamed as the harness's new-app renames (two passes); the update renames the same way`);

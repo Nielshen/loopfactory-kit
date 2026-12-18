@@ -205,29 +205,53 @@ export function sha256(data: string | Uint8Array): string {
 }
 
 /**
- * How a copy was renamed: `one-pass`, or `two-pass` as the harness's
- * `new-app` (loopfactory-agents `src/kit-template.ts`, `renamed`) does
- * today, which renames a template name without a hyphen twice (`portal`
- * to `acme-portal` gives `acme-acme_portal`). `lf-kit update` rebuilds its
- * merge base the way the copy was made.
+ * How a copy was renamed. `one-pass` is the rule the harness's `new-app`
+ * renames by since loopfactory-agents a2ed56a (`src/kit-lock.ts`,
+ * `renamed`). `two-pass` is how `new-app` renamed before: the kebab name
+ * first, then the snake name again, so a template name without a hyphen
+ * was renamed twice (`portal` to `acme-portal` gave `acme-acme_portal`).
+ * `lf-kit update` rebuilds its merge base the way the copy was made.
  */
 export type RenameStyle = 'one-pass' | 'two-pass';
 
 /**
- * `text` with the template's app name replaced by the copy's, in its
- * kebab and snake forms, as the harness's `new-app` renames a copy. One
- * pass, so a name that contains the template's (`portal` to
- * `acme-portal`) is not renamed twice; `two-pass` is the harness's way.
+ * `text` with the template's app name `from` replaced by the copy's `app`.
+ *
+ * `one-pass` reads each occurrence once, so a replacement that holds the
+ * template's name (`portal` to `acme-portal` or `portal-admin`) is never
+ * renamed again:
+ *
+ * - An occurrence counts only when no letter or digit touches it on
+ *   either side. `portal-api`, `portal_domain` and `portal.example.com`
+ *   are renamed; `portals`, `myportal` and `Portal` are not.
+ * - A hyphenated name has two forms: the kebab one (`wasm-app`) takes the
+ *   app's kebab name, the snake one (`wasm_app`) its snake name.
+ * - A name without a hyphen has one form. It takes the app's snake name
+ *   in a Rust identifier or path (an `_` touching it, or `::` before or
+ *   after it) and before `.wasm`, and the kebab name everywhere else.
+ *   Known gap, as in the harness: a bare Rust use (`mod portal;`,
+ *   `let portal`) gets the kebab name, which does not compile.
  */
 export function renamed(text: string, from: string, app: string, style: RenameStyle = 'one-pass'): string {
   if (from === app) return text;
-  const snake = from.replaceAll('-', '_');
-  if (style === 'two-pass') return text.replaceAll(from, app).replaceAll(snake, app.replaceAll('-', '_'));
-  // A name without a hyphen has one form; the kebab one wins, as the harness's first pass.
-  const forms = new Map([
-    [snake, app.replaceAll('-', '_')],
-    [from, app],
-  ]);
-  const pattern = new RegExp([...forms.keys()].map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|'), 'gu');
-  return text.replace(pattern, (match) => forms.get(match) ?? match);
+  const fromSnake = from.replaceAll('-', '_');
+  const appSnake = app.replaceAll('-', '_');
+  if (style === 'two-pass') return text.replaceAll(from, app).replaceAll(fromSnake, appSnake);
+  const forms = from === fromSnake ? [from] : [from, fromSnake];
+  const occurrence = new RegExp(`(?<![\\p{L}\\p{N}])(?:${forms.map(literal).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
+  return text.replace(occurrence, (found: string, at: number) => {
+    if (from !== fromSnake) return found === from ? app : appSnake;
+    return inRustPathOrWasm(text, at, at + found.length) ? appSnake : app;
+  });
+}
+
+/** Whether the hyphen-free name at `start`..`end` of `text` is part of a snake identifier, a Rust path or a `.wasm` file name. */
+function inRustPathOrWasm(text: string, start: number, end: number): boolean {
+  if (text.endsWith('_', start) || text.endsWith('::', start)) return true;
+  if (text.startsWith('_', end) || text.startsWith('::', end)) return true;
+  return /^\.wasm(?![\p{L}\p{N}])/u.test(text.slice(end, end + 6));
+}
+
+function literal(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }

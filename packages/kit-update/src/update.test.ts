@@ -160,6 +160,51 @@ test("a copy the harness renamed in two passes is updated the same way", async (
   expect(await read(dir, 'README.md')).toBe('# acme-acme_demo\n\nThe acme-acme_demo app, made ours.\n\nVersion two of the kit.\n');
 });
 
+test("a copy new-app renamed by the shared rule merges its Rust paths under the snake name", async () => {
+  // A hyphen-free template name in a Rust path takes the snake name, so the merge base compiles.
+  const withRust = (snapshot: typeof kit.base, text: string) => ({
+    ...snapshot,
+    files: new Map([...snapshot.files, ['src/lib.rs', { text, executable: false }]]),
+  });
+  const rust = (version: string) => `use demo_core::Seq;\nuse crate::demo;\n\nfn main() {}\n\n// demo, version ${version}\n`;
+  const base = withRust(kit.base, rust('one'));
+  const next = withRust(kit.update, rust('two'));
+  const parent = await mkdtemp(join(tmpdir(), 'lf-kit-test-copy-'));
+  cleanups.push(() => rm(parent, { recursive: true, force: true }));
+  const dir = join(parent, 'copy');
+  await createCopy({ dir, snapshot: base, app: 'acme-demo' });
+  expect(await read(dir, 'src/lib.rs')).toBe(
+    'use acme_demo_core::Seq;\nuse crate::acme_demo;\n\nfn main() {}\n\n// acme-demo, version one\n',
+  );
+  await writeFile(join(dir, 'src/lib.rs'), (await read(dir, 'src/lib.rs')).replace('use crate', 'pub use crate'));
+  const result = await updateCopy({ dir, base, next, env: process.env });
+  if (typeof result === 'string') throw new Error(result);
+  expect(result.conflicts).toEqual([]);
+  expect(result.notes.filter((note) => note.includes('two passes') || note.includes('differ'))).toEqual([]);
+  expect(await read(dir, 'src/lib.rs')).toBe(
+    'use acme_demo_core::Seq;\npub use crate::acme_demo;\n\nfn main() {}\n\n// acme-demo, version two\n',
+  );
+  expect(await read(dir, 'settings.txt')).toBe('colour = green\nsize = 10\nname = acme-demo\n');
+});
+
+test('a two-pass copy is told apart by the file where the two styles differ', async () => {
+  // Renamed to `acme`, the styles differ only in a word that holds the name: two passes made `acmes`.
+  const withWords = (snapshot: typeof kit.base, text: string) => ({
+    ...snapshot,
+    files: new Map([...snapshot.files, ['src/words.txt', { text, executable: false }]]),
+  });
+  const base = withWords(kit.base, 'demos of demo\n');
+  const next = withWords(kit.update, 'demos of demo, version two\n');
+  const parent = await mkdtemp(join(tmpdir(), 'lf-kit-test-copy-'));
+  cleanups.push(() => rm(parent, { recursive: true, force: true }));
+  const dir = join(parent, 'copy');
+  await createCopy({ dir, snapshot: base, app: 'acme', style: 'two-pass' });
+  const result = await updateCopy({ dir, base, next, env: process.env });
+  if (typeof result === 'string') throw new Error(result);
+  expect(result.notes).toContain("the copy was renamed as the harness's new-app renames (two passes); the update renames the same way");
+  expect(await read(dir, 'src/words.txt')).toBe('acmes of acme, version two\n');
+});
+
 test("the copy's own executable bit stays when the kit did not change the file's mode", async () => {
   const dir = await copy();
   await writeFile(join(dir, 'README.md'), '# demo\n\nThe demo app, made ours.\n\nVersion one of the kit.\n');

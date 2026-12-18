@@ -144,7 +144,7 @@ function Uploads({ uploader, rows }: { uploader: Uploader; rows: readonly Upload
                   {row.name}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">{formatBytes(row.size)}</span>
-                <Badge tone={TONE[row.state]}>{t(`files.state.${row.state}`, number(Math.round(row.progress * 100)))}</Badge>
+                <Badge tone={TONE[row.state]}>{row.state === 'uploading' ? t('files.uploadingState', number(Math.round(row.progress * 100))) : t(`files.state.${row.state}`)}</Badge>
                 {running && row.state !== 'verifying' && (
                   <Button size="sm" variant="ghost" aria-label={t('files.cancelFor', row.name)} onClick={() => uploader.cancel(row.id)}>
                     {t('files.cancel')}

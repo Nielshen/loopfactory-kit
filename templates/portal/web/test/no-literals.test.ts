@@ -8,6 +8,10 @@
  * technical ones below, and a string or template that a child or such an
  * attribute renders directly, also through `?:`, `&&`, `||`, `??` and `+`.
  * A call ends the search: `t('states.retry')` is how a text gets in.
+ *
+ * Only JSX is checked. Texts that reach a screen from a `.ts` module
+ * (`navigation.ts`, `lib/keys.ts`, `lib/roles.ts`, `lib/uploads.ts`,
+ * `lib/draft.ts`) are not in the catalogue yet and pass unseen.
  */
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';

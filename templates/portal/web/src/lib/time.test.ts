@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { money, number } from './format';
-import { ago, at, day, endsIn, since } from './time';
+import { ago, at, clock, day, endsIn, full, minutesUntil, since, UNKNOWN } from './time';
 
 const NOW = new Date(2026, 11, 18, 14, 30).getTime();
 const before = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -21,6 +21,14 @@ describe('relative times, through Intl', () => {
   test('when something ends', () => {
     expect(endsIn(after(45), NOW)).toBe('endet in 45 Min.');
     expect(endsIn(after(5 * 60), NOW)).toBe('endet in 5 Std.');
+    expect(endsIn(before(1), NOW)).toBe('abgelaufen');
+  });
+
+  test('a timestamp that does not parse shows a dash instead of throwing', () => {
+    for (const bad of ['', 'gestern', '2026-13-45T99:00:00Z']) {
+      expect([ago(bad, NOW), endsIn(bad, NOW), at(bad, NOW), since(bad, NOW), clock(bad), day(bad), full(bad)]).toEqual(Array(7).fill(UNKNOWN));
+      expect(minutesUntil(bad, NOW)).toBe(0);
+    }
   });
 });
 

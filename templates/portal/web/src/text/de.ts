@@ -131,6 +131,7 @@ export const de = {
   time: {
     justNow: 'gerade eben',
     ends: (inTime: string) => `endet ${inTime}`,
+    ended: 'abgelaufen',
   },
   chat: {
     item: {

@@ -9,9 +9,10 @@
  *
  * The texts of the lazily loaded chunks (Dateien, the palette, the
  * shortcut help, the Monitoring tab) are a catalogue of their own,
- * `text/later.ts`, reached through `tl` from `text/lazy.ts`: they load with
- * their chunk and add nothing to the first page. Import `tl` only from
- * such a chunk; `no-literals.test.ts` holds the list.
+ * `text/de-lazy.ts`, read through the `t` of `text/lazy.ts`, which knows
+ * both catalogues: they load with their chunk and add nothing to the
+ * first page. Import `text/lazy` only from such a chunk;
+ * `no-literals.test.ts` holds the list.
  */
 import { de } from './de';
 

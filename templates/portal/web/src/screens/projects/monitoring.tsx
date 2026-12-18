@@ -8,9 +8,9 @@
  * Loaded on its own (`project.tsx` imports it with `import()`), with the
  * panels' code, so the console's first chunk stays small.
  */
-import type { Alert, AlertSeverity, Deployment, Monitoring, MonitoringRange, Project } from '@/api/gen';
+import type { Alert, AlertSeverity, Deployment, Monitoring, MonitoringRange, PanelName, Project } from '@/api/gen';
 import { envAnchor, HealthMark } from '@/components/env-tile';
-import { formatTime, PANEL_TITLE, panelAnchor, PanelFigure } from '@/components/panel';
+import { PANEL_TITLE, panelAnchor, PanelFigure } from '@/components/panel';
 import { Segmented } from '@/components/segmented';
 import { Degraded } from '@/components/state/degraded';
 import { Empty } from '@/components/state/empty';
@@ -20,6 +20,7 @@ import { Loading } from '@/components/state/skeleton';
 import { Stale } from '@/components/state/stale';
 import { Badge } from '@/components/ui/badge';
 import { byEnv } from '@/lib/stages';
+import { since } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useDeployments, useMonitoring, useRetry } from '@/resources';
 import { href, navigate, usePlace } from '@/router';
@@ -46,14 +47,26 @@ export function viewOf(project: Project, query: URLSearchParams): { env: string;
 
 /**
  * The deploy before an alert: the newest one to its environment at or
- * before the time it fired, else the newest one to that environment.
- * `deployments` is newest first.
+ * before the time it fired. None when the page has no such deploy (the
+ * row then links to the environment's tile). `deployments` is newest first.
  */
 export function deployBefore(alert: Pick<Alert, 'env' | 'since'>, deployments: readonly Deployment[]): Deployment | undefined {
   if (alert.env === undefined) return undefined;
   const fired = Date.parse(alert.since);
-  const inEnv = deployments.filter((d) => d.env === alert.env);
-  return inEnv.find((d) => Date.parse(d.at) <= fired) ?? inEnv[0];
+  return deployments.find((d) => d.env === alert.env && Date.parse(d.at) <= fired);
+}
+
+const SEVERITY_RANK: Record<AlertSeverity, number> = { info: 0, warn: 1, bad: 2 };
+
+/** The most severe firing alert of `env` per panel: a panel with a warning and a critical alert is critical. */
+export function worstByPanel(alerts: readonly Alert[], env: string): Map<PanelName, Alert> {
+  const worst = new Map<PanelName, Alert>();
+  for (const a of alerts) {
+    if (a.state !== 'firing' || a.env !== env || a.panel === undefined) continue;
+    const known = worst.get(a.panel);
+    if (known === undefined || SEVERITY_RANK[a.severity] > SEVERITY_RANK[known.severity]) worst.set(a.panel, a);
+  }
+  return worst;
 }
 
 const SEVERITY_HEALTH: Record<AlertSeverity, 'ok' | 'warn' | 'bad'> = { info: 'ok', warn: 'warn', bad: 'bad' };
@@ -96,7 +109,7 @@ function AlertRow({
       {alert.silenced && <Badge tone="line">stumm</Badge>}
       {env !== undefined && <Badge tone="line">{env}</Badge>}
       <span className="text-xs text-muted-foreground">
-        seit <time dateTime={alert.since}>{formatTime(Date.parse(alert.since), range)}</time>
+        seit <time dateTime={alert.since}>{since(alert.since)}</time>
       </span>
       {(alert.panel !== undefined || deployHref !== undefined) && (
         <span className="flex basis-full flex-wrap gap-1.5">
@@ -148,7 +161,7 @@ export function MonitoringTab({ project }: { project: Project }) {
   // The address holds the view, so that a reload or a shared link opens the same panels.
   const show = (next: { env?: string; range?: MonitoringRange }) => navigate(monitoringHref(project.id, { env, range, ...next }), { replace: true });
   const data = monitoring.data;
-  const firing = new Map(data?.alerts.filter((a) => a.state === 'firing' && a.env === env).map((a) => [a.panel, a]));
+  const firing = worstByPanel(data?.alerts ?? [], env);
   const failed = data === undefined && monitoring.state === 'error' && monitoring.error !== null ? monitoring.error : null;
   return (
     <>

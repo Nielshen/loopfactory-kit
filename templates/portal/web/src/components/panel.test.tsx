@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Panel } from '@/api/gen';
+import { since } from '@/lib/time';
 import { a11yViolations } from '../../test/render';
 import { describePanel, formatTime, formatValue, lastValue, linePath, panelAnchor, PanelFigure, timeOf } from './panel';
 
@@ -45,7 +46,7 @@ describe('PanelFigure', () => {
     render(<PanelFigure panel={panel} env="prod" range="1h" alert={{ severity: 'bad', since: '2026-03-02T08:06:00Z' }} />);
     const figure = screen.getByRole('figure', { name: 'Antwortzeit p95' });
     expect(figure.getAttribute('data-alert')).toBe('bad');
-    expect(within(figure).getByText(`Alarm seit ${formatTime(Date.parse('2026-03-02T08:06:00Z'), '1h')}`)).toBeTruthy();
+    expect(within(figure).getByText(`Alarm seit ${since('2026-03-02T08:06:00Z')}`)).toBeTruthy();
     expect(figure.querySelectorAll('svg line')).toHaveLength(2);
   });
 

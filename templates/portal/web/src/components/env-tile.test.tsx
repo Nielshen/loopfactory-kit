@@ -78,6 +78,15 @@ describe('EnvTile', () => {
     expect(within(tile).getByText('endet in 30 min')).toBeTruthy();
   });
 
+  test('a distance to dev the source does not know is not shown, never as "auf Stand"', () => {
+    const { unmount } = renderInRuntime(<EnvTile env={env({ behindDev: undefined as never })} now={NOW} />);
+    expect(screen.queryByText('auf Stand')).toBeNull();
+    expect(screen.queryByText(/hinter dev/)).toBeNull();
+    unmount();
+    renderInRuntime(<EnvTile env={env({ name: 'pr-1', kind: 'sandbox', behindDev: undefined as never })} now={NOW} />);
+    expect(screen.queryByText(/hinter dev/)).toBeNull();
+  });
+
   test('an image without a commit shows its digest only', () => {
     renderInRuntime(<EnvTile env={env({ version: { digest: DIGEST } })} now={NOW} />);
     expect(screen.queryByRole('button', { name: /^Commit/ })).toBeNull();

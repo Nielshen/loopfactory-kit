@@ -52,6 +52,7 @@ export const de = {
   copy: {
     button: (what: string, id: string) => `${what} ${id} kopieren`,
     done: (what: string) => `${what} kopiert`,
+    failed: 'Kopieren nicht möglich · bitte von Hand markieren',
   },
   projects: {
     sources: { delivery: 'Die Auslieferung', insight: 'Monitoring' },

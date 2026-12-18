@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Deployment } from '@/api/gen';
+import type { Alert, Deployment } from '@/api/gen';
 import type { FetchLike } from '@/dev/fixture-fetch';
 import { ariaSnapshot } from '../../../test/aria';
 import { a11yViolations, failing, fakeClock, renderConsole, scenario } from '../../../test/render';
-import { deployBefore, viewOf } from './monitoring';
+import { deployBefore, viewOf, worstByPanel } from './monitoring';
 
 const panels = () => screen.findByRole('list', { name: 'Kennzahlen' });
 const figures = async () => within(await panels()).getAllByRole('figure');
@@ -48,7 +48,7 @@ describe('Monitoring', () => {
     renderConsole('/projekte/shop/monitoring');
     const p95 = within(await panels()).getByRole('figure', { name: 'Antwortzeit p95' });
     expect(p95.getAttribute('data-alert')).toBe('bad');
-    expect(within(p95).getByText(/^Alarm seit \d\d:\d\d$/)).toBeTruthy();
+    expect(within(p95).getByText(/^Alarm seit (\d+\.\d+\. )?\d\d:\d\d$/)).toBeTruthy();
     expect(within(await panels()).getByRole('figure', { name: 'Anfragen' }).getAttribute('data-alert')).toBeNull();
     const alerts = screen.getByRole('region', { name: 'Alarme' });
     expect(within(alerts).getByText('Checkout langsam')).toBeTruthy();
@@ -114,9 +114,59 @@ describe('Monitoring', () => {
     const d = (id: string, env: string, at: string) => ({ id, env, at }) as Deployment;
     const list = [d('c', 'prod', '2026-03-02T09:00:00Z'), d('b', 'dev', '2026-03-02T08:10:00Z'), d('a', 'prod', '2026-03-02T08:00:00Z')];
     expect(deployBefore({ env: 'prod', since: '2026-03-02T08:30:00Z' }, list)?.id).toBe('a');
-    expect(deployBefore({ env: 'prod', since: '2026-03-02T07:00:00Z' }, list)?.id).toBe('c');
+    // Only deploys after it on the page: none, so the row links to the environment's tile.
+    expect(deployBefore({ env: 'prod', since: '2026-03-02T07:00:00Z' }, list)).toBeUndefined();
     expect(deployBefore({ env: 'dev', since: '2026-03-02T08:10:00Z' }, list)?.id).toBe('b');
     expect(deployBefore({ since: '2026-03-02T08:30:00Z' }, list)).toBeUndefined();
+  });
+
+  test('a panel with a warning and a critical alert is marked critical, whatever their order', () => {
+    const alert = (id: string, severity: 'info' | 'warn' | 'bad', extra: Partial<Alert> = {}) =>
+      ({ id, rule: id, severity, state: 'firing', title: id, env: 'prod', since: '2026-03-02T08:00:00Z', silenced: false, panel: 'http_5xx_rate', ...extra }) as Alert;
+    expect(worstByPanel([alert('a', 'bad'), alert('b', 'warn')], 'prod').get('http_5xx_rate')?.id).toBe('a');
+    expect(worstByPanel([alert('b', 'info'), alert('a', 'bad'), alert('c', 'warn')], 'prod').get('http_5xx_rate')?.id).toBe('a');
+    expect(worstByPanel([alert('a', 'bad', { state: 'resolved' }), alert('b', 'warn', { env: 'dev' })], 'prod').size).toBe(0);
+  });
+
+  test('an alert that began on another day says its date, whatever the range', async () => {
+    const monitoring = structuredClone(scenario('demo')['monitoring.shop']) as { alerts: { since: string }[] };
+    for (const a of monitoring.alerts) a.since = '2026-02-12T14:02:00Z';
+    renderConsole('/projekte/shop/monitoring', { overrides: { 'monitoring.shop': monitoring } });
+    const alert = (await screen.findByText('Checkout langsam')).closest('li') as HTMLElement;
+    expect(within(alert).getByText(/^12\.2\. \d\d:\d\d$/)).toBeTruthy();
+    const p95 = within(await panels()).getByRole('figure', { name: 'Antwortzeit p95' });
+    expect(within(p95).getByText(/^Alarm seit 12\.2\. \d\d:\d\d$/)).toBeTruthy();
+  });
+
+  test('a link to an alert scrolls to it once the lazy tab has loaded it', async () => {
+    const scrolled: string[] = [];
+    const intoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.id);
+    };
+    try {
+      const user = userEvent.setup();
+      renderConsole('/chat/shop');
+      const card = (await screen.findByText('Checkout langsam')).closest('li') as HTMLElement;
+      await user.click(within(card).getByRole('link', { name: 'Monitoring ↗' }));
+      await waitFor(() => expect(scrolled).toContain('alert-fx-da-1'));
+    } finally {
+      HTMLElement.prototype.scrollIntoView = intoView;
+    }
+  });
+
+  test('a cold load of an alert link scrolls to it too', async () => {
+    const scrolled: string[] = [];
+    const intoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.id);
+    };
+    try {
+      renderConsole('/projekte/shop/monitoring?env=prod#alert-fx-da-1');
+      await waitFor(() => expect(scrolled).toEqual(['alert-fx-da-1']));
+    } finally {
+      HTMLElement.prototype.scrollIntoView = intoView;
+    }
   });
 
   for (const project of ['mara-b2b', 'plattform']) {

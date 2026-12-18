@@ -77,7 +77,8 @@ function healthWord(env: Environment): string {
 export function EnvTile({ env, now = Date.now() }: { env: Environment; now?: number }) {
   const name = stageName(env);
   const version = env.version;
-  const behind = env.behindDev ?? 0;
+  // Absent is unknown, not 0: no line then.
+  const behind = env.behindDev;
   const soon = env.expiresAt !== undefined && minutesUntil(env.expiresAt, now) < 60;
   return (
     <Card id={envAnchor(env.name)} aria-label={`${name}: ${version?.title ?? env.name}`} className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-3.5">
@@ -123,16 +124,18 @@ export function EnvTile({ env, now = Date.now() }: { env: Environment; now?: num
       {env.expiresAt !== undefined && (
         <span className={cn('mt-auto text-xs', soon ? 'font-[650] text-warn' : 'text-muted-foreground')}>{endsIn(env.expiresAt, now)}</span>
       )}
-      <div
-        className={cn(
-          'border-t border-muted pt-2 text-xs',
-          env.kind === 'sandbox' && 'text-muted-foreground',
-          env.kind !== 'sandbox' && behind === 0 && 'font-[650] text-ok',
-          env.kind !== 'sandbox' && behind > 0 && 'font-[650] text-warn',
-        )}
-      >
-        {env.kind !== 'sandbox' && behind === 0 ? de.projects.upToDate : de.projects.behind(behind)}
-      </div>
+      {behind !== undefined && (
+        <div
+          className={cn(
+            'border-t border-muted pt-2 text-xs',
+            env.kind === 'sandbox' && 'text-muted-foreground',
+            env.kind !== 'sandbox' && behind === 0 && 'font-[650] text-ok',
+            env.kind !== 'sandbox' && behind > 0 && 'font-[650] text-warn',
+          )}
+        >
+          {env.kind !== 'sandbox' && behind === 0 ? de.projects.upToDate : de.projects.behind(behind)}
+        </div>
+      )}
     </Card>
   );
 }

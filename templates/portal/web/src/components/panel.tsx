@@ -11,6 +11,7 @@
 import { useId, useState } from 'react';
 import type { MonitoringRange, Panel, PanelName, PanelUnit } from '@/api/gen';
 import { Icon } from '@/components/icons';
+import { since as sinceText } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { de } from '@/text/de';
 
@@ -189,7 +190,7 @@ export function PanelFigure({
         {alert !== undefined && since !== undefined && (
           <span className={cn('inline-flex items-center gap-1 text-xs font-[650]', alert.severity === 'bad' ? 'text-bad' : 'text-warn')}>
             <Icon name="alert" size={13} />
-            {de.monitoring.alertSince(formatTime(since, range))}
+            {de.monitoring.alertSince(sinceText(alert.since))}
           </span>
         )}
       </figcaption>

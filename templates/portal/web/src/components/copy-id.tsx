@@ -2,7 +2,7 @@
  * An id to copy (plan 3.7, after Stripe): a commit, an image digest. It
  * shows a short form and copies the whole value, so a person or an agent
  * reading a screenshot can name exactly what runs. The confirmation is
- * said once, politely, and goes after two seconds.
+ * said once, politely, and goes after two seconds; so is a failure.
  */
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
@@ -38,12 +38,17 @@ export function CopyId({
   className?: string;
 }) {
   const { clock } = useRuntime();
-  const [copied, setCopied] = useState(false);
-  useEffect(() => (copied ? clock.after(COPIED_MS, () => setCopied(false)) : undefined), [copied, clock]);
+  const [said, setSaid] = useState<'idle' | 'copied' | 'failed'>('idle');
+  useEffect(() => (said === 'idle' ? undefined : clock.after(COPIED_MS, () => setSaid('idle'))), [said, clock]);
   const copy = () => {
-    void navigator.clipboard?.writeText(value).then(
-      () => setCopied(true),
-      () => setCopied(false),
+    // No clipboard (an insecure context) or a refusal: say so, the title still holds the id.
+    if (navigator.clipboard === undefined) {
+      setSaid('failed');
+      return;
+    }
+    void navigator.clipboard.writeText(value).then(
+      () => setSaid('copied'),
+      () => setSaid('failed'),
     );
   };
   return (
@@ -58,11 +63,11 @@ export function CopyId({
         title={de.copy.button(label, value)}
         className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <Icon name={copied ? 'check' : 'copy'} size={13} />
+        <Icon name={said === 'copied' ? 'check' : 'copy'} size={13} />
       </button>
       {/* Not a `status`: a screen has many ids, and its own status line stays the one. */}
       <span aria-live="polite" className="sr-only">
-        {copied ? de.copy.done(label) : ''}
+        {said === 'copied' ? de.copy.done(label) : said === 'failed' ? de.copy.failed : ''}
       </span>
     </span>
   );

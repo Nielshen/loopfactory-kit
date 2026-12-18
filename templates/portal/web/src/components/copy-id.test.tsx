@@ -48,12 +48,13 @@ describe('CopyId', () => {
     expect(screen.queryByText('Digest kopiert')).toBeNull();
   });
 
-  test('a browser without a clipboard leaves it unsaid', async () => {
+  test('a browser without a clipboard says that copying failed', async () => {
     const actor = userEvent.setup();
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     renderInRuntime(<CopyId label="Commit" value={SHA} short={shortSha(SHA)} />);
     await actor.click(screen.getByRole('button', { name: 'Commit 85b0f53 kopieren' }));
     expect(screen.queryByText('Commit kopiert')).toBeNull();
+    expect(screen.getByText('Kopieren nicht möglich · bitte von Hand markieren')).toBeTruthy();
   });
 
   test('short forms: 7 characters of a commit, the algorithm and 12 hex digits of a digest', () => {

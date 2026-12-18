@@ -36,9 +36,9 @@ export function Environments({ project }: { project: Project }) {
   const stages = (['sandbox', 'dev', 'prod'] as const).map((kind) => ordered.filter((e) => e.kind === kind)).filter((g) => g.length > 0);
   const platform = project.kind === 'platform';
   return (
-    <section aria-labelledby="env-title" className="flex flex-col gap-2.5">
+    <section aria-labelledby="environments-title" className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2.5">
-        <h2 id="env-title" className="m-0 text-base font-bold">
+        <h2 id="environments-title" className="m-0 text-base font-bold">
           {platform ? 'Cluster' : 'Umgebungen'}
         </h2>
         <span className="text-[13px] text-muted-foreground">{platform ? 'dev → prod' : 'Sandboxen → dev → prod'}</span>

@@ -296,3 +296,20 @@ fn decoded_traversal_and_bad_escapes_are_refused() {
         assert_eq!(json_body(&res)["error"]["code"], "path", "{path}");
     }
 }
+
+#[test]
+fn the_api_is_routed_on_the_decoded_path() {
+    let host = host();
+    let hello = call(&host, Request::new(Method::Get, "/%61pi/hello"));
+    assert_eq!(hello.status, 200);
+    assert_eq!(json_body(&hello)["message"], "Hello, world");
+    let put = call(
+        &host,
+        Request::new(Method::Put, "/%61pi/notes/%61b").with_body(r#"{"text":"t"}"#),
+    );
+    assert_eq!(put.status, 200);
+    assert_eq!(json_body(&put)["id"], "ab");
+    let bad = call(&host, Request::new(Method::Get, "/api/notes/a%2Fb"));
+    assert_eq!(bad.status, 400);
+    assert_eq!(json_body(&bad)["error"]["code"], "path");
+}

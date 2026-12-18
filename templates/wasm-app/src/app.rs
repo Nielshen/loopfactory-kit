@@ -27,7 +27,12 @@ const MAX_NAME_CHARS: usize = 100;
 const GREET_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Handles one request. Never fails: every error becomes a response.
-pub async fn handle<H: Host>(host: &H, assets: &[Asset], req: Request) -> Response {
+pub async fn handle<H: Host>(host: &H, assets: &[Asset], mut req: Request) -> Response {
+    // Decoded once, here, so the API and the files see the same path.
+    let Some(path) = decode_path(&req.path) else {
+        return Response::error(400, "path", "bad path");
+    };
+    req.path = path;
     if req.path == "/api" || req.path.starts_with("/api/") {
         api(host, req).await
     } else {
@@ -197,19 +202,16 @@ fn unavailable(what: &str, error: &KitError) -> Response {
 }
 
 /// Serves the embedded frontend. A path without a file extension that
-/// matches no file is an app route: it gets `index.html`. The path is
-/// percent-decoded first, since files are embedded under their real names.
-pub fn static_file(assets: &[Asset], req: &Request) -> Response {
+/// matches no file is an app route: it gets `index.html`. `req.path` is
+/// already percent-decoded, since files are embedded under their real names.
+fn static_file(assets: &[Asset], req: &Request) -> Response {
     if !matches!(req.method, Method::Get | Method::Head) {
         return Response::error(405, "method", "method not allowed");
     }
-    let Some(decoded) = decode_path(&req.path) else {
-        return Response::error(400, "path", "bad path");
-    };
-    let path = if decoded == "/" {
+    let path = if req.path == "/" {
         "/index.html"
     } else {
-        decoded.as_str()
+        req.path.as_str()
     };
     let last = path.rsplit('/').next().unwrap_or_default();
     let asset = assets.iter().find(|a| a.path == path).or_else(|| {
@@ -247,7 +249,7 @@ pub fn static_file(assets: &[Asset], req: &Request) -> Response {
     response
 }
 
-/// Percent-decodes a request path segment by segment. `None` for a
+/// Percent-decodes a request path segment by segment, once. `None` for a
 /// malformed escape, a result that is not UTF-8, or a segment that could
 /// step outside the files: `.`, `..`, an encoded `/` or `\`, or a control
 /// character.

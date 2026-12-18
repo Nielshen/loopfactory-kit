@@ -15,6 +15,8 @@ export interface Runtime {
   readonly client: Client;
   readonly cache: Cache;
   readonly poller: Poller;
+  /** The time the client and the poller use; the state components time themselves by it. */
+  readonly clock: Clock;
   /** Stops the poller and every listener. */
   dispose(): void;
 }
@@ -44,6 +46,7 @@ export function createRuntime(deps: Partial<ClientDeps> = {}, win: Window = wind
     client,
     cache,
     poller,
+    clock,
     dispose() {
       poller.dispose();
       for (const stop of stops) stop();

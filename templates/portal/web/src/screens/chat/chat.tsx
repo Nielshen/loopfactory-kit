@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import type { Snapshot } from '@/api/cache';
-import type { BallItem, Channel as ChannelData, Project, Session } from '@/api/gen';
+import type { BallItem, Channel as ChannelData, OffenPage, Project, Session } from '@/api/gen';
 import { Icon } from '@/components/icons';
+import { ErrorState } from '@/components/state/error';
+import { Forbidden } from '@/components/state/forbidden';
+import { Bone, Loading, SkeletonRows } from '@/components/state/skeleton';
 import { Avatar, Monogram } from '@/components/people';
 import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { split, waitsOnMe } from '@/lib/open';
 import { cn } from '@/lib/utils';
-import { hasFeature, useChannels, useOffen, useProjects } from '@/resources';
+import { hasFeature, useChannels, useOffen, useProjects, useRetry } from '@/resources';
 import { href, to } from '@/router';
-import { de } from '@/text/de';
 import { Channel } from './channel';
 import { Glance } from './glance';
 import { Offen } from './offen';
@@ -196,8 +198,36 @@ function settled(snapshot: Snapshot<unknown>): boolean {
   return snapshot.data !== undefined || snapshot.state === 'error' || snapshot.state === 'forbidden';
 }
 
+/** The chat's layout while it loads: the sidebar and a list, in their final places. */
+const CHAT_SKELETON = (
+  <div className="mx-auto box-border flex max-w-[1440px] flex-col gap-3 px-3 pb-8 pt-3 md:flex-row md:items-start md:gap-4 md:px-6 md:pt-4">
+    <div className="surface hidden max-w-[248px] flex-[1_1_220px] flex-col gap-3 px-4 py-4 md:flex">
+      <Bone className="w-2/3" />
+      <Bone className="w-1/2" />
+      <Bone className="w-3/4" />
+      <Bone className="w-1/2" />
+    </div>
+    <div className="surface flex min-w-0 flex-[999_1_640px] flex-col">
+      <div className="border-b border-border px-4 py-4">
+        <Bone className="h-5 w-24" />
+      </div>
+      <SkeletonRows rows={4} className="px-3 py-3" />
+    </div>
+  </div>
+);
+
+/** The chat before its channels and Offen are there. */
+function ChatLoading() {
+  return (
+    <main>
+      <Loading loading label="Chat" skeleton={CHAT_SKELETON} />
+    </main>
+  );
+}
+
 /** Without a channel: Offen when the session has it, else a pointer to the channels. */
-function Start({ offen, projects, glance }: { offen: readonly BallItem[] | undefined; projects: readonly Project[]; glance: boolean }) {
+function Start({ offen, projects, glance }: { offen: Snapshot<OffenPage> | undefined; projects: readonly Project[]; glance: boolean }) {
+  const retry = useRetry();
   if (offen === undefined) {
     return (
       <section className="surface p-6">
@@ -206,10 +236,17 @@ function Start({ offen, projects, glance }: { offen: readonly BallItem[] | undef
       </section>
     );
   }
+  const items = offen.data?.items;
   return (
     <>
       {glance && <Glance />}
-      <Offen items={offen} projects={projects} />
+      {items !== undefined ? (
+        <Offen items={items} projects={projects} snapshot={offen} />
+      ) : offen.state === 'forbidden' ? (
+        <Forbidden what="Offen" />
+      ) : (
+        offen.error !== null && <ErrorState what="Offen" error={offen.error} works="Die Kanäle funktionieren weiter." onRetry={() => retry('offen')} />
+      )}
     </>
   );
 }
@@ -235,10 +272,25 @@ export function Chat({
   const channels = useChannels();
   const offen = useOffen(withOffen);
   const projects = useProjects(withProjects);
+  const retry = useRetry();
   if (channels.data === undefined) {
-    return <main className="p-8 text-muted-foreground">{channels.error === null ? 'Lädt …' : de.errors[channels.error.code]}</main>;
+    if (channels.state === 'forbidden') {
+      return (
+        <main className="mx-auto box-border max-w-[1440px] px-3 pt-3 md:px-6 md:pt-4">
+          <Forbidden what="die Kanäle" />
+        </main>
+      );
+    }
+    if (channels.state === 'error' && channels.error !== null) {
+      return (
+        <main className="mx-auto box-border max-w-[1440px] px-3 pt-3 md:px-6 md:pt-4">
+          <ErrorState what="Die Kanäle" plural error={channels.error} onRetry={() => retry('chat.channels')} />
+        </main>
+      );
+    }
+    return <ChatLoading />;
   }
-  if ((withOffen && !settled(offen)) || (withProjects && !settled(projects))) return <main className="p-8 text-muted-foreground">Lädt …</main>;
+  if ((withOffen && !settled(offen)) || (withProjects && !settled(projects))) return <ChatLoading />;
   const list = channels.data?.items ?? [];
   const projectList = projects.data?.items ?? [];
   const items = offen.data?.items;
@@ -256,7 +308,7 @@ export function Chat({
             <h1 className="m-0 text-[19px] font-[650]">Kanal nicht gefunden</h1>
           </section>
         ) : channel === undefined ? (
-          <Start offen={items} projects={projectList} glance={withProjects} />
+          <Start offen={withOffen ? offen : undefined} projects={projectList} glance={withProjects} />
         ) : (
           <Channel
             key={channel.id}

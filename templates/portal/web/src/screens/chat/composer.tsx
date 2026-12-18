@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type Keyboar
 import { actionKey } from '@/api/client';
 import type { Channel, Message } from '@/api/gen';
 import { Icon } from '@/components/icons';
+import { useOffline } from '@/components/state/offline';
 import { Button } from '@/components/ui/button';
 import { loadDraft, loadUnsent, saveDraft, saveUnsent, type Unsent } from '@/lib/draft';
 import { useSend } from '@/resources';
@@ -82,6 +83,7 @@ export function useOutbox(channel: string, shown: ReadonlySet<string> | undefine
 /**
  * The message field and send. What is typed is the channel's draft until it
  * is sent. `replyTo` answers in a message's thread; Escape leaves it.
+ * Without a connection send is disabled and the text stays (plan 3.2).
  */
 export function Composer({
   channel,
@@ -101,6 +103,7 @@ export function Composer({
   const [text, setText] = useState(() => (prefill === '' ? loadDraft(channel.id) : prefill));
   const title = `#${channel.name}`;
   const replyId = typeof replyTo === 'string' ? replyTo : replyTo?.id;
+  const offline = useOffline();
 
   useEffect(() => {
     saveDraft(channel.id, text);
@@ -112,7 +115,7 @@ export function Composer({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const body = text.trim();
-    if (body === '') return;
+    if (body === '' || offline) return;
     setText('');
     onSend(body, replyId);
     onCancelReply();
@@ -146,9 +149,14 @@ export function Composer({
           className="min-w-0 flex-1 border-0 bg-transparent text-base outline-none"
         />
       </label>
-      <Button type="submit" size="icon" variant="default" aria-label="Senden">
+      <Button type="submit" size="icon" variant="default" aria-label="Senden" disabled={offline} aria-describedby={offline ? 'lf-composer-offline' : undefined}>
         <Icon name="send" />
       </Button>
+      {offline && (
+        <p id="lf-composer-offline" className="m-0 w-full text-[13px] text-muted-foreground">
+          {de.states.offlineSend}
+        </p>
+      )}
     </form>
   );
 }

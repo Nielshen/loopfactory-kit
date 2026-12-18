@@ -35,6 +35,8 @@ impl Config for FakeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BusCall {
     pub subject: String,
+    /// `(name, value)`, in the order sent.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub timeout: Duration,
 }
@@ -77,18 +79,38 @@ impl FakeBus {
     }
 }
 
+/// The host's rule for a header (`wasmcloud:nats` `header-entry`): a
+/// name of printable ASCII without `:`, a value without CR or LF.
+fn header_refused(name: &str, value: &str) -> bool {
+    name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && b != b':')
+        || value.contains(['\r', '\n'])
+}
+
 impl Bus for FakeBus {
-    async fn request(
+    /// Records every call, refused ones included. A header the host would
+    /// refuse fails as `Denied`, as on wasmCloud.
+    async fn request_with_headers(
         &self,
         subject: &str,
+        headers: &[(&str, &str)],
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
         lock(&self.calls).push(BusCall {
             subject: subject.to_string(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .collect(),
             body: body.clone(),
             timeout,
         });
+        if let Some((name, _)) = headers.iter().find(|(n, v)| header_refused(n, v)) {
+            return Err(KitError::Denied(format!("invalid header {name:?}")));
+        }
         match self.handlers.get(subject) {
             Some(reply) => reply(&body),
             None => Err(KitError::NoResponders),
@@ -534,6 +556,56 @@ mod tests {
         );
         let subjects: Vec<String> = bus.calls().into_iter().map(|c| c.subject).collect();
         assert_eq!(subjects, ["slow", "echo", "nobody"]);
+    }
+
+    #[test]
+    fn the_bus_refuses_headers_the_host_refuses() {
+        let bus = FakeBus::default().on("echo", |body| Ok(body.to_vec()));
+        let second = Duration::from_secs(1);
+        for header in [
+            ("Lf-Session", "a\r\nX-Evil: 1"),
+            ("Lf-Session", "a\nb"),
+            ("Lf:Session", "a"),
+            ("Lf Session", "a"),
+            ("", "a"),
+            ("Lf-Séssion", "a"),
+        ] {
+            assert!(
+                matches!(
+                    block_on(bus.request_with_headers("echo", &[header], Vec::new(), second)),
+                    Err(KitError::Denied(_))
+                ),
+                "{header:?}"
+            );
+        }
+        assert_eq!(bus.calls().len(), 6, "refused calls are recorded too");
+    }
+
+    #[test]
+    fn the_bus_records_headers() {
+        let bus = FakeBus::default().on("echo", |body| Ok(body.to_vec()));
+        let second = Duration::from_secs(1);
+        let headers = [("Lf-Request-Id", "r1"), ("Lf-Session", "s1")];
+        assert_eq!(
+            block_on(bus.request_with_headers("echo", &headers, b"c".to_vec(), second)),
+            Ok(b"c".to_vec())
+        );
+        assert_eq!(
+            block_on(bus.request("echo", b"d".to_vec(), second)),
+            Ok(b"d".to_vec())
+        );
+        let headers: Vec<Vec<(String, String)>> =
+            bus.calls().into_iter().map(|c| c.headers).collect();
+        assert_eq!(
+            headers,
+            [
+                vec![
+                    ("Lf-Request-Id".to_string(), "r1".to_string()),
+                    ("Lf-Session".to_string(), "s1".to_string())
+                ],
+                vec![]
+            ]
+        );
     }
 
     #[test]

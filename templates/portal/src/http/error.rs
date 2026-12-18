@@ -8,6 +8,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use portal_api::{ErrorBody, ErrorCode, ErrorEnvelope};
 
+use crate::platform::PlatformError;
+use crate::platform::wire::ErrorCode as WireCode;
+
 /// An error a handler answers with. Its message is a constant, so no
 /// host, upstream or database text can reach a client.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,19 +73,7 @@ impl ApiError {
     /// rejection axum answers itself.
     pub fn for_status(status: StatusCode) -> Self {
         let code = ErrorCode::for_status(status.as_u16());
-        let message = match code {
-            ErrorCode::Unauthenticated => "not signed in",
-            ErrorCode::Forbidden => "forbidden",
-            ErrorCode::NotFound => "not found",
-            ErrorCode::Invalid => "invalid request",
-            ErrorCode::Conflict => "conflict",
-            ErrorCode::RateLimited => "too many requests",
-            ErrorCode::Timeout => "timeout",
-            ErrorCode::Unavailable => "unavailable",
-            ErrorCode::Internal => "internal error",
-            ErrorCode::Gone => "gone",
-        };
-        Self::new(code, message).with_status(status)
+        Self::new(code, message_of(code)).with_status(status)
     }
 
     /// The code the client branches on.
@@ -109,6 +100,53 @@ impl ApiError {
         serde_json::to_vec(&envelope).unwrap_or_else(|_| {
             br#"{"error":{"code":"internal","message":"internal error","requestId":""}}"#.to_vec()
         })
+    }
+}
+
+/// The portal's own message for a code: constant, so nothing a host or a
+/// capability wrote reaches a client.
+fn message_of(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::Unauthenticated => "not signed in",
+        ErrorCode::Forbidden => "forbidden",
+        ErrorCode::NotFound => "not found",
+        ErrorCode::Invalid => "invalid request",
+        ErrorCode::Conflict => "conflict",
+        ErrorCode::RateLimited => "too many requests",
+        ErrorCode::Timeout => "timeout",
+        ErrorCode::Unavailable => "unavailable",
+        ErrorCode::Internal => "internal error",
+        ErrorCode::Gone => "gone",
+    }
+}
+
+/// A failed capability call as the browser sees it: the code and status
+/// of [`PlatformError::code`] and [`PlatformError::status`], which hold
+/// the one mapping, and the portal's own message. The capability's
+/// message stays in the log.
+impl From<&PlatformError> for ApiError {
+    fn from(error: &PlatformError) -> Self {
+        let code = match error.code() {
+            WireCode::Unauthenticated => ErrorCode::Unauthenticated,
+            WireCode::Forbidden => ErrorCode::Forbidden,
+            WireCode::NotFound => ErrorCode::NotFound,
+            WireCode::Invalid => ErrorCode::Invalid,
+            WireCode::Conflict => ErrorCode::Conflict,
+            WireCode::RateLimited => ErrorCode::RateLimited,
+            WireCode::Timeout => ErrorCode::Timeout,
+            WireCode::Unavailable => ErrorCode::Unavailable,
+            WireCode::Internal => ErrorCode::Internal,
+            WireCode::Gone => ErrorCode::Gone,
+        };
+        let status =
+            StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        Self::new(code, message_of(code)).with_status(status)
+    }
+}
+
+impl From<PlatformError> for ApiError {
+    fn from(error: PlatformError) -> Self {
+        Self::from(&error)
     }
 }
 

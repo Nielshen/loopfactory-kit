@@ -22,7 +22,7 @@ use bindings::wasi::config::store;
 use bindings::wasi::http::types::{
     ErrorCode, Fields, Method as WasiMethod, Request as WasiRequest, Response as WasiResponse,
 };
-use bindings::wasmcloud::nats::types::{NatsError, NatsMessage};
+use bindings::wasmcloud::nats::types::{HeaderEntry, NatsError, NatsMessage};
 use bindings::wasmcloud::nats::{core, kv};
 use wit_bindgen::StreamResult;
 
@@ -182,9 +182,10 @@ impl Config for WasiConfig {
 struct NatsBus;
 
 impl Bus for NatsBus {
-    async fn request(
+    async fn request_with_headers(
         &self,
         subject: &str,
+        headers: &[(&str, &str)],
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
@@ -192,7 +193,7 @@ impl Bus for NatsBus {
             subject: subject.to_string(),
             body,
             reply_to: None,
-            headers: None,
+            headers: nats_headers(headers),
         };
         let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
         let reply = core::request(message, timeout_ms)
@@ -200,6 +201,20 @@ impl Bus for NatsBus {
             .map_err(kit_error)?;
         Ok(reply.body)
     }
+}
+
+/// The headers as NATS header entries; none on the wire when there are
+/// none.
+fn nats_headers(headers: &[(&str, &str)]) -> Option<Vec<HeaderEntry>> {
+    (!headers.is_empty()).then(|| {
+        headers
+            .iter()
+            .map(|(name, value)| HeaderEntry {
+                name: (*name).to_string(),
+                value: (*value).to_string(),
+            })
+            .collect()
+    })
 }
 
 /// `wasmcloud:nats/kv`. The bucket must exist and be in the grant; the
@@ -275,6 +290,7 @@ impl Kv for NatsKv {
 fn kit_error(error: NatsError) -> KitError {
     match error {
         NatsError::Denied(denial) => KitError::Denied(denial.name),
+        NatsError::InvalidHeader(why) => KitError::Denied(why),
         NatsError::Timeout(_) => KitError::Timeout,
         NatsError::NoResponders => KitError::NoResponders,
         NatsError::RevisionMismatch(current) => KitError::RevisionMismatch(current),

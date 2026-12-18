@@ -29,6 +29,13 @@ pub trait Ambient: Send + Sync + 'static {
     fn log(&self, line: &str);
 }
 
+/// Every host's monotonic clock is the platform clients' clock.
+impl<T: Ambient> crate::platform::Clock for T {
+    fn monotonic_ns(&self) -> u64 {
+        Ambient::monotonic_ns(self)
+    }
+}
+
 /// The host gave fewer secure random bytes than asked for. The request
 /// fails closed: the frame answers 500 and logs the cause `random`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

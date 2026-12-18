@@ -12,24 +12,27 @@ The component is built like `templates/wasm-app`: same toolchain, same
 pinned crates, same lints, the same kit copy. Its layout is ADR 0014's: an
 `axum` router behind the `wit-bindgen` P3 export, a request frame around it,
 and the crates `domain` and `api`. Today it serves the UI, which runs on
-mock data; `/api` has no route yet.
+mock data; `/api` has no route yet. The clients of the platform
+capabilities it will call are in `src/platform/`.
 
 | Path | What |
 |---|---|
-| `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness |
+| `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness, the kit's `Bus` on `wasmcloud:nats/core` |
 | `src/http/` | the request frame (`mod.rs`), the router (`router.rs`), static files, security headers, the error envelope, the request id |
 | `src/settings.rs` | the typed settings, parsed at the top of every request |
 | `src/log.rs` | the one log function: a JSON line per request |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
+| `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time; standard library only |
 | `crates/api/` | the wire types of `/api/v1`: the error envelope so far |
 | `crates/domain/` | the pure rules: empty so far |
 | `wit/` | the world, and its dependencies vendored unchanged |
-| `app.toml` | what the portal asks the platform for: nothing yet |
+| `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight` |
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
-| `tests/` | natively: static files, the frame's headers, the log, the host seam |
-| `test/smoke.sh` | the component under `wash dev`, its size budget, and its real WIT against `test/component.wit.snapshot` |
+| `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios |
+| `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
+| `test/smoke.sh` | the component under `wash dev` against a local nats-server, its size budget, and its real WIT against `test/component.wit.snapshot` |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
 ## Run
@@ -41,7 +44,7 @@ bun run --cwd web dev          # the UI alone, http://localhost:5173
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
 cargo test --workspace         # the frame, the files, the crates; native
 wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
-test/smoke.sh                  # the component under wash dev; needs wash, bun, cargo
+test/smoke.sh                  # the component under wash dev; needs wash, nats-server, bun, cargo
 ```
 
 Open `http://localhost:5173/?als=jonas` or `?als=lea` to see the console as
@@ -138,11 +141,56 @@ must set `resolver = "3"` (or `"2"`), since a virtual workspace without
 it falls back to resolver 1 and builds the test host into the component.
 `tests/seam.rs` fails without it.
 
-The world imports only built-in WASI beside the export: the P3 clocks and
-`wasi:random/random`. The component's real imports also hold what Rust's
-standard library brings (`wasi:cli`, `wasi:io`, the P2 clocks) and
+The world imports, beside the export, the P3 clocks, `wasi:random/random`
+and `wasmcloud:nats/core@0.1.4` (request and reply, for the platform
+clients). The component's real imports also hold what Rust's standard
+library brings (`wasi:cli`, `wasi:io`, the P2 clocks) and
 `wasi:random/insecure-seed`, from the `HashMap` seed under axum's router.
-`test/smoke.sh` fails when they change; review a change like a new grant.
+They do not hold `wasmcloud:nats` yet: the linker drops an import nothing
+calls, and no route calls a platform client before the read routes. Then
+`wasmcloud:nats/core@0.1.4` and `wasmcloud:nats/types@0.1.4` (the message
+and error records `core` uses) join the snapshot, and the entry in
+`NOT_CALLED_YET` (`tests/seam.rs`) goes. `test/smoke.sh` fails when the
+real imports change; review a change like a new grant.
+
+## The platform clients
+
+`src/platform/` calls the platform capabilities over NATS request and
+reply, on the subjects `lf.cap.<capability>.v1.<op>`, in the protocol of
+`@loopfactory/console-protocol` (`packages/console-protocol` in the kit).
+A handler builds one `Platform` per request from the host, a `Caller`
+(the session handle, the request id, whether a person caused the request)
+and a `Budget`, and calls the traits `Identity`, `Delivery` and
+`Insight`; it never builds a subject or parses a reply itself.
+
+- **Headers:** every call carries `Lf-Request-Id`, a call of a session op
+  `Lf-Session`, a call a person caused `Lf-User-Initiated: 1`. A handle that
+  is not 16 to 128 base64url characters is never sent: the call fails as
+  `unauthenticated` without reaching the bus.
+- **Timeouts nest:** each call waits at most 2.5 s (the protocol's
+  `replyWithinMs`) and never past the handler's 8 s budget, which stays
+  under the browser's 10 s and the host's response timeout. Joined calls
+  share the budget; with less than 100 ms left a call is not sent. No
+  retry: the browser retries.
+- **One error mapping,** in `PlatformError::code` and `status`: a timeout
+  is `504 timeout`; no responders or a lost connection `503 unavailable`;
+  a refusal by the grant `500 internal` (the manifest is wrong); a reply
+  that breaks the protocol `502 unavailable`; a capability's error its
+  code's status. The browser gets the portal's own message; the
+  capability's stays in the log.
+- **Replies** ignore unknown fields. Beyond their shape, the client checks
+  what the portal acts on: the URLs it links or redirects to are `https`,
+  a session handle is one, `returnTo` stays on the origin, a read's `rev`
+  is a printable token, `pollMs` is between 1 s and an hour.
+- **Tests** (`tests/platform.rs`) read the protocol package's files: every
+  scenario's requests and replies round-trip through the Rust types, every
+  exchange reaches its client as documented (values unchanged, refusals by
+  code, every malformed reply refused, faults as timeout or unavailable),
+  and the op list, the constants and `app.toml` equal the package's. The
+  package is a dependency of `web/`; the tests find it in
+  `web/node_modules`, a workspace's `node_modules` above, or next to the
+  template in the kit, and fail without it. `test/copied.sh` runs them in
+  a copy outside the kit.
 
 ## What is built
 
@@ -246,7 +294,10 @@ instead of `<MockConsole>`.
 
 - Rename the crate in `Cargo.toml` and the component path in
   `.wash/config.yaml` together, and name your hosts in `app.toml`.
-- Replace `"@loopfactory/tokens": "workspace:*"` with a pinned version.
+- Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
+  (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
+  tests read `@loopfactory/console-protocol` from `web/node_modules`, so
+  run `bun install` in `web/` before `cargo test`.
 - Restyle by overriding token variables after the import in `src/index.css`;
   put your name and mark in `src/brand.ts`.
 - Switch modules and extensions on or off in `src/navigation.ts`.
@@ -262,5 +313,6 @@ instead of `<MockConsole>`.
 
 ## Licences of the vendored WIT
 
-`wit/deps/` holds WIT files copied unchanged from WASI, `wasi-*-0.3.2`
-(Apache-2.0 WITH LLVM-exception): `wasi:http` and what it depends on.
+`wit/deps/` holds WIT files copied unchanged: `wasi-*-0.3.2` from WASI
+(Apache-2.0 WITH LLVM-exception), `wasi:http` and what it depends on, and
+`wasmcloud-nats-0.1.4` as shipped with wasmCloud 2.14.0 (Apache-2.0).

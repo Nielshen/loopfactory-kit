@@ -6,9 +6,10 @@
 //! `tower_service::Service`, and converts the answer back. No logic beyond
 //! the conversion: anything with a branch sits behind a trait.
 //!
-//! The kit's `Config`, `Bus` and `Kv` answer "nothing" here until the world
-//! imports `wasi:config` and `wasmcloud:nats`; their implementations on
-//! those imports come with the first capability client.
+//! The kit's `Bus` is `wasmcloud:nats/core` request and reply, which the
+//! platform clients (`crate::platform`) call the capabilities over.
+//! `Config` and `Kv` answer "nothing" until the world imports
+//! `wasi:config` and `wasmcloud:nats/kv`.
 
 mod bindings {
     wit_bindgen::generate!({
@@ -29,6 +30,8 @@ use bindings::wasi::http::types::{
     ErrorCode, Fields, Method as WasiMethod, Request as WasiRequest, Response as WasiResponse,
 };
 use bindings::wasi::random::random;
+use bindings::wasmcloud::nats::core;
+use bindings::wasmcloud::nats::types::{HeaderEntry, NatsError, NatsMessage};
 use wit_bindgen::StreamResult;
 
 use crate::ambient::NoRandomness;
@@ -181,15 +184,15 @@ impl Ambient for WasmCloud {
 
 impl Host for WasmCloud {
     type Config = NoConfig;
-    type Bus = NoBus;
+    type Bus = NatsBus;
     type Kv = NoKv;
 
     fn config(&self) -> &NoConfig {
         &NoConfig
     }
 
-    fn bus(&self) -> &NoBus {
-        &NoBus
+    fn bus(&self) -> &NatsBus {
+        &NatsBus
     }
 
     fn kv(&self, _name: &str) -> NoKv {
@@ -206,26 +209,65 @@ impl Config for NoConfig {
     }
 }
 
-/// No `wasmcloud:nats` in the world yet: every call is denied.
-struct NoBus;
+/// `wasmcloud:nats/core`, over the workload's own NATS connection. The
+/// host substitutes its own reply inbox and checks the subject against
+/// the grant.
+struct NatsBus;
 
-fn not_imported() -> KitError {
-    KitError::Denied("the world imports no wasmcloud:nats".into())
-}
-
-impl Bus for NoBus {
-    async fn request(
+impl Bus for NatsBus {
+    async fn request_with_headers(
         &self,
-        _subject: &str,
-        _body: Vec<u8>,
-        _timeout: Duration,
+        subject: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+        timeout: Duration,
     ) -> Result<Vec<u8>, KitError> {
-        Err(not_imported())
+        let message = NatsMessage {
+            subject: subject.to_string(),
+            body,
+            reply_to: None,
+            headers: nats_headers(headers),
+        };
+        let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+        let reply = core::request(message, timeout_ms)
+            .await
+            .map_err(kit_error)?;
+        Ok(reply.body)
     }
 }
 
-/// No `wasmcloud:nats` key-value in the world yet: every call is denied.
+/// The headers as NATS header entries; none on the wire when there are
+/// none.
+fn nats_headers(headers: &[(&str, &str)]) -> Option<Vec<HeaderEntry>> {
+    (!headers.is_empty()).then(|| {
+        headers
+            .iter()
+            .map(|(name, value)| HeaderEntry {
+                name: (*name).to_string(),
+                value: (*value).to_string(),
+            })
+            .collect()
+    })
+}
+
+/// The kit's error for a NATS error. The text is for logs only.
+fn kit_error(error: NatsError) -> KitError {
+    match error {
+        NatsError::Denied(denial) => KitError::Denied(denial.name),
+        NatsError::InvalidHeader(why) => KitError::Denied(why),
+        NatsError::Timeout(_) => KitError::Timeout,
+        NatsError::NoResponders => KitError::NoResponders,
+        NatsError::RevisionMismatch(current) => KitError::RevisionMismatch(current),
+        other => KitError::Unavailable(format!("{other:?}")),
+    }
+}
+
+/// No `wasmcloud:nats/kv` in the world yet: every call is denied.
 struct NoKv;
+
+fn not_imported() -> KitError {
+    KitError::Denied("the world imports no wasmcloud:nats/kv".into())
+}
 
 impl Kv for NoKv {
     async fn get(&self, _key: &str) -> Result<Option<Vec<u8>>, KitError> {

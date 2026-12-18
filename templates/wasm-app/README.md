@@ -64,6 +64,14 @@ pub trait Kv: Send + Sync + 'static {
   `FakeHost::kv_calls`) and fail on demand (`FakeBus::fail`,
   `FakeHost::fail_next_kv`). Native tests drive them with `block_on`,
   since every fake answers at once.
+- **Bus headers:** `request_with_headers` sends `(name, value)` pairs as
+  NATS headers, such as a request id; `request` is the same without any.
+  Callers of `request` are unchanged. An implementation writes only
+  `request_with_headers`: an older one renames its `fn request` and adds
+  the `headers` parameter, which a host passes on. The host, and the fake
+  like it, refuses a name that is not printable ASCII or holds `:`, and a
+  value with CR or LF, as `Denied`; the fake records the headers of every
+  call.
 - **Key-value with a revision:** `get_revision` returns the value and its
   revision; `create` writes only a new key and `update` only at the
   expected revision, else `KitError::RevisionMismatch` with the current

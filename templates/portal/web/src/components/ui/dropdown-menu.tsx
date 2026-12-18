@@ -41,6 +41,17 @@ export function DropdownMenuRadioItem({ className, children, ...props }: Compone
   );
 }
 
+export function DropdownMenuCheckboxItem({ className, children, ...props }: ComponentProps<typeof Primitive.CheckboxItem>) {
+  return (
+    <Primitive.CheckboxItem data-slot="dropdown-menu-checkbox-item" className={cn(item, 'min-h-11', className)} {...props}>
+      <span className="w-3.5 font-bold text-primary" aria-hidden="true">
+        <Primitive.ItemIndicator>✓</Primitive.ItemIndicator>
+      </span>
+      {children}
+    </Primitive.CheckboxItem>
+  );
+}
+
 export function DropdownMenuLabel({ className, ...props }: ComponentProps<typeof Primitive.Label>) {
   return <Primitive.Label className={cn('px-2.5 pb-1 pt-2 text-xs font-bold text-muted-foreground', className)} {...props} />;
 }

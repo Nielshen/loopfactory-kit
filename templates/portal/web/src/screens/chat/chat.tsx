@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { split, waitsOnMe } from '@/lib/open';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProjects } from '@/resources';
-import { to, type Route } from '@/router';
+import { href, to } from '@/router';
 import { de } from '@/text/de';
 import { Channel } from './channel';
 import { Glance } from './glance';
@@ -100,7 +100,7 @@ function Sidebar({
     <nav aria-label="Kanäle" className="surface hidden max-w-[248px] flex-[1_1_220px] flex-col gap-px px-2 py-3 md:flex">
       {count !== undefined && (
         <a
-          href={to('chat')}
+          href={href({ name: 'offen' })}
           aria-current={current === undefined ? 'page' : undefined}
           className={cn(
             'mb-1.5 flex min-h-10 items-center gap-2 rounded-[10px] px-2.5 text-sm font-bold no-underline',
@@ -164,7 +164,7 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
         <DropdownMenuContent align="start" className="max-h-[70vh] w-64 overflow-auto">
           {count !== undefined && (
             <DropdownMenuItem asChild>
-              <a href={to('chat')}>
+              <a href={href({ name: 'offen' })}>
                 <span className="flex-1 font-bold">Offen</span>
                 <Badge tone="count">{count}</Badge>
               </a>
@@ -180,7 +180,7 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
       </DropdownMenu>
       <span className="flex-1" />
       {current && count !== undefined && (
-        <a href={to('chat')} className="jump min-h-10 text-sm" aria-label={`Offen in allen Projekten: ${count}`}>
+        <a href={href({ name: 'offen' })} className="jump min-h-10 text-sm" aria-label={`Offen in allen Projekten: ${count}`}>
           Offen
           <Badge tone="count" className="text-[11px]">
             {count}
@@ -218,7 +218,18 @@ function Start({ offen, projects, glance }: { offen: readonly BallItem[] | undef
  * Chat, the centre of the console: Offen and every channel. Offen, and the
  * projects' names and kinds, only when the session has their features.
  */
-export function Chat({ channelId, route, session }: { channelId: string | undefined; route: Route; session: Session }) {
+export function Chat({
+  channelId,
+  message,
+  query,
+  session,
+}: {
+  channelId: string | undefined;
+  /** The message a link points at: `/chat/<channel>/<message>`. */
+  message?: string | undefined;
+  query: URLSearchParams;
+  session: Session;
+}) {
   const withOffen = hasFeature(session, 'offen');
   const withProjects = hasFeature(session, 'projects');
   const channels = useChannels();
@@ -234,7 +245,7 @@ export function Chat({ channelId, route, session }: { channelId: string | undefi
   const groups = group(list, projectList);
   const channel = list.find((c) => c.id === channelId);
   const count = items === undefined ? undefined : split(items).mine.length;
-  const highlight = route.query.get('m') ?? undefined;
+  const highlight = message;
   return (
     <main className="mx-auto box-border flex max-w-[1440px] flex-col gap-3 px-3 pb-8 pt-3 md:flex-row md:items-start md:gap-4 md:px-6 md:pt-4">
       <Sidebar groups={groups} current={channel?.id} count={count} items={items ?? []} projects={projectList} />
@@ -253,7 +264,7 @@ export function Chat({ channelId, route, session }: { channelId: string | undefi
             projects={projectList}
             session={session}
             {...(highlight ? { highlight } : {})}
-            prefill={route.query.get('frage') ?? ''}
+            prefill={query.get('frage') ?? ''}
           />
         )}
       </div>

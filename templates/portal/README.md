@@ -406,7 +406,7 @@ and Architektur) is not drawn; its place comes back with its route.
   it), then the apps, each with its prod state, version, how far prod is
   behind dev, what is open for me and its channel.
 - **A project** has the tabs its features give it, the same for the
-  platform and every app, as deep links `#/projekte/<id>/<tab>`:
+  platform and every app, as deep links `/projekte/<id>/<tab>`:
   **Überblick** (`projects`: environments always left to right, Sandboxen
   → dev → prod, with commit hashes, the last deploys, what is open for me;
   for the platform its apps) and **Monitoring** (`monitoring`: the panels
@@ -421,6 +421,17 @@ and Architektur) is not drawn; its place comes back with its route.
   (`@uppy/core` and `@uppy/aws-s3`, MIT, `src/lib/uploads.ts`): one PUT or
   S3 multipart straight from the browser to the object store, every
   request signed by the files endpoints.
+- **The shell:** routes are paths (`/chat`, `/chat/offen`,
+  `/chat/<channel>/<message>`, `/projekte/<id>/<tab>`,
+  `/verwaltung/<page>`; `src/router.ts`), so every place has one address,
+  also through the login: the sign-in link carries it as `return_to`, a
+  relative path only. The skip link is the first tab stop. ⌘K or Ctrl+K
+  (or "Gehe zu …") opens the palette over sections, projects, channels and
+  project tabs, an APG combobox loaded on first use. The key map lives in
+  `src/lib/keys.ts` (`g o`, `g p`, `g c`, `[` and `]`, `?` for the
+  overview); single keys are off in text fields and can be switched off in
+  the account menu. A screen binds a row with `useShortcut`. Under 640 px
+  a bottom bar (Offen, Projekte, Chat, Mehr) replaces the top entries.
 - **Empty states:** a switched-on module or extension without a screen
   (Bestellungen, the Verwaltung pages) shows its place and where it comes
   from.
@@ -476,8 +487,10 @@ mock module, and decodes every scenario through the guards.
   `httpFilesSource()`).
   `bun test/files-server.ts` (in `web/`) starts the endpoints on a fake
   store to try the page against.
-- Routing is a tiny hash router in `src/router.ts`; swap it for a router
-  when the portal grows.
+- Routing is a small path router over the History API in `src/router.ts`;
+  a new section adds its route there and its screen in `src/console.tsx`.
+  The component serves `index.html` for every path without a file
+  extension, so keep ids free of a final `.ext`.
 
 ## Licences of the vendored WIT
 

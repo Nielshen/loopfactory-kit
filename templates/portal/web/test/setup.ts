@@ -12,5 +12,7 @@ const { disposeRuntimes } = await import('./render');
 afterEach(() => {
   cleanup();
   disposeRuntimes();
-  window.location.hash = '';
+  window.history.replaceState(null, '', '/');
+  window.sessionStorage.clear();
+  window.localStorage.removeItem('loopfactory.shortcuts');
 });

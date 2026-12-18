@@ -2,8 +2,11 @@ import type { Session } from '@/api/gen';
 import { roleLine } from '@/lib/roles';
 import { THEME_CHOICES, useTheme, type ThemeChoice } from '@/lib/theme';
 import { Avatar } from './people';
+import { useShortcutSettings } from './shortcuts';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -12,9 +15,10 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 
-/** The signed-in person: name, login, organisation and roles, and the theme. */
+/** The signed-in person: name, login, organisation and roles; the theme and the shortcuts. */
 export function AccountMenu({ session }: { session: Session }) {
   const [theme, setTheme] = useTheme();
+  const shortcuts = useShortcutSettings();
   const { user } = session;
   const actor = { ...user, kind: 'human' as const };
   return (
@@ -50,6 +54,17 @@ export function AccountMenu({ session }: { session: Session }) {
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Tastatur</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem checked={shortcuts.enabled} onCheckedChange={(on) => shortcuts.setEnabled(on === true)}>
+          Einzeltasten-Kürzel
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuItem onSelect={shortcuts.openHelp} className="min-h-11 pl-[34px]">
+          Alle Tastenkürzel
+          <kbd className="key-cap ml-auto" aria-hidden="true">
+            ?
+          </kbd>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

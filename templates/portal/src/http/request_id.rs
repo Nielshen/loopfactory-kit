@@ -17,6 +17,7 @@ use axum::http::HeaderMap;
 
 use crate::Ambient;
 use crate::ambient::NoRandomness;
+use crate::http::security::hex;
 
 /// The header a client or the Gateway may set; logged, never adopted.
 pub const INBOUND_HEADER: &str = "x-request-id";
@@ -89,14 +90,9 @@ fn uuid_v7(unix_ms: u64, random: [u8; 10]) -> String {
         if matches!(i, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        out.extend([byte >> 4, byte & 0x0f].map(hex_digit));
+        out.extend(hex(*byte));
     }
     out
-}
-
-/// A nibble (`0..16`) as a lowercase hexadecimal digit.
-fn hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
 
 /// `8-4-4-4-12` hexadecimal digits, any case.

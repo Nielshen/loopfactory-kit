@@ -41,10 +41,7 @@ impl StyleNonce {
     pub fn generate<H: Ambient + ?Sized>(host: &H) -> Result<Self, NoRandomness> {
         let mut bytes = [0u8; 16];
         host.fill_random(&mut bytes)?;
-        let hex = bytes
-            .iter()
-            .flat_map(|byte| [byte >> 4, byte & 0x0f].map(hex_digit))
-            .collect();
+        let hex = bytes.iter().flat_map(|byte| hex(*byte)).collect();
         Ok(Self(hex))
     }
 
@@ -83,7 +80,8 @@ pub fn apply(headers: &mut HeaderMap, nonce: Option<&StyleNonce>) {
     }
 }
 
-/// A nibble (`0..16`) as a lowercase hexadecimal digit.
-fn hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
+/// `byte` as two lowercase hexadecimal digits.
+pub(crate) fn hex(byte: u8) -> [char; 2] {
+    // Both nibbles are below 16, so `from_digit` always has a digit.
+    [byte >> 4, byte & 0x0f].map(|nibble| char::from_digit(u32::from(nibble), 16).unwrap_or('0'))
 }

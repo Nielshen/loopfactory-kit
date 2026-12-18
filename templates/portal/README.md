@@ -648,8 +648,13 @@ mock module, and decodes every scenario through the guards.
 
 ## After copying
 
-- Rename the crate in `Cargo.toml` and the component path in
-  `.wash/config.yaml` together, and name your hosts in `app.toml`.
+- Rename the crate in `Cargo.toml`, the component path in
+  `.wash/config.yaml` and the component crate among the wrappers of
+  `deny.toml`'s `bans.deny` together (cargo-deny refuses `wit-bindgen`,
+  `axum` and the rest under a parent it does not list), and name your
+  hosts in `app.toml`. A copy the harness's `new-app` makes has the new
+  name in all three already, and `kit.lock` records it; `deny.toml` is
+  protected, so renamed by hand it is a change `lf-kit verify` reports.
 - Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so

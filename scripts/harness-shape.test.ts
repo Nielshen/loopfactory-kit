@@ -17,6 +17,7 @@ import { expect, test } from 'bun:test';
 interface Source {
   readonly commit: string;
   readonly files: Readonly<Record<string, string>>;
+  readonly rendered: Readonly<Record<string, string>>;
   readonly narrowable: Readonly<Record<string, readonly string[]>>;
   readonly extendable: Readonly<Record<string, readonly string[]>>;
 }
@@ -38,9 +39,17 @@ const templateFile = (template: Template, path: string) =>
 
 /** The shape's file for a project named `app`, as the harness renders it. */
 async function rendered(path: string, app: string): Promise<string> {
-  const text = await shapeText(source.files[path] === undefined ? `${path}.tmpl` : path);
-  return text.replaceAll('{{app}}', app);
+  const file = source.rendered[path];
+  if (file === undefined) throw new Error(`source.json renders no ${path}`);
+  return (await shapeText(file)).replaceAll('{{app}}', app);
 }
+
+/**
+ * The template's file with its crate renamed to `app`, as `new-app`
+ * renames a copy: the name as a quoted string (the `deny.toml` wrappers).
+ */
+const renamedTo = (text: string, template: Template, app: string) => text.replaceAll(`"${template}"`, `"${app}"`);
+const OTHER_APP = 'acme-shop';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -159,7 +168,7 @@ const listsOf = (config: string): Lists => ({
 });
 
 const configs = ['clippy.toml', 'deny.toml'] as const;
-const members = Object.keys(source.files).filter((path) => path.startsWith('crates/'));
+const members = Object.keys(source.rendered).filter((path) => path.startsWith('crates/'));
 
 test('the vendored shape files are the harness commit source.json names', () => {
   expect(source.commit).toMatch(/^[0-9a-f]{40}$/u);
@@ -189,6 +198,8 @@ for (const template of templates) {
       const lists = listsOf(config);
       const own = await templateFile(template, config).text();
       expect(drift(await rendered(config, template), own, lists)).toEqual([]);
+      // Renamed, the copy still meets the shape rendered for its name.
+      expect(drift(await rendered(config, OTHER_APP), renamedTo(own, template, OTHER_APP), lists)).toEqual([]);
     });
   }
 

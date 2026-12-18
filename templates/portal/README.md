@@ -9,20 +9,27 @@ direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
 **Copy it, then own it:** change anything, nothing here is a dependency.
 
 The component is built like `templates/wasm-app`: same toolchain, same
-pinned crates, same lints. Today it only serves the UI, which runs on mock
-data; `/api` is reserved for the console's API.
+pinned crates, same lints, the same kit copy. Its layout is ADR 0014's: an
+`axum` router behind the `wit-bindgen` P3 export, a request frame around it,
+and the crates `domain` and `api`. Today it serves the UI, which runs on
+mock data; `/api` has no route yet.
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | the routes on plain types: files, the `index.html` fallback, `/api`, the security headers |
-| `src/kit/` | plain HTTP types; the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README) |
-| `src/host.rs` | wasmCloud: `wasi:http/handler@0.3.2` (wasm32 only), the only module that sees the bindings |
+| `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness |
+| `src/http/` | the request frame (`mod.rs`), the router (`router.rs`), static files, security headers, the error envelope, the request id |
+| `src/settings.rs` | the typed settings, parsed at the top of every request |
+| `src/log.rs` | the one log function: a JSON line per request |
+| `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
+| `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time; standard library only |
+| `crates/api/` | the wire types of `/api/v1`: the error envelope so far |
+| `crates/domain/` | the pure rules: empty so far |
 | `wit/` | the world, and its dependencies vendored unchanged |
 | `app.toml` | what the portal asks the platform for: nothing yet |
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
-| `tests/app.rs` | the routes, natively |
-| `test/smoke.sh` | the component under `wash dev` |
+| `tests/` | natively: static files, the frame's headers, the log, the host seam |
+| `test/smoke.sh` | the component under `wash dev`, its size budget, and its real WIT against `test/component.wit.snapshot` |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
 ## Run
@@ -32,7 +39,7 @@ bun install                    # in the kit's root (web/ is a workspace there)
 cd templates/portal
 bun run --cwd web dev          # the UI alone, http://localhost:5173
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
-cargo test                     # the routes, native
+cargo test --workspace         # the frame, the files, the crates; native
 wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
 test/smoke.sh                  # the component under wash dev; needs wash, bun, cargo
 ```
@@ -45,28 +52,64 @@ component on port 8000; with Vite beside it, Vite sends `/api` there.
 
 | Route | What |
 |---|---|
-| `/api`, `/api/*` | reserved for the console's API: a JSON 404, `no-store` |
+| `/api`, `/api/*` | the console's API; no route yet, so a JSON 404, `no-store` |
 | `GET`, `HEAD` of a file in `web/dist` | the file |
 | `GET`, `HEAD` of a path without a file extension | `index.html`; the UI routes itself |
 | anything else | a JSON 404, or 405 for a method other than `GET` and `HEAD` |
 
-Content-hashed files under `/assets/` are cached for a year (`immutable`);
-a missing one is a 404, never `index.html`. Everything else is revalidated
-(`no-cache`). Errors are JSON, `{"error": {"code", "message"}}`, request
-bodies above 64 KiB get 413, and paths with `..`, an encoded `/` or `\`, or
-a control character get 400.
+**The request frame** (`src/http/mod.rs`) runs around the router for every
+request:
 
-Every response carries a content security policy, `nosniff` and a
-referrer policy. Scripts, fonts and requests come only from the portal's
-own origin. Styles may also be inline: Radix UI's modal menus lock
-scrolling with a `<style>` element whose content depends on the scrollbar
-width, so no hash fits. A portal that uploads files straight to an object
-store adds the store's origin to `connect-src` in `src/lib.rs`.
+1. It takes the Gateway's `X-Request-Id` when it is a UUID, else makes a
+   UUID v7, and draws a fresh style nonce.
+2. It refuses a body above 64 KiB (413) and a path with `..`, an encoded
+   `/` or `\`, a bad escape or a control character (400), before routing.
+   axum gets the raw path; nothing is decoded twice.
+3. It parses the settings; a malformed key answers 500 and the log names
+   the key, never the value.
+4. It calls the `Router` as a `tower_service::Service`.
+5. It writes every error as `{"error": {"code", "message", "fields",
+   "requestId"}}`, with the closed code list of `crates/api` plus `gone`.
+6. It sets the security headers, `Lf-Request-Id`, `Lf-Build` (from
+   `LF_BUILD` at build time, `dev` without it), and `no-store` on errors
+   and API answers.
+7. It writes one JSON log line: `ts`, `level`, `event`, `requestId`,
+   `method`, `route` (the template), `status`, `durationMs`, and an error's
+   `code` and `cause`. Never a cookie, a header, the query, the path or a
+   body.
+
+Content-hashed files under `/assets/` are cached for a year (`immutable`);
+a missing one is a 404, never `index.html`. `index.html` is never stored,
+since it carries the nonce; every other file is revalidated (`no-cache`).
+
+**Headers on every response:** a content security policy without
+`'unsafe-inline'` (`default-src 'none'`, scripts, styles, fonts, images and
+requests only from the portal's own origin, images also as `data:`,
+`frame-ancestors 'none'`, Trusted Types required for script sinks),
+`Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`
+`same-origin`, a `Permissions-Policy`, `Referrer-Policy`, `nosniff` and
+`X-Frame-Options: DENY`. Radix UI's modal menus lock scrolling with one
+`<style>` element whose content depends on the scrollbar width, so no hash
+fits: the component writes a fresh nonce into the CSP and into
+`<meta name="lf-style-nonce">` in `index.html`, and `web/public/theme.js`
+hands it to Radix through `window.__webpack_nonce__`, which
+`react-style-singleton` reads. `theme.js` also applies the stored theme
+before the first paint; it is a file because no inline script is allowed.
+A portal that uploads files straight to an object store adds the store's
+origin to `connect-src` in `src/http/security.rs`.
 
 Pinned as in `templates/wasm-app`: Rust 1.100.1 (`rust-toolchain.toml`,
-with the `wasm32-wasip2` target), `wit-bindgen` 0.60.0, `serde` 1.0.230,
-`serde_json` 1.0.157, `Cargo.lock` committed; wash 2.14.0 in CI. Clippy
-denies `unwrap_used`, `expect_used`, `panic` and `indexing_slicing`.
+with the `wasm32-wasip2` target), `wit-bindgen` 0.60.0, `axum` 0.8.9
+without default features (plus `matched-path`), `tower-service` 0.3.3,
+`serde` 1.0.230, `serde_json` 1.0.157, `Cargo.lock` committed; wash 2.14.0
+in CI. Clippy denies `unwrap_used`, `expect_used`, `panic` and
+`indexing_slicing`; `clippy.toml` lets tests unwrap, expect and index.
+
+The world imports only built-in WASI beside the export: the P3 clocks and
+`wasi:random/random`. The component's real imports also hold what Rust's
+standard library brings (`wasi:cli`, `wasi:io`, the P2 clocks) and
+`wasi:random/insecure-seed`, from the `HashMap` seed under axum's router.
+`test/smoke.sh` fails when they change; review a change like a new grant.
 
 ## What is built
 

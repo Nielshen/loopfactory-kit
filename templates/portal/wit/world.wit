@@ -1,13 +1,19 @@
 package loopfactory:portal;
 
 /// The portal's world: what the component asks the host for. Only
-/// `src/host.rs` sees it; the routes in `src/lib.rs` work on the plain
-/// types in `src/kit/`, so another host needs only another `host.rs`.
+/// `src/host.rs` sees it; the rest of the portal works on `axum::http`
+/// types, the kit traits and `Ambient`, so another host needs only another
+/// `host.rs`.
 ///
-/// Today it only serves the console UI. It exports the WASI P3 handler, as
-/// `templates/wasm-app` does, so the imports the API will need
-/// (`wasi:config`, the async `wasmcloud:nats`) can be added without changing
-/// the handler.
+/// It exports the WASI P3 handler, as `templates/wasm-app` does, so the
+/// imports the API will need (`wasi:config`, the async `wasmcloud:nats`)
+/// can be added without changing the handler. Today it imports only
+/// built-in WASI: the clocks and secure randomness, for request ids, the
+/// style nonce and the log line.
 world app {
+  import wasi:clocks/monotonic-clock@0.3.2;
+  import wasi:clocks/system-clock@0.3.2;
+  import wasi:random/random@0.3.2;
+
   export wasi:http/handler@0.3.2;
 }

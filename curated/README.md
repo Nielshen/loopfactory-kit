@@ -52,7 +52,7 @@ Where a row offers two crates, an app picks one and stays with it.
 |---|---|---|
 | WASI async runtime, HTTP server and client | `wstd` | instead of tokio's net and hyper |
 | WIT bindings, async host interfaces | `wit-bindgen`, `futures` | `wit-bindgen` `=0.60.0` with `async-spawn`; `futures` 0.3.34 comes with that feature. See [the amendment](#amendment-2026-12-18-wit-bindgen-and-futures) |
-| HTTP routing | `axum`, `wstd-axum` | `axum` without default features; the base of the server side of `kit::http` |
+| HTTP routing | `axum`, `tower-service`, `wstd-axum` | `axum` without default features. The component keeps `wit-bindgen`'s P3 export and calls the `Router` through `tower-service`'s `Service` trait. `wstd-axum` is not usable with the P3 template at `wit-bindgen` 0.60: a handler under it cannot await a `wit-bindgen` async import. See [the amendment](#amendment-2026-12-18-tower-service) |
 | Outgoing HTTP | `kit::http` on `wasi:http` | instead of `reqwest` |
 | Database | `kit::db`, with `sea-query` and `postgres-types` | instead of `sqlx`, `tokio-postgres` |
 | Key-value | `kit::kv` | on NATS key-value |
@@ -125,6 +125,22 @@ exists for, so `wit-bindgen` moves only together with the host version,
 in a kit pull request.
 
 `wstd` stays on the list for `wasi:http`.
+
+### Amendment 2026-12-18: tower-service
+
+The console's spike (K2) tried both ways to run an `axum` router in the
+component. Under `wstd-axum`, a handler that awaits a `wit-bindgen` 0.60
+async import traps: `wstd` drives its own WASI 0.2 event loop, and the
+import's future needs the task of `wit-bindgen`'s P3 export. So the
+component keeps that export, converts the WASI request into `axum::http`
+types itself, and calls the `Router` as a `tower_service::Service`.
+Added:
+
+- `tower-service` `=0.3.3`: the `Service` trait. `axum` depends on it
+  already, so nothing new is compiled.
+
+`wstd` and `wstd-axum` stay listed, for a later move to `wasm32-wasip3`
+together with the host; the server side does not use them until then.
 
 ## npm packages
 

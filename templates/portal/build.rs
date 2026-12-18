@@ -23,7 +23,9 @@ fn main() {
     }
     files.sort();
 
-    let mut out = String::from("pub static ASSETS: &[Asset] = &[\n");
+    let mut out = String::from(
+        "/// Every file of `web/dist`, sorted by path.\npub static ASSETS: &[Asset] = &[\n",
+    );
     for file in &files {
         let Ok(rel) = file.strip_prefix(dist) else {
             continue;

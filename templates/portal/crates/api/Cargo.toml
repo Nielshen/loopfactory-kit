@@ -1,0 +1,17 @@
+[package]
+name = "portal-api"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# The wire types of `/api/v1`: serde only. `ts-rs` and `garde` join with the
+# first routes.
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

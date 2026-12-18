@@ -1,0 +1,162 @@
+//! HTTP: the request frame around the axum router.
+//!
+//! `crate::host` converts the WASI request into `axum::http` types and calls
+//! [`handle`]. The frame then, for every request:
+//!
+//! 1. takes the request id and a fresh style nonce;
+//! 2. refuses an oversized body (413) and a path that is malformed or
+//!    could step outside the files (400), before any routing;
+//! 3. parses the settings, or answers 500;
+//! 4. calls the router as a `tower_service::Service`, the raw path
+//!    unchanged;
+//! 5. writes every error as the envelope, with the request id;
+//! 6. sets the security headers, `Lf-Request-Id`, `Lf-Build`, and
+//!    `no-store` on errors and the API;
+//! 7. writes one log line.
+
+pub mod error;
+pub mod request_id;
+pub mod router;
+pub mod security;
+pub mod static_files;
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::MatchedPath;
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::{HeaderName, HeaderValue, Method, Request, Response};
+use axum::response::IntoResponse;
+use portal_api::ErrorCode;
+
+use self::error::ApiError;
+use self::request_id::RequestId;
+use self::security::StyleNonce;
+use self::static_files::{CACHE_NO_STORE, decode_path, is_api};
+use crate::assets::Asset;
+use crate::kit::Host;
+use crate::log::{self, RequestOutcome};
+use crate::settings::{BUILD, Settings};
+use crate::{Ambient, MAX_BODY_BYTES};
+
+/// The header with the build's id.
+pub const BUILD_HEADER: &str = "lf-build";
+
+/// Put on the request by `crate::host` when the body was longer than
+/// [`MAX_BODY_BYTES`] and was not read: the frame answers 413.
+#[derive(Debug, Clone, Copy)]
+pub struct BodyTooLarge;
+
+/// Put on the request by `crate::host` when the host's request could not
+/// be expressed in `axum::http` types: the frame answers 400.
+#[derive(Debug, Clone, Copy)]
+pub struct Malformed;
+
+/// Handles one request. Never fails: every error becomes a response, and
+/// every response carries the frame's headers.
+pub async fn handle<H: Host + Ambient>(
+    host: Arc<H>,
+    assets: &'static [Asset],
+    mut request: Request<Body>,
+) -> Response<Body> {
+    let started = host.monotonic_ns();
+    let request_id = RequestId::for_request(request.headers(), &*host);
+    let nonce = StyleNonce::generate(&*host);
+    let method = request.method().clone();
+    let api = is_api(request.uri().path());
+
+    let mut cause = None;
+    let mut response = if body_too_large(&request) {
+        ApiError::too_large().into_response()
+    } else if request.extensions().get::<Malformed>().is_some()
+        || decode_path(request.uri().path()).is_none()
+    {
+        ApiError::bad_path().into_response()
+    } else {
+        match Settings::from_config(host.config()) {
+            Err(error) => {
+                cause = Some(error.cause);
+                ApiError::internal().into_response()
+            }
+            Ok(settings) => {
+                let extensions = request.extensions_mut();
+                extensions.insert(request_id.clone());
+                extensions.insert(nonce.clone());
+                extensions.insert(settings);
+                router::call(router::router(Arc::clone(&host), assets), request).await
+            }
+        }
+    };
+
+    let code = finish(&mut response, &request_id, &nonce, api);
+    if method == Method::HEAD {
+        *response.body_mut() = Body::empty();
+    }
+    let route = response
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("fallback", MatchedPath::as_str);
+    log::request(
+        &*host,
+        &RequestOutcome {
+            request_id: request_id.as_str(),
+            method: &method,
+            route,
+            status: response.status().as_u16(),
+            duration_ms: host.monotonic_ns().saturating_sub(started) / 1_000_000,
+            code,
+            cause,
+        },
+    );
+    response
+}
+
+fn body_too_large(request: &Request<Body>) -> bool {
+    request.extensions().get::<BodyTooLarge>().is_some()
+        || request
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .is_some_and(|length| length > MAX_BODY_BYTES)
+}
+
+/// Writes the error envelope and the frame's headers; returns the error
+/// code of an error response.
+fn finish(
+    response: &mut Response<Body>,
+    request_id: &RequestId,
+    nonce: &StyleNonce,
+    api: bool,
+) -> Option<ErrorCode> {
+    let status = response.status();
+    let error = match response.extensions_mut().remove::<ApiError>() {
+        Some(error) => Some(error),
+        None if status.is_client_error() || status.is_server_error() => {
+            Some(ApiError::for_status(status))
+        }
+        None => None,
+    };
+    if let Some(error) = &error {
+        *response.body_mut() = Body::from(error.envelope(request_id.as_str()));
+        let headers = response.headers_mut();
+        headers.remove(CONTENT_LENGTH);
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    }
+
+    let headers = response.headers_mut();
+    security::apply(headers, nonce);
+    if let Ok(id) = HeaderValue::from_str(request_id.as_str()) {
+        headers.insert(HeaderName::from_static(request_id::RESPONSE_HEADER), id);
+    }
+    headers.insert(
+        HeaderName::from_static(BUILD_HEADER),
+        HeaderValue::from_static(BUILD),
+    );
+    // An error is never cached; an API answer only when its route says so
+    // (with an `ETag`).
+    if error.is_some() || (api && !headers.contains_key(CACHE_CONTROL)) {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static(CACHE_NO_STORE));
+    }
+    error.map(|error| error.code())
+}

@@ -39,7 +39,7 @@ describe('Offen', () => {
     renderConsole('/chat');
     const row = rowOf(await mineList(), 'Checkout langsam');
     await user.click(within(row).getByRole('button', { name: '✓ Ausblenden, bis der Alarm wieder feuert' }));
-    await waitFor(() => expect(screen.queryByText('Checkout langsam', { selector: 'strong' })).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Checkout langsam', { selector: 'strong' }) === null).toBe(true));
     expect((await mineList()).getAllByRole('listitem')).toHaveLength(4);
     expect(within(within(screen.getByRole('region', { name: 'Offen' })).getByRole('status')).getByText('Erledigt: Checkout langsam')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('link', { name: /^Offen/ }).textContent).toBe('Offen4'));
@@ -49,10 +49,10 @@ describe('Offen', () => {
     const user = userEvent.setup();
     renderConsole('/chat');
     await user.click(within(rowOf(await mineList(), 'Netto oder brutto?')).getByRole('button', { name: 'Netto' }));
-    await waitFor(() => expect(screen.queryByText('Netto oder brutto?')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Netto oder brutto?') === null).toBe(true));
     expect(screen.getByText('Entschieden (Netto): Netto oder brutto?')).toBeTruthy();
     await user.click(within(rowOf(await mineList(), 'Budget pro Konto bei Rahmenverträgen?')).getByRole('button', { name: 'Ignorieren' }));
-    await waitFor(() => expect(screen.queryByText('Budget pro Konto bei Rahmenverträgen?')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Budget pro Konto bei Rahmenverträgen?') === null).toBe(true));
   });
 
   test('a refused action brings the item back and says why', async () => {
@@ -120,33 +120,48 @@ describe('Channel', () => {
   test('a message that reached the component without an answer is not stored twice when sent again', async () => {
     const user = userEvent.setup();
     const keys: string[] = [];
-    let lose = false;
+    const reads: string[] = [];
+    // The answers to the sends are lost, and the line is down for the reads.
+    let loseAnswers = false;
+    let lineDown = false;
     const lossy =
       (fetch: FetchLike): FetchLike =>
       async (url, init) => {
         if (init.method !== 'POST' || !url.endsWith('/messages')) {
-          // The line is down: the reload after a write without an answer fails too.
-          if (lose && init.method === 'GET') throw new TypeError('network down');
+          // The reload after a write without an answer fails too, until the
+          // line is back: it must not show the message before the retry.
+          if (lineDown && init.method === 'GET') throw new TypeError('network down');
+          if (init.method === 'GET') reads.push(url);
           return fetch(url, init);
         }
         keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '');
         const response = await fetch(url, init);
         // Stored, but the answer is lost: on each of the client's own retries too.
-        if (lose) throw new TypeError('network down');
+        if (loseAnswers) throw new TypeError('network down');
         return response;
       };
-    renderConsole('/chat/lager', { wrap: lossy });
+    // No jitter: the client's own retries go out at once, not after up to
+    // 0.9 s of wall time each, so nothing races the click below.
+    const { runtime } = renderConsole('/chat/lager', { wrap: lossy, random: () => 0 });
     const box = await screen.findByRole('textbox', { name: 'Nachricht an #lager' });
-    lose = true;
+    loseAnswers = true;
+    lineDown = true;
     await user.type(box, 'Einmal, bitte.{Enter}');
-    expect(await screen.findByText(/^Nicht gesendet/, {}, { timeout: 10_000 })).toBeTruthy();
+    expect(await screen.findByText(/^Nicht gesendet/)).toBeTruthy();
     const tries = keys.length;
-    lose = false;
+    loseAnswers = false;
     await user.click(screen.getByRole('button', { name: 'Erneut senden' }));
+    // On a boolean or a number, never on an element: a failed expect on an
+    // element prints the whole happy-dom node, which took seconds per try.
     await waitFor(() => expect(keys.length).toBe(tries + 1));
     expect(new Set(keys).size).toBe(1);
-    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/)).toBeNull());
-    await waitFor(() => expect(screen.getAllByText('Einmal, bitte.')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/) === null).toBe(true));
+    // The line is back: the channel read from the component shows it once.
+    lineDown = false;
+    const before = reads.length;
+    act(() => runtime.cache.invalidate('/api/v1/chat/channels/lager/messages'));
+    await waitFor(() => expect(reads.length).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryAllByText('Einmal, bitte.').length).toBe(1));
   }, 20_000);
 
   test('an unknown channel says so', async () => {
@@ -205,7 +220,7 @@ describe('Channel, sending', () => {
     expect((field as HTMLInputElement).value).toBe('');
     held.refuse(false);
     await user.click(screen.getByRole('button', { name: 'Erneut senden' }));
-    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/) === null).toBe(true));
     expect(screen.getAllByText('Bitte prüfen.')).toHaveLength(1);
     expect(await a11yViolations()).toEqual([]);
   });
@@ -242,7 +257,7 @@ describe('Channel, sending', () => {
     const unsent = (await screen.findByText('Nicht angekommen.')).closest('li') as HTMLElement;
     expect(within(unsent).getByText('Nicht gesendet · Nicht bestätigt')).toBeTruthy();
     await user.click(within(unsent).getByRole('button', { name: 'Erneut senden' }));
-    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/) === null).toBe(true));
     expect(screen.getAllByText('Nicht angekommen.')).toHaveLength(1);
   });
 

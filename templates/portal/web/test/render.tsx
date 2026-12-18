@@ -86,11 +86,11 @@ export interface RenderOptions {
 }
 
 /**
- * Renders the whole console at a hash route on its one data path: the
- * client, the cache and `useResource` over the fixture responder.
+ * Renders the whole console at a path (`/projekte/shop`) on its one data
+ * path: the client, the cache and `useResource` over the fixture responder.
  */
-export function renderConsole(hash: string = '#/', options: RenderOptions = {}) {
-  window.location.hash = hash;
+export function renderConsole(path: string = '/', options: RenderOptions = {}) {
+  window.history.replaceState(null, '', path);
   const files = scenario(options.scenario ?? 'demo');
   const responder = createFixtureFetch({ files, ...(options.overrides ? { overrides: options.overrides } : {}) });
   const fetch = options.wrap ? options.wrap(responder) : responder;

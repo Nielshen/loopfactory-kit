@@ -7,12 +7,12 @@
  * console.
  */
 import type { IconName } from '@/components/icons';
-import { to } from '@/router';
+import { href, type Route } from '@/router';
 
 export type Place = 'top' | 'verwaltung';
 
 export interface NavEntry {
-  /** The route segment: `#/<id>` on top, `#/verwaltung/<id>` behind the gear. */
+  /** The route segment: `/<id>` on top, `/verwaltung/<id>` behind the gear. */
   readonly id: string;
   readonly label: string;
   readonly icon: IconName;
@@ -95,11 +95,64 @@ export function entries(place: Place, features: readonly string[]): NavEntry[] {
   return NAVIGATION.filter((e) => e.place === place && features.includes(e.feature));
 }
 
+/** The route of an entry: Chat and Projekte are sections of their own, the rest are entries. */
+export function entryRoute(entry: NavEntry): Route {
+  if (entry.place === 'verwaltung') return { name: 'admin', page: entry.id };
+  if (entry.id === 'chat') return { name: 'chat' };
+  if (entry.id === 'projekte') return { name: 'projects' };
+  return { name: 'entry', entry: entry.id };
+}
+
 export function entryHref(entry: NavEntry): string {
-  return to(entry.place === 'top' ? entry.id : `verwaltung/${entry.id}`);
+  return href(entryRoute(entry));
 }
 
 /** The switched-on entry a route points at, if any. */
 export function findEntry(place: Place, id: string | undefined, features: readonly string[]): NavEntry | undefined {
   return NAVIGATION.find((e) => e.place === place && e.id === id && features.includes(e.feature));
+}
+
+/** The section a route belongs to, as the navigation marks it: an entry id or `verwaltung`. */
+export function sectionOf(route: Route): string {
+  switch (route.name) {
+    case 'chat':
+    case 'offen':
+    case 'channel':
+      return 'chat';
+    case 'projects':
+    case 'project':
+      return 'projekte';
+    case 'admin':
+      return 'verwaltung';
+    case 'entry':
+      return route.entry;
+    default:
+      return '';
+  }
+}
+
+const LAST_CHANNEL = 'loopfactory.lastChannel';
+
+/** Remembers the channel the user was in last, for `g c` and the phone's Chat. */
+export function rememberChannel(id: string): void {
+  try {
+    window.sessionStorage.setItem(LAST_CHANNEL, id);
+  } catch {
+    // Storage blocked: `g c` opens Chat instead.
+  }
+}
+
+/** The channel the user was in last in this tab, if any. */
+export function lastChannel(): string | undefined {
+  try {
+    return window.sessionStorage.getItem(LAST_CHANNEL) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where Chat goes: the last channel, else Chat itself. */
+export function chatRoute(): Route {
+  const channel = lastChannel();
+  return channel === undefined ? { name: 'chat' } : { name: 'channel', channel };
 }

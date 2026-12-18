@@ -21,14 +21,14 @@ const as = (user: DemoUser) => ({ overrides: demoAccount(user) });
 
 describe('Navigation by feature', () => {
   test('the demo session switches on Chat and Projekte; Verwaltung has nothing, so there is no gear', async () => {
-    renderConsole('#/chat');
+    renderConsole('/chat');
     await signedIn('Mara Lindqvist');
     expect(await topLinks()).toEqual(['Chat', 'Projekte']);
     expect(screen.queryByRole('button', { name: 'Verwaltung' })).toBeNull();
   });
 
   test('a feature-off entry is absent from navigation and routes', async () => {
-    const view = renderConsole('#/projekte', { overrides: withFeatures(['chat', 'offen']) });
+    const view = renderConsole('/projekte', { overrides: withFeatures(['chat', 'offen']) });
     await signedIn('Mara Lindqvist');
     expect(await topLinks()).toEqual(['Chat']);
     expect(await screen.findByRole('heading', { name: 'Nicht gefunden', level: 1 })).toBeTruthy();
@@ -37,9 +37,9 @@ describe('Navigation by feature', () => {
 
     // A module, an extension and the Verwaltung entries: there only while their feature is.
     for (const [hash, heading] of [
-      ['#/dateien', 'Dateien'],
-      ['#/bestellungen', 'Bestellungen'],
-      ['#/verwaltung/kosten', 'Kosten'],
+      ['/dateien', 'Dateien'],
+      ['/bestellungen', 'Bestellungen'],
+      ['/verwaltung/kosten', 'Kosten'],
     ] as const) {
       const off = renderConsole(hash);
       expect(await screen.findByRole('heading', { name: 'Nicht gefunden', level: 1 })).toBeTruthy();
@@ -50,12 +50,12 @@ describe('Navigation by feature', () => {
 
   test('a switched-on extension and module show their empty state and where they come from', async () => {
     const user = userEvent.setup();
-    const ext = renderConsole('#/bestellungen', { overrides: withFeatures([...DEMO, 'shop.orders']) });
+    const ext = renderConsole('/bestellungen', { overrides: withFeatures([...DEMO, 'shop.orders']) });
     expect(await screen.findByRole('heading', { name: 'Bestellungen', level: 1 })).toBeTruthy();
     expect(screen.getByText('Erweiterung der App shop')).toBeTruthy();
     expect(screen.getByRole('link', { name: /Bestellungen/ }).getAttribute('aria-current')).toBe('page');
     ext.unmount();
-    renderConsole('#/chat', { overrides: withFeatures([...DEMO, 'costs', 'secrets', 'team', 'ai-models']) });
+    renderConsole('/chat', { overrides: withFeatures([...DEMO, 'costs', 'secrets', 'team', 'ai-models']) });
     await user.click(await screen.findByRole('button', { name: 'Verwaltung' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Kosten', 'Secrets', 'Team & Zugriff', 'KI-Modelle']);
@@ -66,7 +66,7 @@ describe('Navigation by feature', () => {
 
   test('the account menu shows who is signed in, the organisation and the role', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat', as('jonas'));
+    renderConsole('/chat', as('jonas'));
     await user.click(await signedIn('Jonas Falk'));
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByText('jonas@nordwerk.test')).toBeTruthy();
@@ -80,10 +80,10 @@ describe('Navigation by feature', () => {
         status: 401,
         headers: { 'content-type': 'application/json' },
       });
-    renderConsole('#/projekte/shop', { wrap: () => unauthenticated });
+    renderConsole('/projekte/shop', { wrap: () => unauthenticated });
     expect(await screen.findByRole('heading', { name: 'Nicht angemeldet', level: 1 })).toBeTruthy();
     const login = screen.getByRole('link', { name: 'Anmelden ↗' }).getAttribute('href') ?? '';
-    expect(decodeURIComponent(login)).toEndWith('#/projekte/shop');
+    expect(decodeURIComponent(login)).toEndWith('/projekte/shop');
   });
 });
 
@@ -100,7 +100,7 @@ describe('The session in another tab', () => {
         }
         return fetch(url, init);
       };
-    renderConsole('#/chat', { wrap });
+    renderConsole('/chat', { wrap });
     await signedIn('Mara Lindqvist');
     await screen.findByRole('heading', { name: 'Offen', level: 1 });
     const offenReads = () => reads.filter((url) => url === '/api/v1/offen').length;
@@ -120,7 +120,7 @@ describe('The session in another tab', () => {
 
 describe('Roles, from the session', () => {
   test('a reader reads the channels but has no composer', async () => {
-    renderConsole('#/chat/mara-b2b', as('lea'));
+    renderConsole('/chat/mara-b2b', as('lea'));
     await signedIn('Lea Kranz');
     expect(await screen.findByText('Nur lesen: deine Rolle schreibt nicht in Kanäle.')).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /Nachricht an/ })).toBeNull();
@@ -128,7 +128,7 @@ describe('Roles, from the session', () => {
   });
 
   test('a customer gets no platform: the component leaves it out of the projects', async () => {
-    renderConsole('#/projekte', as('jonas'));
+    renderConsole('/projekte', as('jonas'));
     await signedIn('Jonas Falk');
     await screen.findByRole('heading', { name: 'Apps · 3' });
     expect(screen.queryByRole('heading', { name: 'Plattform' })).toBeNull();
@@ -138,7 +138,7 @@ describe('Roles, from the session', () => {
 
 describe('Auf einen Blick', () => {
   test('apps, alerts, deploys and owner tasks above Offen, without a click', async () => {
-    renderConsole('#/chat');
+    renderConsole('/chat');
     const glance = await screen.findByRole('region', { name: 'Auf einen Blick' });
     expect(within(glance).getByText('Heute 4 Deploys, alle grün')).toBeTruthy();
     expect(within(within(glance).getByRole('region', { name: 'Apps ↗' })).getByText('1 Störung')).toBeTruthy();
@@ -146,12 +146,12 @@ describe('Auf einen Blick', () => {
     expect(within(alerts).getByText('3 offen')).toBeTruthy();
     // The worst alert is the one named, and the tile opens its numbers.
     expect(within(alerts).getByText('Shop: Checkout langsam')).toBeTruthy();
-    expect(within(alerts).getByRole('link').getAttribute('href')).toBe('#/projekte/shop/monitoring');
+    expect(within(alerts).getByRole('link').getAttribute('href')).toBe('/projekte/shop/monitoring');
     expect(within(within(glance).getByRole('region', { name: 'Aufgaben' })).getByText('1 überfällig')).toBeTruthy();
   });
 
   test('is not shown without the projects feature', async () => {
-    renderConsole('#/chat', { overrides: withFeatures(['chat', 'offen']) });
+    renderConsole('/chat', { overrides: withFeatures(['chat', 'offen']) });
     await screen.findByRole('heading', { name: 'Offen', level: 1 });
     expect(screen.queryByRole('region', { name: 'Auf einen Blick' })).toBeNull();
   });
@@ -160,18 +160,19 @@ describe('Auf einen Blick', () => {
 describe('Keyboard', () => {
   test('the first Tab reaches the skip link, which moves focus to the screen', async () => {
     const user = userEvent.setup();
-    renderConsole('#/projekte');
+    renderConsole('/projekte');
     await screen.findByRole('heading', { name: 'Projekte', level: 1 });
     await user.tab();
-    const skip = screen.getByRole('button', { name: 'Zum Inhalt springen' });
+    const skip = screen.getByRole('link', { name: 'Zum Inhalt springen' });
     expect(document.activeElement).toBe(skip);
     await user.keyboard('{Enter}');
-    expect(document.activeElement?.tagName).toBe('MAIN');
+    expect(document.activeElement?.id).toBe('inhalt');
+    expect(document.activeElement?.querySelector('main')).toBeTruthy();
   });
 
   test('Verwaltung opens with Enter, arrows move, Enter follows the entry', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat', { overrides: withFeatures([...DEMO, 'costs', 'secrets', 'team']) });
+    renderConsole('/chat', { overrides: withFeatures([...DEMO, 'costs', 'secrets', 'team']) });
     const gear = await screen.findByRole('button', { name: 'Verwaltung' });
     gear.focus();
     await user.keyboard('{Enter}');
@@ -180,13 +181,13 @@ describe('Keyboard', () => {
     await user.keyboard('{ArrowDown}');
     expect(document.activeElement?.textContent).toMatch(/^Secrets/);
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(window.location.hash).toBe('#/verwaltung/secrets'));
+    await waitFor(() => expect(window.location.pathname).toBe('/verwaltung/secrets'));
     expect(await screen.findByRole('heading', { name: 'Secrets', level: 1 })).toBeTruthy();
   });
 
   test('the theme is chosen in the account menu by keyboard and remembered', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat');
+    renderConsole('/chat');
     (await signedIn('Mara Lindqvist')).focus();
     await user.keyboard('{Enter}');
     const dark = await screen.findByRole('menuitemradio', { name: 'Dunkel' });
@@ -203,11 +204,11 @@ describe('Keyboard', () => {
 
 describe('Accessibility of the shell', () => {
   for (const [hash, user] of [
-    ['#/chat', 'mara'],
-    ['#/chat', 'jonas'],
-    ['#/chat/mara-b2b', 'lea'],
-    ['#/projekte', 'lea'],
-    ['#/projekte/plattform', 'mara'],
+    ['/chat', 'mara'],
+    ['/chat', 'jonas'],
+    ['/chat/mara-b2b', 'lea'],
+    ['/projekte', 'lea'],
+    ['/projekte/plattform', 'mara'],
   ] as const) {
     test(`no axe violations on ${hash} as ${user}`, async () => {
       renderConsole(hash, as(user));

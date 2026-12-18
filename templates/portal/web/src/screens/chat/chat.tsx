@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { split, waitsOnMe } from '@/lib/open';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProjects } from '@/resources';
-import { to, type Route } from '@/router';
+import { to } from '@/router';
 import { de } from '@/text/de';
 import { Channel } from './channel';
 import { Glance } from './glance';
@@ -218,7 +218,18 @@ function Start({ offen, projects, glance }: { offen: readonly BallItem[] | undef
  * Chat, the centre of the console: Offen and every channel. Offen, and the
  * projects' names and kinds, only when the session has their features.
  */
-export function Chat({ channelId, route, session }: { channelId: string | undefined; route: Route; session: Session }) {
+export function Chat({
+  channelId,
+  message,
+  query,
+  session,
+}: {
+  channelId: string | undefined;
+  /** The message a link points at: `/chat/<channel>/<message>`. */
+  message?: string | undefined;
+  query: URLSearchParams;
+  session: Session;
+}) {
   const withOffen = hasFeature(session, 'offen');
   const withProjects = hasFeature(session, 'projects');
   const channels = useChannels();
@@ -234,7 +245,7 @@ export function Chat({ channelId, route, session }: { channelId: string | undefi
   const groups = group(list, projectList);
   const channel = list.find((c) => c.id === channelId);
   const count = items === undefined ? undefined : split(items).mine.length;
-  const highlight = route.query.get('m') ?? undefined;
+  const highlight = message;
   return (
     <main className="mx-auto box-border flex max-w-[1440px] flex-col gap-3 px-3 pb-8 pt-3 md:flex-row md:items-start md:gap-4 md:px-6 md:pt-4">
       <Sidebar groups={groups} current={channel?.id} count={count} items={items ?? []} projects={projectList} />
@@ -253,7 +264,7 @@ export function Chat({ channelId, route, session }: { channelId: string | undefi
             projects={projectList}
             session={session}
             {...(highlight ? { highlight } : {})}
-            prefill={route.query.get('frage') ?? ''}
+            prefill={query.get('frage') ?? ''}
           />
         )}
       </div>

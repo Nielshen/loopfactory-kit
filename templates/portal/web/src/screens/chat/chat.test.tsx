@@ -9,7 +9,7 @@ const rowOf = (list: ReturnType<typeof within>, title: string) => list.getByText
 
 describe('Offen', () => {
   test('is the default view: Bei mir and Bei anderen across all projects, each with why it is open', async () => {
-    renderConsole('#/chat');
+    renderConsole('/chat');
     const mine = await mineList();
     expect(mine.getAllByRole('listitem')).toHaveLength(5);
     expect(within(rowOf(mine, 'Checkout langsam')).getByText('Alarm')).toBeTruthy();
@@ -22,7 +22,7 @@ describe('Offen', () => {
   });
 
   test('the sidebar shows Offen first with its count, then the platform, the apps and the general channels', async () => {
-    renderConsole('#/chat');
+    renderConsole('/chat');
     const nav = await screen.findByRole('navigation', { name: 'Kanäle' });
     const links = within(nav).getAllByRole('link');
     expect(links[0]?.textContent).toBe('Offen5');
@@ -36,7 +36,7 @@ describe('Offen', () => {
 
   test('✓ makes an item disappear and says what was done', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat');
+    renderConsole('/chat');
     const row = rowOf(await mineList(), 'Checkout langsam');
     await user.click(within(row).getByRole('button', { name: '✓ Ausblenden, bis der Alarm wieder feuert' }));
     await waitFor(() => expect(screen.queryByText('Checkout langsam', { selector: 'strong' })).toBeNull());
@@ -47,7 +47,7 @@ describe('Offen', () => {
 
   test('a quick answer and Ignorieren settle items too', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat');
+    renderConsole('/chat');
     await user.click(within(rowOf(await mineList(), 'Netto oder brutto?')).getByRole('button', { name: 'Netto' }));
     await waitFor(() => expect(screen.queryByText('Netto oder brutto?')).toBeNull());
     expect(screen.getByText('Entschieden (Netto): Netto oder brutto?')).toBeTruthy();
@@ -63,7 +63,7 @@ describe('Offen', () => {
         init.method === 'POST' && url.startsWith('/api/v1/offen/')
           ? new Response(JSON.stringify({ error: { code: 'conflict', message: 'changed', requestId: 'r' } }), { status: 409 })
           : fetch(url, init);
-    renderConsole('#/chat', { wrap: refuse });
+    renderConsole('/chat', { wrap: refuse });
     await user.click(within(rowOf(await mineList(), 'Checkout langsam')).getByRole('button', { name: /^✓/ }));
     expect(await screen.findByText(/^Nicht gespeichert: Checkout langsam/)).toBeTruthy();
     expect((await mineList()).getByText('Checkout langsam')).toBeTruthy();
@@ -72,13 +72,13 @@ describe('Offen', () => {
   test('one finding across projects is one item with the projects as chips', async () => {
     const offen = structuredClone(scenario('demo')['offen']) as { items: { id: string; projects: string[] }[] };
     for (const item of offen.items) if (item.id === 'i-task-fx-dt-1') item.projects = ['mara-b2b', 'shop', 'lager'];
-    renderConsole('#/chat', { overrides: { offen } });
+    renderConsole('/chat', { overrides: { offen } });
     const chips = within(within(rowOf(await mineList(), 'Zugang des Mail-Versands erneuern')).getByLabelText('Betroffene Projekte'));
     expect(chips.getAllByText(/./).map((c) => c.textContent)).toEqual(['Mara B2B', 'Shop', 'Lager']);
   });
 
   test('has no axe violations', async () => {
-    renderConsole('#/chat');
+    renderConsole('/chat');
     await mineList();
     expect(await a11yViolations()).toEqual([]);
   });
@@ -87,7 +87,7 @@ describe('Offen', () => {
 describe('Channel', () => {
   test('the strip shows only what is open for this channel’s project', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat/mara-b2b');
+    renderConsole('/chat/mara-b2b');
     const strip = await screen.findByRole('button', { name: /offen hier/ });
     expect(strip.textContent).toContain('3 offen hier');
     await user.click(strip);
@@ -98,7 +98,7 @@ describe('Channel', () => {
   });
 
   test('shows text with mentions, deploys as lines and alerts as cards that link to Monitoring', async () => {
-    renderConsole('#/chat/mara-b2b');
+    renderConsole('/chat/mara-b2b');
     expect(await screen.findByRole('heading', { name: '# mara-b2b', level: 1 })).toBeTruthy();
     const messages = within(screen.getByRole('list', { name: 'Nachrichten' }));
     expect(await messages.findByText('Wo ist das Limit für Freigaben definiert?')).toBeTruthy();
@@ -106,12 +106,12 @@ describe('Channel', () => {
     expect(messages.getByText('Versandlabel als PDF')).toBeTruthy();
     expect(messages.getByText('1 Antwort')).toBeTruthy();
     const alert = messages.getByText('Freigabe-Mails verzögert').closest('li') as HTMLElement;
-    expect(within(alert).getByRole('link', { name: 'Monitoring ↗' }).getAttribute('href')).toBe('#/projekte/mara-b2b/monitoring');
+    expect(within(alert).getByRole('link', { name: 'Monitoring ↗' }).getAttribute('href')).toBe('/projekte/mara-b2b/monitoring');
   });
 
   test('a sent message appears in the channel', async () => {
     const user = userEvent.setup();
-    renderConsole('#/chat/lager');
+    renderConsole('/chat/lager');
     await user.type(await screen.findByRole('textbox', { name: 'Nachricht an #lager' }), 'Ja, auch für die Außenlager.{Enter}');
     expect(await screen.findByText('Ja, auch für die Außenlager.')).toBeTruthy();
     expect((screen.getByRole('textbox', { name: 'Nachricht an #lager' }) as HTMLInputElement).value).toBe('');
@@ -131,7 +131,7 @@ describe('Channel', () => {
         if (lose) throw new TypeError('network down');
         return response;
       };
-    renderConsole('#/chat/lager', { wrap: lossy });
+    renderConsole('/chat/lager', { wrap: lossy });
     const box = await screen.findByRole('textbox', { name: 'Nachricht an #lager' });
     await user.type(box, 'Einmal, bitte.{Enter}');
     expect(await screen.findByText(/^Nicht gesendet/, {}, { timeout: 10_000 })).toBeTruthy();
@@ -144,12 +144,12 @@ describe('Channel', () => {
   }, 20_000);
 
   test('an unknown channel says so', async () => {
-    renderConsole('#/chat/nirgends');
+    renderConsole('/chat/nirgends');
     expect(await screen.findByRole('heading', { name: 'Kanal nicht gefunden', level: 1 })).toBeTruthy();
   });
 
   test('has no axe violations', async () => {
-    renderConsole('#/chat/mara-b2b');
+    renderConsole('/chat/mara-b2b');
     await screen.findByText('Wo ist das Limit für Freigaben definiert?');
     expect(await a11yViolations()).toEqual([]);
   });

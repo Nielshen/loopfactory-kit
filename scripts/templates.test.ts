@@ -31,6 +31,18 @@ test('the component templates share one Rust toolchain, the one CI pins', async 
   expect(await read('portal', 'rust-toolchain.toml')).toBe(await read('wasm-app', 'rust-toolchain.toml'));
 });
 
+test('the component templates share the gate configs and the lint set', async () => {
+  // The kit files below carry #[expect]s: a template without the same lints
+  // would fail them as unfulfilled expectations.
+  for (const file of ['clippy.toml', 'rustfmt.toml', '.config/nextest.toml']) {
+    expect(await read('portal', file)).toBe(await read('wasm-app', file));
+  }
+  const lints = (toml: string) => toml.slice(toml.indexOf('[workspace.lints.rust]'), toml.indexOf('\n[lints]'));
+  const portal = lints(await read('portal', 'Cargo.toml'));
+  expect(portal).toContain('allow_attributes_without_reason = "deny"');
+  expect(lints(await read('wasm-app', 'Cargo.toml'))).toBe(portal);
+});
+
 test('the kit traits and fakes are the same in both component templates', async () => {
   // A copy until the kit ships them as one crate; change both together.
   for (const file of ['src/kit/mod.rs', 'src/kit/fake.rs']) {

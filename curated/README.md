@@ -1,0 +1,158 @@
+# The curated list
+
+What a tenant app may build with. Nothing outside this list may be added
+to an app: no other crate, no other npm package, no git or path dependency
+on outside code. The coding agent writes everything else for the app, with
+tests, and may take only ideas from outside packages.
+
+- [`crates.toml`](crates.toml): the Rust crates, machine-readable.
+- [`npm.toml`](npm.toml): the npm packages, machine-readable.
+- This file: the same lists for people, with the reasons.
+
+`scripts/curated.test.ts` fails when a name is in one place and not in the
+other.
+
+## Why the list is short
+
+- Every outside package is code the platform builds, scans and answers
+  for.
+- In Rust, a `build.rs` script and a procedural macro run arbitrary code
+  at build time, with the build's rights.
+- Network, TLS, database, key-value and messaging come from the host
+  through the kit's traits, so an app needs no client library for them.
+- What is left is small enough for an agent to write per app, except the
+  critical functions below, where a vetted library beats code written per
+  app (cryptography above all).
+
+## Rules
+
+1. **Only listed packages, only listed features.** A crate's default
+   features count as allowed unless its row says otherwise.
+2. **Transitive dependencies come with a listed package** at the versions
+   of the template's lockfile. They are not a licence to depend on them
+   directly: a direct dependency must have its own row.
+3. **Versions are pinned in the kit, not here.** The pins are the
+   templates' `Cargo.toml`, `Cargo.lock`, `package.json` and `bun.lock`;
+   a `version` in `crates.toml` repeats a pin that a decision fixed. On
+   the platform, builds resolve only from the platform's own Cargo and npm
+   registries, which hold only the listed versions.
+4. **Pure Rust is the default.** A crate with C code needs the WASI SDK in
+   the build image and says so in its row.
+5. **A missing library is a request to the platform,** not a reason to
+   add it. Until it is listed, write the part you need, with tests.
+6. **A change to this list, or to an app's use of a listed cryptography,
+   login or payment library, is reviewed by a person.**
+
+## Rust crates
+
+Checked for `wasm32-wasip2` with `cargo check`, partly run in Wasmtime.
+Where a row offers two crates, an app picks one and stays with it.
+
+| Purpose | Crates or kit trait | Notes |
+|---|---|---|
+| WASI async runtime, HTTP server and client | `wstd` | instead of tokio's net and hyper |
+| WIT bindings, async host interfaces | `wit-bindgen`, `futures` | `wit-bindgen` `=0.60.0` with `async-spawn`; `futures` 0.3.34 comes with that feature. See [the amendment](#amendment-2026-12-18-wit-bindgen-and-futures) |
+| HTTP routing | `axum`, `wstd-axum` | `axum` without default features; the base of the server side of `kit::http` |
+| Outgoing HTTP | `kit::http` on `wasi:http` | instead of `reqwest` |
+| Database | `kit::db`, with `sea-query` and `postgres-types` | instead of `sqlx`, `tokio-postgres` |
+| Key-value | `kit::kv` | on NATS key-value |
+| Messaging and realtime | `kit::bus` | on NATS, and NATS over WebSocket in the browser; instead of `async-nats`, `tokio-tungstenite` |
+| RPC | `connectrpc`, `prost` | instead of the `tonic` transport; the runtime is still open |
+| Async helpers | `tokio` | only `rt`, `sync`, `time`, `macros`, `io-util` |
+| Serialisation | `serde`, `serde_json` | |
+| Validation | `garde`, `validator` | `garde` first |
+| TypeScript types, OpenAPI | `ts-rs`, `utoipa` | |
+| Password hashing | `argon2`, `bcrypt` | `bcrypt` for old hashes only |
+| JWT, JOSE | `jsonwebtoken` | with the RustCrypto backend |
+| Cryptography | `ring`, or RustCrypto: `sha2`, `hmac`, `aes-gcm`, `ed25519-dalek`; `aws-lc-rs` | `aws-lc-rs` only with the WASI SDK |
+| TLS, rarely needed | `rustls` | with `ring`; the host normally ends HTTPS |
+| OIDC, OAuth, WebAuthn, TOTP | `openidconnect`, `oauth2`, `webauthn-rs`, `totp-rs` | their HTTP goes through `kit::http` |
+| Errors | `thiserror`, `anyhow` | |
+| Logging, tracing | `tracing`, `tracing-subscriber` | JSON output |
+| Time | `time`, `chrono` | |
+| IDs, randomness | `uuid`, `rand`, `getrandom` | `uuid` with `v4`, `v7` |
+| Regular expressions | `regex` | |
+| Images | `image` | heavy work goes to the platform's `media` capability |
+| Compression | `flate2`, `ruzstd`, `zstd`, `lz4_flex` | |
+| Archives | `zip` | |
+| Creating PDFs | `typst`, `typst-pdf`, `printpdf` | |
+| Editing PDFs | `lopdf` | |
+| Office files | `calamine`, `rust_xlsxwriter`, `docx-rs` | |
+| Markdown, templates | `pulldown-cmark`, `comrak`, `askama`, `maud`, `minijinja` | |
+| Rust server-side rendering, optional | `leptos`, `leptos_wasi` | SSR only; a pilot |
+| Mail | `lettre` | as a message builder only; sending goes through the platform's `mail` capability |
+| SQLite, temporary only | `rusqlite` | bundled, with the WASI SDK; never persistent storage |
+
+The kit traits (`kit::http`, `kit::db`, `kit::kv`, `kit::bus`) are not
+crates from a registry: they are the kit's own code, today in
+`templates/wasm-app/src/kit/`.
+
+### Not used
+
+These are refused, because the host or a kit trait does their job, or
+because they need what a component does not have (sockets, threads, a file
+system, processes):
+
+- `reqwest`: use `kit::http`.
+- `sqlx`, `tokio-postgres`: use `kit::db`.
+- `async-nats`, `tokio-tungstenite`, `redis`: use `kit::bus` and
+  `kit::kv`.
+- the `tonic` transport: use `connectrpc`.
+- `axum` with default features: they pull in `hyper` and `tokio`'s
+  network.
+- `tokio`'s features `fs`, `net`, `process`, `signal`,
+  `rt-multi-thread`.
+
+### Amendment 2026-12-18: wit-bindgen and futures
+
+The `wasmcloud:nats` interfaces of wasmCloud 2 are async, and `wstd` does
+not cover them, so a component needs the async bindings of `wit-bindgen`
+itself. Added:
+
+- `wit-bindgen` `=0.60.0` with the feature `async-spawn`: the component's
+  WIT bindings and its async tasks.
+- `futures` 0.3.34: pulled in by `async-spawn`.
+
+Their transitive crates come with them, at the versions of
+[`templates/wasm-app/Cargo.lock`](../templates/wasm-app/Cargo.lock). Some
+run in the component (`bitflags`, the `futures-*` crates,
+`pin-project-lite`, `slab`); most run only at build time inside the
+`generate!` macro (`wit-bindgen-rust-macro`, `wit-bindgen-rust`,
+`wit-bindgen-core`, `wit-component`, `wit-parser`, `wasm-encoder`,
+`wasm-metadata`, `wasmparser`, `syn`, `quote`, `proc-macro2` and their
+helpers). A procedural macro is exactly the build-time risk this list
+exists for, so `wit-bindgen` moves only together with the host version,
+in a kit pull request.
+
+`wstd` stays on the list for `wasi:http`.
+
+## npm packages
+
+The list is the direct dependencies of the kit's console template
+(`templates/portal`), at its pins. The kit's own workspace packages
+(`@loopfactory/*`) are always allowed.
+
+Shipped to the browser:
+
+| Package | Purpose |
+|---|---|
+| `react`, `react-dom` | the UI library |
+| `radix-ui` | accessible primitives under the shadcn/ui components |
+| `class-variance-authority`, `clsx`, `tailwind-merge` | class names for the shadcn/ui components |
+| `@uppy/core`, `@uppy/aws-s3` | resumable uploads to an S3-compatible store |
+
+Build and test only:
+
+| Package | Purpose |
+|---|---|
+| `vite`, `@vitejs/plugin-react` | the build |
+| `tailwindcss`, `@tailwindcss/vite` | styles |
+| `typescript`, `@types/react`, `@types/react-dom`, `@types/bun` | types |
+| `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event` | component tests |
+| `@happy-dom/global-registrator` | a DOM for the tests |
+| `axe-core` | accessibility checks in the tests |
+
+shadcn/ui is not a package: its components are copied into the app
+(`components/ui/`) and belong to it. There is no schema or validation
+library, no data-fetching library, no router and no state library on the
+list: an app writes its fetch client, its guards and its routing itself.

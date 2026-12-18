@@ -71,7 +71,7 @@ change needs a restart.
 - **Another capability:** add a trait to `src/kit/`, a fake beside it,
   the import to `wit/world.wit`, its WIT under `wit/deps/`, and the
   implementation to `src/host.rs`. Name it in `app.toml`.
-- **Crates:** only those on the platform's curated list. `wit-bindgen`
+- **Crates:** only those on the [curated list](../../curated/README.md). `wit-bindgen`
   (and `futures`, which its `async-spawn` feature pulls in) is needed for
   any component.
 - **Tests:** use the fakes in `kit::fake` and `block_on`; the routes need

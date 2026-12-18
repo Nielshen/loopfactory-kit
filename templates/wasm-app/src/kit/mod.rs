@@ -3,11 +3,12 @@
 //! The app is written against these traits and plain types, never against
 //! a vendor's WIT. `crate::host` implements a trait once the component's
 //! world imports what it needs: in `templates/wasm-app` all of them, on
-//! `wasi:config` and `wasmcloud:nats`; in `templates/portal` the `Bus`, on
-//! `wasmcloud:nats/core`.
+//! `wasi:config` and `wasmcloud:nats`, but no `Stream`; in
+//! `templates/portal` the `Bus`, the `Kv` and the `Stream`, on
+//! `wasmcloud:nats`.
 //! `kit::fake` implements them in memory for tests. Another host needs only
-//! another implementation. This file and `fake.rs` are the same in both
-//! templates; a test in the kit compares them.
+//! another implementation. This file, `stream.rs` and `fake.rs` are the
+//! same in both templates; a test in the kit compares them.
 //!
 //! **The `Send` shape.** Every trait is `Send + Sync + 'static`, and every
 //! async method is written `fn …(&self, …) -> impl Future<Output = …> + Send`.
@@ -22,10 +23,13 @@
 
 pub mod fake;
 pub mod http;
+mod stream;
 
 use std::fmt;
 use std::future::Future;
 use std::time::Duration;
+
+pub use self::stream::{Published, Stored, Stream};
 
 /// What can go wrong when the app talks to its host. The message is for
 /// logs only: it can carry host details and must not reach a client.
@@ -156,6 +160,8 @@ pub trait Host: Send + Sync + 'static {
     type Bus: Bus;
     /// A bucket handle of the host's [`Kv`].
     type Kv: Kv;
+    /// A stream handle of the host's [`Stream`].
+    type Stream: Stream;
 
     /// The app's configuration.
     fn config(&self) -> &Self::Config;
@@ -163,4 +169,7 @@ pub trait Host: Send + Sync + 'static {
     fn bus(&self) -> &Self::Bus;
     /// The bucket `name`; the host refuses buckets the app was not granted.
     fn kv(&self, name: &str) -> Self::Kv;
+    /// The stream `name`; the host refuses streams the app was not
+    /// granted.
+    fn stream(&self, name: &str) -> Self::Stream;
 }

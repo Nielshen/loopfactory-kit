@@ -71,7 +71,7 @@ pub mod fake {
 
     use super::{Ambient, NoRandomness, fill_from};
     use crate::kit::Host;
-    use crate::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv};
+    use crate::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv, FakeStream};
 
     /// The wall clock of every test host: 2026-12-18T09:30:00.250Z.
     pub const NOW_UNIX_MS: u64 = 1_797_586_200_250;
@@ -127,6 +127,7 @@ pub mod fake {
         type Config = FakeConfig;
         type Bus = FakeBus;
         type Kv = FakeKv;
+        type Stream = FakeStream;
 
         fn config(&self) -> &FakeConfig {
             Host::config(&self.kit)
@@ -138,6 +139,10 @@ pub mod fake {
 
         fn kv(&self, name: &str) -> FakeKv {
             Host::kv(&self.kit, name)
+        }
+
+        fn stream(&self, name: &str) -> FakeStream {
+            Host::stream(&self.kit, name)
         }
     }
 

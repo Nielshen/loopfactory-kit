@@ -1,8 +1,9 @@
 //! In-memory hosts for tests: no runtime, no NATS, no cluster.
 //!
 //! The fakes record their calls and fail on demand: a bus subject answers
-//! with any `KitError`, and [`FakeHost::fail_next_kv`] makes the next
-//! key-value call fail. Their state sits behind `Mutex` (shared through
+//! with any `KitError`, [`FakeHost::fail_next_kv`] makes the next
+//! key-value call fail, and [`FakeHost::fail_next_stream`] the next stream
+//! call. Their state sits behind `Mutex` (shared through
 //! `Arc` where handles share it), so they are `Send + Sync` as the traits
 //! ask. A lock poisoned by a panicking test is recovered, never unwrapped.
 
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use super::{Bus, Config, Entry, Host, KitError, Kv};
+use super::{Bus, Config, Entry, Host, KitError, Kv, Published, Stored, Stream};
 
 type Reply = Box<dyn Fn(&[u8]) -> Result<Vec<u8>, KitError> + Send + Sync>;
 
@@ -293,7 +294,135 @@ impl Kv for FakeKv {
     }
 }
 
-/// A host for tests: a config map, a [`FakeBus`] and in-memory buckets.
+/// What a stream call asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamOp {
+    /// [`Stream::publish`]
+    Publish {
+        /// The subject published on.
+        subject: String,
+        /// The message id it carried.
+        msg_id: String,
+    },
+    /// [`Stream::get`]
+    Get {
+        /// The sequence asked for.
+        seq: u64,
+    },
+}
+
+/// One stream call the app made, refused ones included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamCall {
+    /// The stream the handle was for, granted or not.
+    pub stream: String,
+    /// What the call asked for.
+    pub op: StreamOp,
+}
+
+/// The streams of one [`FakeHost`], shared by every handle it gives out.
+#[derive(Debug, Default)]
+struct StreamState {
+    /// The messages of each stream, oldest first.
+    messages: BTreeMap<String, Vec<Stored>>,
+    /// The last sequence of each stream: like NATS, one counter per stream.
+    sequences: BTreeMap<String, u64>,
+    /// The sequence each message id was stored at, per stream.
+    ids: BTreeMap<(String, String), u64>,
+    failures: VecDeque<KitError>,
+    calls: Vec<StreamCall>,
+}
+
+/// One stream of a [`FakeHost`]. A stream the host was not given with
+/// [`FakeHost::with_stream`] is refused, as the platform refuses one the
+/// app did not name in `app.toml`. Its duplicate window never ends: a
+/// message id is a duplicate for the stream's whole life.
+#[derive(Debug, Clone)]
+pub struct FakeStream {
+    stream: String,
+    granted: bool,
+    state: Arc<Mutex<StreamState>>,
+}
+
+impl FakeStream {
+    /// Records the call, then answers with an injected failure, a refusal,
+    /// or what `apply` makes of the state, under one lock.
+    fn call<T>(
+        &self,
+        op: StreamOp,
+        apply: impl FnOnce(&mut StreamState) -> Result<T, KitError>,
+    ) -> Result<T, KitError> {
+        let mut state = lock(&self.state);
+        state.calls.push(StreamCall {
+            stream: self.stream.clone(),
+            op,
+        });
+        if let Some(error) = state.failures.pop_front() {
+            return Err(error);
+        }
+        if !self.granted {
+            return Err(KitError::Denied(format!("stream {}", self.stream)));
+        }
+        apply(&mut state)
+    }
+}
+
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the trait's signatures: a fake answers at once"
+)]
+impl Stream for FakeStream {
+    async fn publish(
+        &self,
+        subject: &str,
+        msg_id: &str,
+        body: Vec<u8>,
+    ) -> Result<Published, KitError> {
+        let op = StreamOp::Publish {
+            subject: subject.to_string(),
+            msg_id: msg_id.to_string(),
+        };
+        self.call(op, |state| {
+            let id = (self.stream.clone(), msg_id.to_string());
+            if let Some(&seq) = state.ids.get(&id) {
+                return Ok(Published {
+                    seq,
+                    duplicate: true,
+                });
+            }
+            let last = state.sequences.entry(self.stream.clone()).or_default();
+            *last += 1;
+            let seq = *last;
+            state.ids.insert(id, seq);
+            state
+                .messages
+                .entry(self.stream.clone())
+                .or_default()
+                .push(Stored {
+                    subject: subject.to_string(),
+                    seq,
+                    body,
+                });
+            Ok(Published {
+                seq,
+                duplicate: false,
+            })
+        })
+    }
+
+    async fn get(&self, seq: u64) -> Result<Option<Stored>, KitError> {
+        self.call(StreamOp::Get { seq }, |state| {
+            Ok(state
+                .messages
+                .get(&self.stream)
+                .and_then(|messages| messages.iter().find(|m| m.seq == seq))
+                .cloned())
+        })
+    }
+}
+
+/// A host for tests: a config map, a [`FakeBus`], in-memory buckets and
+/// in-memory streams.
 #[derive(Debug, Default)]
 pub struct FakeHost {
     /// What [`Config::get`] answers.
@@ -302,7 +431,10 @@ pub struct FakeHost {
     pub bus: FakeBus,
     /// The buckets the app was granted; any other is `Denied`.
     pub buckets: Vec<String>,
+    /// The streams the app was granted; any other is `Denied`.
+    pub streams: Vec<String>,
     kv: Arc<Mutex<KvState>>,
+    stream: Arc<Mutex<StreamState>>,
 }
 
 impl FakeHost {
@@ -322,6 +454,13 @@ impl FakeHost {
     #[must_use]
     pub fn bucket(mut self, name: &str) -> Self {
         self.buckets.push(name.to_string());
+        self
+    }
+
+    /// The host with the stream `name` granted.
+    #[must_use]
+    pub fn with_stream(mut self, name: &str) -> Self {
+        self.streams.push(name.to_string());
         self
     }
 
@@ -352,12 +491,33 @@ impl FakeHost {
     pub fn fail_next_kv(&self, error: KitError) {
         lock(&self.kv).failures.push_back(error);
     }
+
+    /// What the app stored in `stream`, oldest first.
+    pub fn stream_messages(&self, stream: &str) -> Vec<Stored> {
+        lock(&self.stream)
+            .messages
+            .get(stream)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The stream calls so far, of every stream, oldest first.
+    pub fn stream_calls(&self) -> Vec<StreamCall> {
+        lock(&self.stream).calls.clone()
+    }
+
+    /// Makes the next stream call, of any stream, fail with `error`.
+    /// Called again, it queues: each failure is used once, in order.
+    pub fn fail_next_stream(&self, error: KitError) {
+        lock(&self.stream).failures.push_back(error);
+    }
 }
 
 impl Host for FakeHost {
     type Config = FakeConfig;
     type Bus = FakeBus;
     type Kv = FakeKv;
+    type Stream = FakeStream;
 
     fn config(&self) -> &FakeConfig {
         &self.config
@@ -372,6 +532,14 @@ impl Host for FakeHost {
             bucket: name.to_string(),
             granted: self.buckets.iter().any(|b| b == name),
             state: Arc::clone(&self.kv),
+        }
+    }
+
+    fn stream(&self, name: &str) -> FakeStream {
+        FakeStream {
+            stream: name.to_string(),
+            granted: self.streams.iter().any(|s| s == name),
+            state: Arc::clone(&self.stream),
         }
     }
 }
@@ -434,6 +602,7 @@ mod tests {
     fn the_fakes_are_send_and_sync() {
         assert_send_sync::<FakeHost>();
         assert_send_sync::<FakeKv>();
+        assert_send_sync::<FakeStream>();
         assert_send_sync::<FakeBus>();
         assert_send_sync::<FakeConfig>();
     }
@@ -574,6 +743,75 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_stream_numbers_messages_and_drops_a_repeated_id() {
+        let host = FakeHost::new().with_stream("s");
+        let stream = host.stream("s");
+        let first = block_on(stream.publish("s.a", "id-1", b"one".to_vec()));
+        assert_eq!(
+            first,
+            Ok(Published {
+                seq: 1,
+                duplicate: false
+            })
+        );
+        let again = block_on(stream.publish("s.a", "id-1", b"other".to_vec()));
+        assert_eq!(
+            again,
+            Ok(Published {
+                seq: 1,
+                duplicate: true
+            })
+        );
+        assert_eq!(
+            block_on(stream.publish("s.b", "id-2", b"two".to_vec())).map(|p| p.seq),
+            Ok(2)
+        );
+        let stored = block_on(stream.get(1));
+        assert_eq!(
+            stored,
+            Ok(Some(Stored {
+                subject: "s.a".into(),
+                seq: 1,
+                body: b"one".to_vec()
+            })),
+            "a duplicate stores nothing"
+        );
+        assert_eq!(block_on(stream.get(3)), Ok(None));
+        assert_eq!(host.stream_messages("s").len(), 2);
+    }
+
+    #[test]
+    fn a_stream_fails_on_demand_refuses_an_ungranted_one_and_records_its_calls() {
+        let host = FakeHost::new().with_stream("s");
+        host.fail_next_stream(KitError::Timeout);
+        assert_eq!(
+            block_on(host.stream("s").publish("s.a", "id", Vec::new())),
+            Err(KitError::Timeout)
+        );
+        assert!(matches!(
+            block_on(host.stream("other").get(1)),
+            Err(KitError::Denied(_))
+        ));
+        assert_eq!(
+            host.stream_calls(),
+            [
+                StreamCall {
+                    stream: "s".into(),
+                    op: StreamOp::Publish {
+                        subject: "s.a".into(),
+                        msg_id: "id".into()
+                    }
+                },
+                StreamCall {
+                    stream: "other".into(),
+                    op: StreamOp::Get { seq: 1 }
+                },
+            ]
+        );
+        assert_eq!(host.stream_messages("s"), Vec::<Stored>::new());
     }
 
     #[test]

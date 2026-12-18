@@ -22,7 +22,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-nats-server -a 127.0.0.1 -p 4222 >"$work/nats.log" 2>&1 &
+# With JetStream, as the chat's grant in .wash/config.yaml expects.
+nats-server -js -sd "$work/jetstream" -a 127.0.0.1 -p 4222 >"$work/nats.log" 2>&1 &
 pids+=("$!")
 
 wash dev --non-interactive >"$work/wash.log" 2>&1 &

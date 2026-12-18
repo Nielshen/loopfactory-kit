@@ -39,7 +39,7 @@ use wit_bindgen::StreamResult;
 use crate::app::{self, MAX_BODY_BYTES};
 use crate::assets::ASSETS;
 use crate::kit::http::{Method, Request, Response};
-use crate::kit::{Bus, Config, Entry, Host, KitError, Kv};
+use crate::kit::{Bus, Config, Entry, Host, KitError, Kv, Published, Stored, Stream};
 
 struct Component;
 
@@ -161,6 +161,7 @@ impl Host for WasmCloud {
     type Config = WasiConfig;
     type Bus = NatsBus;
     type Kv = NatsKv;
+    type Stream = NoStream;
 
     fn config(&self) -> &WasiConfig {
         &WasiConfig
@@ -174,6 +175,10 @@ impl Host for WasmCloud {
         NatsKv {
             bucket: name.to_string(),
         }
+    }
+
+    fn stream(&self, _name: &str) -> NoStream {
+        NoStream
     }
 }
 
@@ -316,5 +321,33 @@ fn kit_error(error: NatsError) -> KitError {
         | NatsError::AlreadySettled
         | NatsError::AckOwnedByHost
         | NatsError::Unexpected(_)) => KitError::Unavailable(format!("{other:?}")),
+    }
+}
+
+/// No `wasmcloud:nats/jetstream` in the world: every stream call is
+/// denied. An app that needs a stream imports it and implements this as
+/// `templates/portal/src/host.rs` does.
+struct NoStream;
+
+fn no_jetstream() -> KitError {
+    KitError::Denied("the world imports no wasmcloud:nats/jetstream".into())
+}
+
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "the trait's signatures: an answer without an import has nothing to await"
+)]
+impl Stream for NoStream {
+    async fn publish(
+        &self,
+        _subject: &str,
+        _msg_id: &str,
+        _body: Vec<u8>,
+    ) -> Result<Published, KitError> {
+        Err(no_jetstream())
+    }
+
+    async fn get(&self, _seq: u64) -> Result<Option<Stored>, KitError> {
+        Err(no_jetstream())
     }
 }

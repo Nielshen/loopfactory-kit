@@ -13,7 +13,7 @@ the only module that sees the bindings. Another host needs only another
 | Path | What |
 |---|---|
 | `src/app.rs` | the routes, on plain types |
-| `src/kit/` | `Config`, `Bus`, `Kv`, `Host`, plain HTTP types, in-memory fakes |
+| `src/kit/` | `Config`, `Bus`, `Kv`, `Stream`, `Host`, plain HTTP types, in-memory fakes |
 | `src/host.rs` | wasmCloud: `wasi:http/handler@0.3.2`, `wasi:config/store@0.2.0-rc.1`, `wasmcloud:nats/{core,kv}@0.1.4` (wasm32 only) |
 | `build.rs` | embeds `web/dist`; standard library only |
 | `web/` | the frontend: Vite, React, Tailwind, shadcn/ui on `@loopfactory/tokens` |
@@ -43,7 +43,7 @@ else is revalidated; HTML carries a content security policy.
 
 ## The kit traits
 
-`Config`, `Bus`, `Kv` and `Host` in `src/kit/mod.rs` have one shape:
+`Config`, `Bus`, `Kv`, `Stream` and `Host` in `src/kit/` have one shape:
 
 ```rust
 pub trait Kv: Send + Sync + 'static {
@@ -80,14 +80,24 @@ pub trait Kv: Send + Sync + 'static {
   expected revision, else `KitError::RevisionMismatch` with the current
   one. State two requests may change at once is written that way, never
   read, changed and `put`.
+- **Streams:** `Stream::publish` appends with a message id, and within
+  the stream's duplicate window a second publish with that id stores
+  nothing and answers the first one's sequence, marked `duplicate`;
+  `get` reads one message by sequence. There is no scan: what a request
+  reads again belongs in a bucket. This template's world imports no
+  JetStream, so its host denies every stream call (`NoStream`);
+  `templates/portal` implements it on `wasmcloud:nats/jetstream`. The
+  fake (`FakeHost::with_stream`) records its calls
+  (`FakeHost::stream_calls`) and fails on demand
+  (`FakeHost::fail_next_stream`).
 
 If a later `wit-bindgen` makes its import futures non-`Send`, `host.rs`
 runs each host call with `wit_bindgen::spawn_local` and hands back the
 receiving end of a `futures::channel::oneshot`, which is `Send`; the
 traits stay as they are.
 
-`templates/portal/src/kit/` holds a copy of `mod.rs` and `fake.rs`;
-change both together (`scripts/templates.test.ts` fails if they differ).
+`templates/portal/src/kit/` holds a copy of `mod.rs`, `stream.rs` and
+`fake.rs`; change both together (`scripts/templates.test.ts` fails if they differ).
 
 ## The gates
 
@@ -99,7 +109,8 @@ cargo-machete and cargo-deny. `Cargo.toml` `[workspace.lints]`,
 are the shape's, `deny.toml`'s marked lists filled for this crate's tree.
 A lint is loosened only with `#[expect(lint, reason = "…")]`: here on the
 bindings module (`unsafe_code`), the one log function in `src/app.rs`
-(`print_stderr`) and the kit fakes (`unused_async_trait_impl`).
+(`print_stderr`), the kit fakes and `NoStream` in `src/host.rs`
+(`unused_async_trait_impl`).
 
 ## Build and test
 

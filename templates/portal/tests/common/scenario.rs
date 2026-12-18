@@ -27,7 +27,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request};
 use portal::Ambient;
 use portal::ambient::NoRandomness;
-use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, block_on};
+use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, FakeStream, block_on};
 use portal::kit::{Bus, Host, KitError};
 use portal::platform::wire::{self, OPS, OpSpec};
 use serde_json::{Value, json};
@@ -404,6 +404,7 @@ impl Host for ScenarioHost {
     type Config = FakeConfig;
     type Bus = ScenarioBus;
     type Kv = FakeKv;
+    type Stream = FakeStream;
 
     fn config(&self) -> &FakeConfig {
         Host::config(&self.kit)
@@ -415,6 +416,10 @@ impl Host for ScenarioHost {
 
     fn kv(&self, name: &str) -> FakeKv {
         Host::kv(&self.kit, name)
+    }
+
+    fn stream(&self, name: &str) -> FakeStream {
+        Host::stream(&self.kit, name)
     }
 }
 

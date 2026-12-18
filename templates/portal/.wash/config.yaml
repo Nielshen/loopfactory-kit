@@ -6,14 +6,21 @@ build:
   component_path: target/wasm32-wasip2/release/portal.wasm
 
 # `wash dev` serves the portal on port 8000, against a local nats-server
-# (`nats-server -a 127.0.0.1`), no credentials. The grant is the subjects
-# of the capabilities in app.toml; on the platform the host owns the
-# connection, the credentials and the grant, and the account's imports
-# pin each subject to the app. Nothing answers on them here: a capability
-# call fails as `no responders` until the fake capabilities run.
+# (`nats-server -js -a 127.0.0.1`), no credentials. The grant is the
+# subjects of the capabilities in app.toml, and the chat's stream, its
+# subjects and its bucket. On the platform the host owns the connection,
+# the credentials and the grant, the account's imports pin each subject
+# to the app, and the platform creates the stream and the bucket. Here
+# nothing answers on the capability subjects: a call fails as `no
+# responders` until the fake capabilities run. The chat needs the stream
+# and the bucket made once (the `nats` CLI):
+#   nats stream add chat --subjects 'chat.*.msg' --storage file --defaults --allow-direct --dupe-window 2m
+#   nats kv add chat-state
 dev:
   plugins:
     - id: wasmcloud-nats
       config:
         servers: nats://127.0.0.1:4222
-        subject-allow: lf.cap.identity.v1.>,lf.cap.delivery.v1.>,lf.cap.insight.v1.>
+        subject-allow: lf.cap.identity.v1.>,lf.cap.delivery.v1.>,lf.cap.insight.v1.>,chat.>
+        stream-allow: chat
+        bucket-allow: chat-state

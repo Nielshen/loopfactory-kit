@@ -22,7 +22,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use portal::ambient::fake::TestHost;
 use portal::http::error::ApiError;
-use portal::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv, block_on};
+use portal::kit::fake::{FakeBus, FakeConfig, FakeHost, FakeKv, FakeStream, block_on};
 use portal::kit::{Bus, Host, KitError};
 use portal::platform::delivery::{DeploymentsRequest, ProjectRequest};
 use portal::platform::identity::{LoginBeginRequest, LoginCompleteRequest};
@@ -334,8 +334,9 @@ fn the_dev_grant_covers_exactly_the_capabilities() {
         .map(|c| format!("lf.cap.{}.{}.>", c.as_str(), wire::PROTOCOL))
         .collect::<Vec<_>>()
         .join(",");
+    // Then the chat's subjects, which `tests/chat_store.rs` checks.
     assert!(
-        wash.contains(&format!("subject-allow: {grant}\n")),
+        wash.contains(&format!("subject-allow: {grant},chat.>\n")),
         "{wash}"
     );
 }
@@ -509,6 +510,7 @@ impl Host for ScenarioHost {
     type Config = FakeConfig;
     type Bus = ScenarioBus;
     type Kv = FakeKv;
+    type Stream = FakeStream;
 
     fn config(&self) -> &FakeConfig {
         Host::config(&self.kit)
@@ -520,6 +522,10 @@ impl Host for ScenarioHost {
 
     fn kv(&self, name: &str) -> FakeKv {
         Host::kv(&self.kit, name)
+    }
+
+    fn stream(&self, name: &str) -> FakeStream {
+        Host::stream(&self.kit, name)
     }
 }
 

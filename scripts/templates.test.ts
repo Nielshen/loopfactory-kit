@@ -45,7 +45,7 @@ test('the component templates share the gate configs and the lint set', async ()
 
 test('the kit traits and fakes are the same in both component templates', async () => {
   // A copy until the kit ships them as one crate; change both together.
-  for (const file of ['src/kit/mod.rs', 'src/kit/fake.rs']) {
+  for (const file of ['src/kit/mod.rs', 'src/kit/stream.rs', 'src/kit/fake.rs']) {
     expect(await read('portal', file)).toBe(await read('wasm-app', file));
   }
 });
@@ -67,18 +67,39 @@ test('the wasm-app dev grants match app.toml', async () => {
   expect(wash).toContain('bucket-allow: notes');
 });
 
-test('the portal asks for the platform capabilities, and its world imports only WASI and NATS request/reply', async () => {
+test('the portal asks for the platform capabilities and the chat store, and its world imports only WASI and NATS', async () => {
   const { manifest: app } = await manifest('portal');
-  expect(app.capabilities).toEqual({ platform: ['identity', 'delivery', 'insight'] });
+  expect(app.capabilities).toEqual({
+    platform: ['identity', 'delivery', 'insight'],
+    keyvalue: { buckets: ['chat-state'] },
+    messaging: { streams: ['chat'] },
+  });
   expect(app.call ?? []).toEqual([]);
   const imports = [...(await read('portal', 'wit/world.wit')).matchAll(/^\s*import ([^;]+);/gm)].map((m) => m[1]);
-  expect(imports.filter((name) => !name?.startsWith('wasi:'))).toEqual(['wasmcloud:nats/core@0.1.4']);
+  expect(imports.filter((name) => !name?.startsWith('wasi:'))).toEqual([
+    'wasmcloud:nats/core@0.1.4',
+    'wasmcloud:nats/kv@0.1.4',
+    'wasmcloud:nats/jetstream@0.1.4',
+  ]);
 });
 
-test('the portal dev grant is the subjects of its platform capabilities', async () => {
+test('the portal code uses the bucket and the stream its app.toml names', async () => {
+  const { manifest: app } = await manifest('portal');
+  const source = await read('portal', 'src/chat/mod.rs');
+  const constant = (name: string) => source.match(new RegExp(`pub const ${name}: &str = "([^"]+)";`))?.[1];
+  const kv = app.capabilities?.keyvalue;
+  const messaging = app.capabilities?.messaging;
+  expect(typeof kv === 'object' ? kv.buckets : []).toEqual([constant('BUCKET') ?? '(missing)']);
+  expect(typeof messaging === 'object' ? messaging.streams : []).toEqual([constant('STREAM') ?? '(missing)']);
+});
+
+test('the portal dev grant is the subjects of its platform capabilities and the chat', async () => {
   const { manifest: app } = await manifest('portal');
   const grant = (app.capabilities?.platform ?? []).map((name) => `lf.cap.${name}.v1.>`).join(',');
-  expect(await read('portal', '.wash/config.yaml')).toContain(`subject-allow: ${grant}\n`);
+  const wash = await read('portal', '.wash/config.yaml');
+  expect(wash).toContain(`subject-allow: ${grant},chat.>\n`);
+  expect(wash).toContain('stream-allow: chat\n');
+  expect(wash).toContain('bucket-allow: chat-state\n');
 });
 
 test('the component templates vendor the same wasmcloud:nats WIT', async () => {

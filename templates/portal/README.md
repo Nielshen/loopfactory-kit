@@ -19,13 +19,14 @@ capabilities it calls are in `src/platform/`.
 
 | Path | What |
 |---|---|
-| `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness, the kit's `Bus` on `wasmcloud:nats/core` |
+| `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness, the kit's `Bus` on `wasmcloud:nats/core`, its `Kv` on `wasmcloud:nats/kv` and its `Stream` on `wasmcloud:nats/jetstream` |
 | `src/http/` | the request frame (`mod.rs`), the router (`router.rs`), the routes (`routes/`), the CSRF middleware (`csrf.rs`), the cookies (`session.rs`), static files, security headers, the error envelope, the request id |
 | `src/settings.rs` | the typed settings, parsed at the top of every request |
 | `src/log.rs` | the one log function: a JSON line per request |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
 | `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
-| `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
+| `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc). The routes come in K5c |
+| `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Stream`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
 | `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |
 | `web/scripts/bundle-check.ts` | after `vite build`: fails when `dist/` holds the fixture responder or a fixture |
@@ -37,11 +38,11 @@ capabilities it calls are in `src/platform/`.
 | `web/src/text/de.ts` | the text catalogue: one sentence per error code |
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
 | `fixtures/api/v1/demo/` | the demo organisation the UI runs on in `dev:ui`, `build:demo` and the tests (see "Data") |
-| `crates/domain/` | the pure rules: empty so far |
+| `crates/domain/` | the pure rules: page limits, and the chat's window, positions, cursors, send rate and key tokens (`chat.rs`, with property tests in `tests/chat.rs`) |
 | `wit/` | the world, and its dependencies vendored unchanged |
-| `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight` |
+| `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight`, the bucket `chat-state` and the stream `chat` |
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
-| `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios |
+| `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios, the chat store (`chat_store.rs`) |
 | `tests/snapshots/` | the `insta` snapshots of `tests/`, committed |
 | `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` (see "The gates" below) |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
@@ -258,7 +259,7 @@ template's expectations:
 | `crates/api/src/lib.rs` | `missing_docs` | the API's wire types: a field has a comment where its name and type do not say it all, and `ts-rs` copies it into the TypeScript |
 | `crates/api/src/validate.rs` | `clippy::ref_option`, `clippy::trivially_copy_pass_by_ref` | `garde` calls a custom validator as `fn(&T, &Context)` |
 | `crates/api/src/offen.rs`, `src/platform/insight.rs` (`TaskKind`); `crates/api/src/session.rs` (`PollHints`) | `clippy::enum_variant_names`; `clippy::struct_field_names` | the names serialise to the wire's |
-| `src/kit/fake.rs`, `src/host.rs` (`NoKv`) | `clippy::unused_async_trait_impl` | the kit traits' `async` signatures, on fakes that answer at once |
+| `src/kit/fake.rs` | `clippy::unused_async_trait_impl` | the kit traits' `async` signatures, on fakes that answer at once |
 | `src/kit/fake.rs` (`block_on`) | `clippy::panic` | a hung future fails a test |
 
 An inner `#![allow(lint, reason = "…")]` passes `allow_attributes`, which

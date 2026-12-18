@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import schema from "../schema/app.v1.json";
-import { KNOWN_FIELDS, MAX_MANIFEST_BYTES, outboundHost, parseAppManifest } from "./parse.ts";
+import { KNOWN_FIELDS, MAX_MANIFEST_BYTES, PLATFORM_CAPABILITIES, outboundHost, parseAppManifest } from "./parse.ts";
 import type { ManifestError, ParseResult } from "./types.ts";
 
 const FULL = `
@@ -15,6 +15,7 @@ postgres = true
 blobstore = false
 keyvalue = { buckets = ["sessions", "carts"] }
 messaging = true
+platform = ["identity", "insight"]
 
 [[call]]
 app = "billing"
@@ -57,7 +58,13 @@ describe("parseAppManifest: valid files", () => {
           outbound: ["api.payments.example", "*.example.org", "smtp.example.net:587"],
           public: ["shop.example.com"],
         },
-        capabilities: { postgres: true, blobstore: false, keyvalue: { buckets: ["sessions", "carts"] }, messaging: true },
+        capabilities: {
+          postgres: true,
+          blobstore: false,
+          keyvalue: { buckets: ["sessions", "carts"] },
+          messaging: true,
+          platform: ["identity", "insight"],
+        },
         call: [{ app: "billing", subject: "billing.invoice.create" }],
         service: [
           { name: "pdf", runtime: "native" },
@@ -185,6 +192,34 @@ describe("capabilities, call and service", () => {
     ]);
   });
 
+  test("platform capabilities: every known name passes", () => {
+    expect(parseAppManifest('schema = 1\n[capabilities]\nplatform = ["identity", "delivery", "insight"]\n')).toEqual({
+      manifest: { schema: 1, capabilities: { platform: ["identity", "delivery", "insight"] } },
+      warnings: [],
+    });
+    expect(parseAppManifest("schema = 1\n[capabilities]\nplatform = []\n")).toEqual({
+      manifest: { schema: 1, capabilities: { platform: [] } },
+      warnings: [],
+    });
+  });
+
+  test("platform capabilities: unknown names, duplicates and wrong types are refused", () => {
+    const list = errors(
+      parseAppManifest('schema = 1\n[capabilities]\nplatform = ["identity", "billing", "Identity", "identity", 1]\n'),
+    );
+    expect(list.map((e) => [e.code, e.path])).toEqual([
+      ["platform-capability", "capabilities.platform[1]"],
+      ["platform-capability", "capabilities.platform[2]"],
+      ["duplicate", "capabilities.platform[3]"],
+      ["type", "capabilities.platform[4]"],
+    ]);
+    expect(list[0]!.message).toContain("identity, delivery, insight");
+    expect(only('schema = 1\n[capabilities]\nplatform = "identity"\n')).toMatchObject({
+      code: "type",
+      path: "capabilities.platform",
+    });
+  });
+
   test("call entries", () => {
     const list = errors(
       parseAppManifest(
@@ -238,6 +273,11 @@ describe("schema/app.v1.json agrees with the parser", () => {
     expect(props(p["capabilities"]!.properties!["messaging"]!.oneOf![1])).toEqual([...KNOWN_FIELDS.messaging]);
     expect(props(p["call"]!.items)).toEqual([...KNOWN_FIELDS.call]);
     expect(props(p["service"]!.items)).toEqual([...KNOWN_FIELDS.service]);
+  });
+
+  test("the same platform capabilities", () => {
+    const platform = p["capabilities"]!.properties!["platform"] as Node & { items: { enum: string[] } };
+    expect(platform.items.enum).toEqual([...PLATFORM_CAPABILITIES]);
   });
 
   test("the same verdict on outbound entries", () => {

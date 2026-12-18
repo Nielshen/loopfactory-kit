@@ -35,7 +35,19 @@ export interface CapabilitiesV1 {
   keyvalue?: boolean | KeyValueOptionsV1;
   /** Streams in the tenant's NATS account. */
   messaging?: boolean | MessagingOptionsV1;
+  /**
+   * Services the platform itself offers the app, each by name from a
+   * closed list. The platform grants each one only if the tenant's
+   * allowance names it for this app.
+   */
+  platform?: PlatformCapabilityV1[];
 }
+
+/**
+ * `identity`: sign-in and sessions. `delivery`: projects, environments and
+ * versions. `insight`: metrics panels and alerts.
+ */
+export type PlatformCapabilityV1 = "identity" | "delivery" | "insight";
 
 export interface KeyValueOptionsV1 {
   /** Bucket names the app owns. */
@@ -80,7 +92,8 @@ export type ManifestErrorCode =
   | "port"
   | "domain"
   | "subject"
-  | "runtime";
+  | "runtime"
+  | "platform-capability";
 
 export interface ManifestError {
   code: ManifestErrorCode;
@@ -171,7 +184,8 @@ export type StandaloneWarningCode =
   | "postgres-unwired"
   | "nats-unwired"
   | "blobstore-unsupported"
-  | "service-not-rendered";
+  | "service-not-rendered"
+  | "platform-capability-not-available";
 
 export interface StandaloneWarning {
   code: StandaloneWarningCode;

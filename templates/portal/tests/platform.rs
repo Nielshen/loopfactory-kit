@@ -3,10 +3,12 @@
 //! the constants and `app.toml`, the nested timeouts, the one error
 //! mapping, and the module's layering.
 //!
-//! The package is found next to the template in the kit
-//! (`packages/console-protocol`) or, in a product repo, installed under
-//! `node_modules/@loopfactory/console-protocol`. Without it these tests
-//! fail: a contract test that cannot find its contract must not pass.
+//! The package is a dependency of `web/` (`web/package.json`): it is
+//! found where an install puts it, `web/node_modules` or a workspace's
+//! `node_modules` above, or next to the template in the kit
+//! (`packages/console-protocol`). Without it these tests fail: a contract
+//! test that cannot find its contract must not pass. `test/copied.sh`
+//! runs them in a copy of the template, as a product repo has it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -43,15 +45,16 @@ use serde_json::{Value, json};
 /// `v1/` of the protocol package.
 fn protocol() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    root.ancestors()
-        .flat_map(|dir| {
+    let installed = "node_modules/@loopfactory/console-protocol/v1";
+    std::iter::once(root.join("web").join(installed))
+        .chain(root.ancestors().flat_map(|dir| {
             [
+                dir.join(installed),
                 dir.join("packages/console-protocol/v1"),
-                dir.join("node_modules/@loopfactory/console-protocol/v1"),
             ]
-        })
+        }))
         .find(|dir| dir.join("ops.v1.json").is_file())
-        .expect("the protocol package @loopfactory/console-protocol is not installed")
+        .expect("the protocol package @loopfactory/console-protocol is not installed: bun install in web/")
 }
 
 fn read_json(path: &Path) -> Value {
@@ -687,10 +690,52 @@ fn every_scenario_exchange_reaches_the_client_as_documented() {
     assert!(walked > 150, "only {walked} exchanges walked");
 }
 
+/// The problem `parse_reply` finds in a reply of `spec`, if any.
+fn refusal(spec: &OpSpec, bytes: &[u8]) -> Option<String> {
+    use portal::platform::delivery::{Deployments, Notices, Project, Projects};
+    use portal::platform::identity::{LoginBegin, LoginComplete, Logout, Session};
+    use portal::platform::insight::{Alerts, HealthReport, Monitoring, Tasks};
+    fn problem<V: DeserializeOwned + Check>(spec: &OpSpec, bytes: &[u8]) -> Option<String> {
+        parse_reply::<V>(spec, bytes).err().map(|p| p.0)
+    }
+    match spec.id().as_str() {
+        "identity.login.begin" => problem::<LoginBegin>(spec, bytes),
+        "identity.login.complete" => problem::<LoginComplete>(spec, bytes),
+        "identity.session.get" => problem::<Session>(spec, bytes),
+        "identity.logout" => problem::<Logout>(spec, bytes),
+        "delivery.projects" => problem::<Projects>(spec, bytes),
+        "delivery.project" => problem::<Project>(spec, bytes),
+        "delivery.deployments" => problem::<Deployments>(spec, bytes),
+        "delivery.notices" => problem::<Notices>(spec, bytes),
+        "insight.monitoring" => problem::<Monitoring>(spec, bytes),
+        "insight.alerts" => problem::<Alerts>(spec, bytes),
+        "insight.tasks" => problem::<Tasks>(spec, bytes),
+        "insight.health" => problem::<HealthReport>(spec, bytes),
+        other => panic!("no Rust types for {other}"),
+    }
+}
+
+/// The ops whose malformed reply serde's shape check refuses, before any
+/// rule of the client: a wrong type, an unknown enum value, or bytes that
+/// are not JSON. serde names no path, so these come back with the path
+/// `""`. Every other malformed reply must be refused at one of its
+/// `expectProblems` paths, so a URL, handle or envelope rule cannot pass
+/// by an incidental shape error.
+const REFUSED_BY_SHAPE: &[(&str, &str)] = &[
+    ("delivery.deployments", "an integer id"),
+    ("delivery.notices", "not JSON"),
+    ("delivery.project", "rev is a number"),
+    ("delivery.projects", "an unknown health"),
+    ("identity.session.get", "an unknown role, pollMs a string"),
+    ("insight.monitoring", "a value as a string"),
+    ("insight.tasks", "an unknown error code"),
+];
+
 /// Every malformed exchange is refused by the client, raw bytes included,
-/// so none of the catalogue's broken replies reaches a handler.
+/// so none of the catalogue's broken replies reaches a handler; and for
+/// the reason the exchange names.
 #[test]
-fn every_malformed_exchange_is_refused() {
+fn every_malformed_exchange_is_refused_for_its_reason() {
     let host = Arc::new(ScenarioHost::new("malformed"));
     let mut refused = 0;
     for spec in stable_ops() {
@@ -709,6 +754,26 @@ fn every_malformed_exchange_is_refused() {
                 "{}: {result:?}",
                 spec.id()
             );
+
+            let bytes = match exchange["raw"].as_str() {
+                Some(raw) => raw.as_bytes().to_vec(),
+                None => serde_json::to_vec(&exchange["reply"]).unwrap(),
+            };
+            let problem = refusal(spec, &bytes).expect("refused");
+            let path = problem.split_once(": ").map_or("", |(path, _)| path);
+            let expected: Vec<&str> = exchange["expectProblems"]
+                .as_array()
+                .map(|list| list.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if REFUSED_BY_SHAPE.iter().any(|(id, _)| *id == spec.id()) {
+                assert_eq!(path, "", "{}: {problem}", spec.id());
+            } else {
+                assert!(
+                    expected.contains(&path),
+                    "{}: {problem}, want one of {expected:?}",
+                    spec.id()
+                );
+            }
             refused += 1;
         }
     }
@@ -1039,9 +1104,11 @@ fn the_platform_module_stays_within_its_layer() {
     let mut files = 0;
     for entry in fs::read_dir(&dir).unwrap().flatten() {
         let text = fs::read_to_string(entry.path()).unwrap();
+        // Comment lines go; a line of code is checked whole, so a `//`
+        // in a string (`https://`) hides nothing after it.
         let code: String = text
             .lines()
-            .map(|line| line.split("//").next().unwrap_or_default())
+            .filter(|line| !line.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
         for word in refused.iter().filter(|w| code.contains(**w)) {

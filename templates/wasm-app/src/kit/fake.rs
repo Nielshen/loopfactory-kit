@@ -79,7 +79,19 @@ impl FakeBus {
     }
 }
 
+/// The host's rule for a header (`wasmcloud:nats` `header-entry`): a
+/// name of printable ASCII without `:`, a value without CR or LF.
+fn header_refused(name: &str, value: &str) -> bool {
+    name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && b != b':')
+        || value.contains(['\r', '\n'])
+}
+
 impl Bus for FakeBus {
+    /// Records every call, refused ones included. A header the host would
+    /// refuse fails as `Denied`, as on wasmCloud.
     async fn request_with_headers(
         &self,
         subject: &str,
@@ -96,6 +108,9 @@ impl Bus for FakeBus {
             body: body.clone(),
             timeout,
         });
+        if let Some((name, _)) = headers.iter().find(|(n, v)| header_refused(n, v)) {
+            return Err(KitError::Denied(format!("invalid header {name:?}")));
+        }
         match self.handlers.get(subject) {
             Some(reply) => reply(&body),
             None => Err(KitError::NoResponders),
@@ -541,6 +556,29 @@ mod tests {
         );
         let subjects: Vec<String> = bus.calls().into_iter().map(|c| c.subject).collect();
         assert_eq!(subjects, ["slow", "echo", "nobody"]);
+    }
+
+    #[test]
+    fn the_bus_refuses_headers_the_host_refuses() {
+        let bus = FakeBus::default().on("echo", |body| Ok(body.to_vec()));
+        let second = Duration::from_secs(1);
+        for header in [
+            ("Lf-Session", "a\r\nX-Evil: 1"),
+            ("Lf-Session", "a\nb"),
+            ("Lf:Session", "a"),
+            ("Lf Session", "a"),
+            ("", "a"),
+            ("Lf-Séssion", "a"),
+        ] {
+            assert!(
+                matches!(
+                    block_on(bus.request_with_headers("echo", &[header], Vec::new(), second)),
+                    Err(KitError::Denied(_))
+                ),
+                "{header:?}"
+            );
+        }
+        assert_eq!(bus.calls().len(), 6, "refused calls are recorded too");
     }
 
     #[test]

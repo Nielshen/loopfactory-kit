@@ -84,6 +84,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The same tests in a copy outside the kit, as a product repo has it.
+      - run: test/copied.sh
+        if: matrix.template == 'portal'
       - run: bun run --cwd web build
       - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
       - name: wash and nats-server, checksums verified

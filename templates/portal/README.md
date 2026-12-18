@@ -31,6 +31,7 @@ capabilities it will call are in `src/platform/`.
 | `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight` |
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
 | `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios |
+| `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
 | `test/smoke.sh` | the component under `wash dev` against a local nats-server, its size budget, and its real WIT against `test/component.wit.snapshot` |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
@@ -185,9 +186,11 @@ and a `Budget`, and calls the traits `Identity`, `Delivery` and
   scenario's requests and replies round-trip through the Rust types, every
   exchange reaches its client as documented (values unchanged, refusals by
   code, every malformed reply refused, faults as timeout or unavailable),
-  and the op list, the constants and `app.toml` equal the package's. They
-  find the package next to the template in the kit or under
-  `node_modules/@loopfactory/console-protocol`, and fail without it.
+  and the op list, the constants and `app.toml` equal the package's. The
+  package is a dependency of `web/`; the tests find it in
+  `web/node_modules`, a workspace's `node_modules` above, or next to the
+  template in the kit, and fail without it. `test/copied.sh` runs them in
+  a copy outside the kit.
 
 ## What is built
 
@@ -291,7 +294,10 @@ instead of `<MockConsole>`.
 
 - Rename the crate in `Cargo.toml` and the component path in
   `.wash/config.yaml` together, and name your hosts in `app.toml`.
-- Replace `"@loopfactory/tokens": "workspace:*"` with a pinned version.
+- Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
+  (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
+  tests read `@loopfactory/console-protocol` from `web/node_modules`, so
+  run `bun install` in `web/` before `cargo test`.
 - Restyle by overriding token variables after the import in `src/index.css`;
   put your name and mark in `src/brand.ts`.
 - Switch modules and extensions on or off in `src/navigation.ts`.

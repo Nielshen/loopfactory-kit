@@ -52,6 +52,7 @@
       "name": "portal-web",
       "version": "0.0.0",
       "dependencies": {
+        "@loopfactory/console-protocol": "workspace:*",
         "@loopfactory/files": "workspace:*",
         "@loopfactory/tokens": "workspace:*",
         "@uppy/aws-s3": "6.4.0",

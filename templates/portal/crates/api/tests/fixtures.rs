@@ -113,6 +113,7 @@ const FIXTURES: &[(&str, Check)] = &[
         drop(round_trip::<IntentStatus>(n))
     }),
     ("error.json", |n| drop(round_trip::<ErrorEnvelope>(n))),
+    ("auth.logout.json", |n| drop(round_trip::<LogoutAnswer>(n))),
 ];
 
 fn valid<T: Validate<Context = ()>>(value: T, name: &str) {

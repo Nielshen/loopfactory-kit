@@ -38,10 +38,28 @@ fn a_request_logs_one_line_with_fixed_fields() {
 
 #[test]
 fn an_error_logs_its_code() {
-    let line: Value = serde_json::from_str(&line_of("/api/v1/session", Method::GET, &[])).unwrap();
+    let line: Value = serde_json::from_str(&line_of(
+        "/api/v1/session",
+        Method::GET,
+        &[("sec-fetch-site", "same-origin")],
+    ))
+    .unwrap();
     assert_eq!(line["status"], 404);
     assert_eq!(line["code"], "not-found");
     assert_eq!(line["level"], "info");
+}
+
+#[test]
+fn a_refusal_logs_the_rule_it_broke() {
+    let line: Value = serde_json::from_str(&line_of(
+        "/api/v1/session",
+        Method::GET,
+        &[("sec-fetch-site", "cross-site")],
+    ))
+    .unwrap();
+    assert_eq!(line["status"], 403);
+    assert_eq!(line["code"], "forbidden");
+    assert_eq!(line["cause"], "csrf.site");
 }
 
 #[test]

@@ -43,6 +43,7 @@ export type { IntentStatus } from "./IntentStatus";
 export type { ItemId } from "./ItemId";
 export type { ItemSource } from "./ItemSource";
 export type { Link } from "./Link";
+export type { LogoutAnswer } from "./LogoutAnswer";
 export type { Message } from "./Message";
 export type { MessageBody } from "./MessageBody";
 export type { MessageId } from "./MessageId";

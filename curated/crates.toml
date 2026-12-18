@@ -211,6 +211,14 @@ name = "regex"
 purpose = "regular expressions"
 
 [[crate]]
+name = "proptest"
+purpose = "property tests: fuzzing a parser or a validator with generated input, in native tests"
+version = "=1.12.0"
+default-features = false
+features = ["std"]
+note = "added 2026-12-18 for the console's return_to fuzz (K2d); a dev-dependency only, never compiled into a component; no fork (a child process per case) and no timeout"
+
+[[crate]]
 name = "image"
 purpose = "images"
 note = "heavy work goes to the platform's media capability"

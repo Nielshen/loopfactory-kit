@@ -19,6 +19,7 @@ pub struct ApiError {
     code: ErrorCode,
     message: &'static str,
     fields: Option<BTreeMap<String, String>>,
+    cause: Option<&'static str>,
 }
 
 impl ApiError {
@@ -30,7 +31,21 @@ impl ApiError {
             code,
             message,
             fields: None,
+            cause: None,
         }
+    }
+
+    /// The same error with a fixed name for the log line's `cause`, such
+    /// as `csrf.origin`. Never sent to the client.
+    #[must_use]
+    pub fn with_cause(mut self, cause: &'static str) -> Self {
+        self.cause = Some(cause);
+        self
+    }
+
+    /// The log line's `cause`, if the handler named one.
+    pub fn cause(&self) -> Option<&'static str> {
+        self.cause
     }
 
     /// The same error with a more precise status, such as 405 for

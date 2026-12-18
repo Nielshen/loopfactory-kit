@@ -9,16 +9,20 @@
 //!    could step outside the files (400), before any routing;
 //! 3. parses the settings, or answers 500;
 //! 4. calls the router as a `tower_service::Service`, the raw path
-//!    unchanged;
+//!    unchanged; inside it, the CSRF middleware ([`csrf`]) runs before
+//!    every route and the fallback;
 //! 5. writes every error as the envelope, with the request id;
 //! 6. sets the security headers, `Lf-Request-Id`, `Lf-Build`, and
 //!    `no-store` on errors and the API;
 //! 7. writes one log line.
 
+pub mod csrf;
 pub mod error;
 pub mod request_id;
 pub mod router;
+pub mod routes;
 pub mod security;
+pub mod session;
 pub mod static_files;
 
 use std::sync::Arc;
@@ -98,7 +102,8 @@ pub async fn handle<H: Host + Ambient>(
         }
     };
 
-    let code = finish(&mut response, &request_id, nonce.as_ref(), api);
+    let (code, refused_because) = finish(&mut response, &request_id, nonce.as_ref(), api);
+    cause = cause.or(refused_because);
     if method == Method::HEAD {
         *response.body_mut() = Body::empty();
     }
@@ -138,13 +143,13 @@ fn body_too_large(request: &Request<Body>) -> bool {
 }
 
 /// Writes the error envelope and the frame's headers; returns the error
-/// code of an error response.
+/// code of an error response and the cause its handler named.
 fn finish(
     response: &mut Response<Body>,
     request_id: &RequestId,
     nonce: Option<&StyleNonce>,
     api: bool,
-) -> Option<ErrorCode> {
+) -> (Option<ErrorCode>, Option<&'static str>) {
     let status = response.status();
     let error = match response.extensions_mut().remove::<ApiError>() {
         Some(error) => Some(error),
@@ -174,5 +179,5 @@ fn finish(
     if error.is_some() || (api && !headers.contains_key(CACHE_CONTROL)) {
         headers.insert(CACHE_CONTROL, HeaderValue::from_static(CACHE_NO_STORE));
     }
-    error.map(|error| error.code())
+    error.map_or((None, None), |error| (Some(error.code()), error.cause()))
 }

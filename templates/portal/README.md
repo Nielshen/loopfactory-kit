@@ -12,13 +12,15 @@ The component is built like `templates/wasm-app`: same toolchain, same
 pinned crates, same lints, the same kit copy. Its layout is ADR 0014's: an
 `axum` router behind the `wit-bindgen` P3 export, a request frame around it,
 and the crates `domain` and `api`. Today it serves the UI, which runs on
-mock data; `/api` has no route yet. The clients of the platform
-capabilities it will call are in `src/platform/`.
+mock data; `/api` has no route yet. Sign-in and sign-out are there
+(`/auth/…`, see below), and so is the CSRF middleware every `/api` route
+will run behind. The clients of the platform capabilities it calls are in
+`src/platform/`.
 
 | Path | What |
 |---|---|
 | `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness, the kit's `Bus` on `wasmcloud:nats/core` |
-| `src/http/` | the request frame (`mod.rs`), the router (`router.rs`), static files, security headers, the error envelope, the request id |
+| `src/http/` | the request frame (`mod.rs`), the router (`router.rs`), the routes (`routes/`), the CSRF middleware (`csrf.rs`), the cookies (`session.rs`), static files, security headers, the error envelope, the request id |
 | `src/settings.rs` | the typed settings, parsed at the top of every request |
 | `src/log.rs` | the one log function: a JSON line per request |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
@@ -27,7 +29,7 @@ capabilities it will call are in `src/platform/`.
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
 | `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |
 | `scripts/size.ts`, `scripts/size.json` | the size budgets, each size printed with its change against the committed baseline; fails over a hard limit |
-| `crates/api/` | the wire types of `/api/v1`: the error envelope and the types of every route of the console plan, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
+| `crates/api/` | the wire types of `/api/v1`: the error envelope, the types of every route of the console plan and the logout answer, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
 | `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
 | `crates/domain/` | the pure rules: empty so far |
@@ -60,7 +62,10 @@ component on port 8000; with Vite beside it, Vite sends `/api` there.
 
 | Route | What |
 |---|---|
-| `/api`, `/api/*` | the console's API; no route yet, so a JSON 404, `no-store` |
+| `/api`, `/api/*` | the console's API; no route yet, so a JSON 404, `no-store`, behind the CSRF rules below |
+| `GET /auth/login?return_to=<path>` | starts a sign-in through `identity`: `303` to the login provider, sets `__Host-lf_login` |
+| `GET /auth/callback?code&state` | completes it: sets `__Host-lf_session`, deletes `__Host-lf_login`, `303` to `return_to` |
+| `POST /auth/logout` | ends the session: `{"endSessionUrl"?}`, deletes the cookie, `Clear-Site-Data: "cache", "storage"` |
 | `GET`, `HEAD` of a file in `web/dist` | the file |
 | `GET`, `HEAD` of a path without a file extension | `index.html`; the UI routes itself |
 | anything else | a JSON 404, or 405 for a method other than `GET` and `HEAD` |
@@ -116,6 +121,35 @@ configuration, not yet measured on a cluster).
 (target 150 kB); each lazily loaded chunk at most 60 kB; all CSS 30 kB;
 fonts 60 kB. `test/smoke.sh` runs it after the release build, and in CI
 the table goes to the job summary.
+
+**Sign-in, the cookies and CSRF.** The browser holds one long cookie,
+`__Host-lf_session` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`,
+no `Domain`): an opaque handle only `identity` can resolve, never a token.
+For the minutes of a sign-in it also holds `__Host-lf_login` (`Lax`, so it
+survives the provider's redirect back; 10 minutes; the login id only).
+`identity` runs the OpenID Connect flow; the component only carries ids
+between the cookies and the capability's `Lf-Session` header, and the
+handle never reaches a log line, a URL or a body (`src/http/session.rs`,
+`tests/auth.rs`). `return_to` must be a path on this origin; anything else
+becomes `/`, checked again before the final redirect. One middleware
+(`src/http/csrf.rs`) runs before every route, by the decoded path:
+
+| Path | Needs |
+|---|---|
+| `/api`, `/api/*`, `/auth/logout` | `Sec-Fetch-Site: same-origin`; without that header, an `Origin` equal to the setting `origin` |
+| the same, not `GET` or `HEAD` | also `X-LF-CSRF: 1` and `Content-Type: application/json` |
+| `/auth/login` | `Sec-Fetch-Site` `same-origin` or `none`; without it, the `Origin` rule |
+| `/auth/callback` | a top-level navigation; the one route another site may send a browser to |
+
+A refusal is `403 forbidden`, and the log line's `cause` names the rule.
+Sign-in needs a browser that sends Fetch Metadata (`Sec-Fetch-Site`; every
+current engine does): a navigation carries no `Origin`, so without it
+`/auth/login` is refused. The logout answer's `endSessionUrl` must not
+carry the ID token (`id_token_hint`), since page script reads it;
+`client_id` and `post_logout_redirect_uri` suffice.
+The UI sends `Lf-User-Initiated: 1` on a request a person caused, and the
+component forwards it to the capabilities, so a poll never extends the
+session's idle time.
 
 **Headers on every response:** a content security policy without
 `'unsafe-inline'` (`default-src 'none'`, scripts, styles, fonts, images and

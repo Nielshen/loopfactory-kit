@@ -384,10 +384,7 @@ fn the_world_imports_only_wasi_and_listed_host_interfaces() {
 /// snapshot, does not have it. Each entry names the code that will call
 /// it, and leaves this list in the pull request that does: the test below
 /// fails as soon as the snapshot has it.
-const NOT_CALLED_YET: &[(&str, &str)] = &[(
-    "wasmcloud:nats/core@0.1.4",
-    "the platform clients in src/platform/, which no route calls before the read routes",
-)];
+const NOT_CALLED_YET: &[(&str, &str)] = &[];
 
 /// `test/component.wit.snapshot` is what the built component really
 /// imports (`wash inspect`; `test/smoke.sh` fails when it differs). The

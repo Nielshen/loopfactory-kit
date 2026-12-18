@@ -8,7 +8,7 @@
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
-//! | `origin` | the console's public origin, `https://host[:port]`; `http://` only for `localhost` and `127.0.0.1` | none, until sign-in needs it |
+//! | `origin` | the console's public origin, `https://host[:port]`; `http://` only for `localhost` and `127.0.0.1`. The CSRF middleware compares `Origin` with it when a browser sends no Fetch Metadata; a default port is dropped, as browsers do | none: such a request is then refused |
 //!
 //! Config comes through the kit's `Config`; until the world imports
 //! `wasi:config`, the component's config is empty.
@@ -51,7 +51,7 @@ impl Settings {
     pub fn from_config<C: Config + ?Sized>(config: &C) -> Result<Self, SettingsError> {
         let origin = match config.get("origin") {
             Ok(None) => None,
-            Ok(Some(origin)) if is_origin(&origin) => Some(origin),
+            Ok(Some(origin)) if is_origin(&origin) => Some(without_default_port(&origin)),
             Ok(Some(_)) | Err(_) => {
                 return Err(SettingsError {
                     cause: "settings.origin",
@@ -60,6 +60,18 @@ impl Settings {
         };
         Ok(Self { origin })
     }
+}
+
+/// The origin as a browser writes it in `Origin`: without `:443` for
+/// `https` and `:80` for `http`, so the CSRF middleware's exact comparison
+/// matches.
+fn without_default_port(origin: &str) -> String {
+    let default = if origin.starts_with("https://") {
+        ":443"
+    } else {
+        ":80"
+    };
+    origin.strip_suffix(default).unwrap_or(origin).to_string()
 }
 
 /// `https://host[:port]` with a lower-case DNS name, or `http://` to
@@ -149,6 +161,28 @@ mod tests {
                 with_origin(origin).map(|s| s.origin),
                 Ok(Some(origin.into())),
                 "{origin}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_default_port_is_dropped_as_browsers_do() {
+        for (given, kept) in [
+            (
+                "https://portal.example.com:443",
+                "https://portal.example.com",
+            ),
+            ("http://localhost:80", "http://localhost"),
+            (
+                "https://portal.example.com:4430",
+                "https://portal.example.com:4430",
+            ),
+            ("http://localhost:8080", "http://localhost:8080"),
+        ] {
+            assert_eq!(
+                with_origin(given).map(|s| s.origin),
+                Ok(Some(kept.into())),
+                "{given}"
             );
         }
     }

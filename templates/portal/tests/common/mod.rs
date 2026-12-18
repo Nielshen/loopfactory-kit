@@ -93,6 +93,17 @@ pub fn request(method: Method, path: &str) -> Request<Body> {
         .unwrap()
 }
 
+/// The request as the console's own script sends it: same origin by
+/// Fetch Metadata, with the CSRF header and a JSON body type, so the CSRF
+/// middleware lets it through to the route.
+pub fn from_own_page(mut request: Request<Body>) -> Request<Body> {
+    let headers = request.headers_mut();
+    headers.insert("sec-fetch-site", "same-origin".parse().unwrap());
+    headers.insert("x-lf-csrf", "1".parse().unwrap());
+    headers.insert("content-type", "application/json".parse().unwrap());
+    request
+}
+
 pub fn send_to(host: &Arc<TestHost>, request: Request<Body>) -> Answer {
     block_on(async {
         let response = portal::http::handle(Arc::clone(host), ASSETS, request).await;

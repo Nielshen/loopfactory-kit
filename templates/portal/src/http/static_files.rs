@@ -199,7 +199,7 @@ pub fn decode_path(path: &str) -> Option<String> {
     Some(decoded)
 }
 
-fn percent_decode(segment: &str) -> Option<String> {
+pub(crate) fn percent_decode(segment: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(segment.len());
     let mut rest = segment.bytes();
     while let Some(b) = rest.next() {

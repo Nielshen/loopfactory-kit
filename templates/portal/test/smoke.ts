@@ -119,7 +119,8 @@ const stale = await fetch(`${appUrl}/assets/index-gone.js`);
 check('a missing hashed asset is 404', stale.status === 404, `${stale.status}`);
 
 type Envelope = { error?: { code?: string; requestId?: string } } | null;
-const api = await fetch(`${appUrl}/api/v1/session`);
+// As the console's own page sends it: the browser sets Fetch Metadata.
+const api = await fetch(`${appUrl}/api/v1/session`, { headers: { 'sec-fetch-site': 'same-origin' } });
 const apiBody = (await api.json().catch(() => null)) as Envelope;
 check(
   '/api without a route: the error envelope, with the request id',
@@ -128,6 +129,14 @@ check(
     apiBody.error.requestId === api.headers.get('lf-request-id') &&
     api.headers.get('cache-control') === 'no-store',
   `${api.status} ${JSON.stringify(apiBody)}`,
+);
+
+const crossSite = await fetch(`${appUrl}/api/v1/session`, { headers: { 'sec-fetch-site': 'cross-site' } });
+const crossSiteBody = (await crossSite.json().catch(() => null)) as Envelope;
+check(
+  '/api from another site is refused before routing',
+  crossSite.status === 403 && crossSiteBody?.error?.code === 'forbidden',
+  `${crossSite.status} ${JSON.stringify(crossSiteBody)}`,
 );
 
 const post = await fetch(`${appUrl}/`, { method: 'POST' });

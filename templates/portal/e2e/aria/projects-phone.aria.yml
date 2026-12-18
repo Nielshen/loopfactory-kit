@@ -6,7 +6,7 @@
     - /url: /
     - text: ""
   - button "Gehe zu …"
-  - 'button "Konto: Mara Lindqvist"': ML
+  - 'button "Konto: Mara Lindqvist, Kürzel ML"': ML
 - main:
   - heading "Projekte" [level=1]
   - status

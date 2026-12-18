@@ -155,11 +155,13 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
       </a>
     </DropdownMenuItem>
   );
+  const shown = current ? `# ${current.name}` : count === undefined ? t('chat.sidebar.channel') : t('chat.offen.title');
   return (
     <div className="flex items-center gap-2 md:hidden">
       <DropdownMenu>
-        <DropdownMenuTrigger className="surface flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-sm font-semibold" aria-label={t('chat.sidebar.pick')}>
-          {current ? `# ${current.name}` : count === undefined ? t('chat.sidebar.channel') : t('chat.offen.title')}
+        {/* The name starts with what the button shows (WCAG 2.5.3 Label in Name). */}
+        <DropdownMenuTrigger className="surface flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-sm font-semibold" aria-label={t('chat.sidebar.pick', shown)}>
+          {shown}
           <span aria-hidden="true" className="text-muted-foreground">
             ▾
           </span>
@@ -185,6 +187,7 @@ function PhoneBar({ groups, current, count, items }: { groups: Groups; current: 
       {current && count !== undefined && (
         <a href={href({ name: 'offen' })} className="jump min-h-10 text-sm" aria-label={t('chat.sidebar.offenAll', count)}>
           {t('chat.offen.title')}
+          {/* A space between the two, as the name has it: "Offen 3", not "Offen3" (WCAG 2.5.3 Label in Name). */}{' '}
           <Badge tone="count" className="text-[11px]">
             {count}
           </Badge>

@@ -224,7 +224,16 @@ export function Channel({
                     </li>
                   )}
                   {list.flatMap((m) => {
-                    const item = <MessageItem key={m.id} message={m} highlighted={m.id === highlight} projectId={channel.project} parent={byId(m.replyTo)} />;
+                    const item = (
+                      <MessageItem
+                        key={m.id}
+                        message={m}
+                        highlighted={m.id === highlight}
+                        projectId={channel.project}
+                        parent={byId(m.replyTo)}
+                        onReply={readOnly ? undefined : startReply}
+                      />
+                    );
                     if (m.id !== firstUnread) return [item];
                     return [
                       <li key="unread" id="ungelesen" className="flex items-center gap-2 text-xs font-bold text-bad">
@@ -252,8 +261,9 @@ export function Channel({
         </Loading>
       )}
       <div ref={end} />
-      {/* Of no height, so it moves nothing when it comes (CLS). */}
-      <div className="sticky bottom-4 z-10 flex h-0 justify-center">
+      {/* Of no height, so it moves nothing when it comes (CLS). On a phone it
+          stands above the fixed bottom bar (bottom-bar.tsx), which would take its tap. */}
+      <div className="sticky bottom-4 z-10 flex h-0 justify-center max-sm:bottom-[calc(72px+env(safe-area-inset-bottom))]">
         {fresh !== null && (
           <button type="button" onClick={seeFresh} className="surface -translate-y-full cursor-pointer rounded-full border-0 px-3.5 py-2 text-sm font-semibold shadow-md">
             {t('chat.channel.fresh', fresh.count)}

@@ -10,7 +10,7 @@
   - link "Projekte":
     - /url: /projekte
   - button "Gehe zu …"
-  - 'button "Konto: Mara Lindqvist"': ML
+  - 'button "Konto: Mara Lindqvist, Kürzel ML"': ML
 - main:
   - status
   - link "Zurück zu Projekte":

@@ -94,17 +94,21 @@ function ThreadLine({ parent }: { parent: Message | undefined }) {
 /**
  * One message of a channel: a deploy as a line, text and alerts with their
  * author. `parent` is the message a reply answers, when the page has it.
+ * `onReply`, when the user may write: Antworten, for touch and mouse, does
+ * what `r` does on the message.
  */
 export function MessageItem({
   message,
   highlighted = false,
   projectId,
   parent,
+  onReply,
 }: {
   message: Message;
   highlighted?: boolean;
   projectId?: string | undefined;
   parent?: Message | undefined;
+  onReply?: ((id: string) => void) | undefined;
 }) {
   const body = message.body;
   if (body.type === 'deploy') return <DeployLine message={message} body={body} />;
@@ -116,10 +120,21 @@ export function MessageItem({
         {message.replyTo !== undefined && <ThreadLine parent={parent} />}
         {body.type === 'text' && <p className="m-0">{withMentions(body.text)}</p>}
         {body.type === 'alert' && <AlertCard body={body} projectId={projectId} />}
-        {message.replies > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {t('chat.message.replies', message.replies)}
-          </span>
+        {(message.replies > 0 || onReply !== undefined) && (
+          <div className="flex flex-wrap items-center gap-3">
+            {message.replies > 0 && <span className="text-xs text-muted-foreground">{t('chat.message.replies', message.replies)}</span>}
+            {onReply !== undefined && (
+              <button
+                type="button"
+                onClick={() => onReply(message.id)}
+                className="-mx-1.5 -my-1 inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent px-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {t('chat.message.reply')}
+                {/* Whom the answer goes to, as the composer says it: a reply's thread is its parent's. */}
+                <span className="sr-only"> {t('chat.composer.inThread', message.replyTo === undefined ? message.author.name : parent?.author.name)}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     </li>

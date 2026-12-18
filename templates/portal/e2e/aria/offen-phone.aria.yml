@@ -6,10 +6,10 @@
     - /url: /
     - text: ""
   - button "Gehe zu …"
-  - 'button "Konto: Mara Lindqvist"': ML
+  - 'button "Konto: Mara Lindqvist, Kürzel ML"': ML
 - main:
   - status
-  - button "Kanal wählen": Offen
+  - 'button "Offen: Kanal wählen"': Offen
   - region "Auf einen Blick":
     - heading "Auf einen Blick" [level=2]
     - text: Heute 0 Deploys, alle grün

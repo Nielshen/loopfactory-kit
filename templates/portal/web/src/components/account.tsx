@@ -3,8 +3,9 @@ import { setNotify, useNotifySettings } from '@/lib/notify';
 import { roleLine } from '@/lib/roles';
 import { THEME_CHOICES, useTheme, type ThemeChoice } from '@/lib/theme';
 import { t } from '@/text';
-import { Avatar } from './people';
+import { Avatar, initials } from './people';
 import { useShortcutSettings } from './shortcuts';
+import { useSignOut, useSignOutState } from './sign-out';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -43,22 +44,38 @@ function NotifyItems() {
   );
 }
 
-/** The signed-in person: name, login, organisation and roles; the theme, the shortcuts and the notifications. */
+/** Abmelden, the menu's last item: sign-out.tsx does the rest. */
+function SignOut() {
+  const signOut = useSignOut();
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={() => void signOut()} className="min-h-11 pl-[34px]">
+        {t('account.signOut')}
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+/** The signed-in person: name, login, organisation and roles; the theme, the shortcuts, the notifications and the sign-out. */
 export function AccountMenu({ session }: { session: Session }) {
   const [theme, setTheme] = useTheme();
   const shortcuts = useShortcutSettings();
+  const signingOut = useSignOutState().running;
   const { user } = session;
   const actor = { ...user, kind: 'human' as const };
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={t('account.label', user.name)}
+        // The name holds the initials the button shows (WCAG 2.5.3 Label in Name).
+        aria-label={t('account.label', user.name, initials(user.name))}
         title={`${user.name} · ${roleLine(session)}`}
         className="ml-1.5 flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-muted data-[state=open]:bg-accent"
       >
         <Avatar actor={actor} size="lg" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
+      {/* After Abmelden the focus is not the button's: the page leaves, or the status line takes it. */}
+      <DropdownMenuContent align="end" className="w-72" onCloseAutoFocus={(event) => signingOut && event.preventDefault()}>
         <div className="flex items-center gap-2.5 px-2.5 pb-2 pt-1.5">
           <Avatar actor={actor} size="lg" />
           <div className="flex min-w-0 flex-col">
@@ -94,6 +111,7 @@ export function AccountMenu({ session }: { session: Session }) {
           </kbd>
         </DropdownMenuItem>
         <NotifyItems />
+        <SignOut />
       </DropdownMenuContent>
     </DropdownMenu>
   );

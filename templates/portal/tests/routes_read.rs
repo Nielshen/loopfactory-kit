@@ -3,7 +3,9 @@
 //! mapping of the console plan's section 4.8; the bus calls per route; and
 //! the route table's snapshot.
 //!
-//! The snapshot `routes.snapshot.json` is written from the route table.
+//! The snapshot `routes.snapshot.json` is written from the route table:
+//! the read routes, the chat's ([`CHAT_ROUTES`], tested in
+//! `tests/chat_routes.rs`) and the pulse (`tests/pulse.rs`).
 //! After changing the table:
 //!
 //! ```sh
@@ -21,6 +23,8 @@ use common::scenario::{
     FIXTURE_NOW_MS, OWNER, ScenarioHost, get_as, json_eq, owner_get, read_json, send_on,
 };
 use portal::http::etag::CACHE_REVALIDATE_PRIVATE;
+use portal::http::routes::chat::CHAT_ROUTES;
+use portal::http::routes::pulse::PULSE;
 use portal::http::routes::{
     DEPLOYMENTS, GLANCE, MONITORING, PROJECT, PROJECTS, READ_ROUTES, RouteSpec, SESSION,
 };
@@ -649,6 +653,8 @@ fn http_builds_no_ad_hoc_json() {
 fn snapshot() -> String {
     let routes: Vec<Value> = READ_ROUTES
         .iter()
+        .chain(&CHAT_ROUTES)
+        .chain([&PULSE])
         .map(|route| {
             json!({
                 "method": route.method,

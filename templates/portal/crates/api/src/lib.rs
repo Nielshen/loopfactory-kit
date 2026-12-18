@@ -43,8 +43,8 @@ mod validate;
 
 pub use auth::LogoutAnswer;
 pub use chat::{
-    Channel, ChannelKind, ChannelList, Message, MessageBody, MessagePage, MessagesQuery,
-    ReadCursor, ReadCursorRequest, SendMessageRequest,
+    Channel, ChannelKind, ChannelList, ChatExportLine, ChatExportQuery, Message, MessageBody,
+    MessagePage, MessagesQuery, ReadCursor, ReadCursorRequest, SendMessageRequest,
 };
 pub use common::{Actor, ActorKind, ActorRef, Anchor, Health, Link, Role};
 pub use error::{ErrorBody, ErrorCode, ErrorEnvelope};

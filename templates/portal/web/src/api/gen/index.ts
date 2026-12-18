@@ -16,6 +16,8 @@ export type { ChannelId } from "./ChannelId";
 export type { ChannelKind } from "./ChannelKind";
 export type { ChannelList } from "./ChannelList";
 export type { ChannelPulse } from "./ChannelPulse";
+export type { ChatExportLine } from "./ChatExportLine";
+export type { ChatExportQuery } from "./ChatExportQuery";
 export type { Choice } from "./Choice";
 export type { ChoiceId } from "./ChoiceId";
 export type { Cursor } from "./Cursor";

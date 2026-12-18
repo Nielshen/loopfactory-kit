@@ -33,7 +33,8 @@ use portal_domain::chat::is_message_id;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::store::{Backoff, ChatStore, NoBackoff, PulseRecord};
+use super::pulse::PulseRecord;
+use super::store::{Backoff, ChatStore, NoBackoff};
 use super::{ChatError, ledger_key, mentions_key, pulse_key};
 use crate::kit::Host;
 

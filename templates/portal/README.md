@@ -25,7 +25,7 @@ capabilities it calls are in `src/platform/`.
 | `src/log.rs` | the one log function: a JSON line per request |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
 | `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
-| `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc); and the Offen store (`offen.rs`): each user's actions under `offen.<org>.<user>`, the organisation's mentions under `mentions.<org>`, and the Offen revision in the pulse record. The chat routes come in K5c |
+| `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc); and the Offen store (`offen.rs`): each user's actions under `offen.<org>.<user>`, the organisation's mentions under `mentions.<org>`, and the Offen revision in the pulse record (`pulse.rs`, everything the pulse reads), and the owner's export (`export.rs`) |
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Stream`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
 | `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |
@@ -42,7 +42,7 @@ capabilities it calls are in `src/platform/`.
 | `wit/` | the world, and its dependencies vendored unchanged |
 | `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight`, the bucket `chat-state` and the stream `chat` |
 | `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
-| `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios, the chat store (`chat_store.rs`) |
+| `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios, the chat store (`chat_store.rs`), the chat routes (`chat_routes.rs`), the pulse (`pulse.rs`) |
 | `tests/snapshots/` | the `insta` snapshots of `tests/`, committed |
 | `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` (see "The gates" below) |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
@@ -321,6 +321,37 @@ change: `ROUTES_GEN=write cargo test --test routes_read`).
   `permission`) and `op`.
 - **Answers** are types of `crates/api` only; `tests/routes_read.rs`
   refuses `serde_json::Value` and `json!` in `src/http/`.
+
+## The chat and the pulse
+
+`src/http/routes/chat.rs` and `pulse.rs` (tables `CHAT_ROUTES` and
+`PULSE`, in `routes.snapshot.json` beside the read routes) serve the chat
+on the interim store and the one request an idle tab makes. Their module
+docs hold the rules; in short:
+
+| Route | Bus calls | `ETag` |
+|---|---|---|
+| `GET /api/v1/chat/channels` | the session, `delivery.projects` | the user and the list; `304` on a match |
+| `GET /api/v1/chat/channels/{id}/messages?after&before&limit` | the session, and `delivery.project` on a project channel | no |
+| `POST /api/v1/chat/channels/{id}/messages` (`Idempotency-Key`) | the same | no; `201`, or `200` for a retry |
+| `PUT /api/v1/chat/channels/{id}/read` | the same | no |
+| `GET /api/v1/pulse?cursor` | the session; at most every 15 s per organisation `delivery.projects`, `insight.alerts`, `insight.tasks`; `insight.alerts` and `insight.tasks` when the user's Offen counts moved | the user's view of the pulse record; `304` on a match |
+| `GET /api/v1/chat/export?after` (owner, NDJSON, not in the snapshot) | the session | no |
+
+- **Channels** are `c-<project id>`, one per project `delivery` shows the
+  caller, and the general `plattform`. There is no direct message: no
+  route, no channel kind, and a channel id of neither kind is `404`.
+- **Permissions:** `console.chat.read` for every chat route,
+  `console.chat.send` to send, `console.chat.export` (the owner) for the
+  export; refused with `403`.
+- **The pulse** costs `identity.session.get` and one key-value read when
+  nothing changed for the user (`tests/pulse.rs` counts it); a second
+  read, of the user's read cursors, when it answers `200`. The refresh of
+  the `delivery` and `insight` revisions is taken by compare-and-set of a
+  timestamp in the record, by exactly one request; no memory and no
+  background task.
+- **A mention** (`mentions` in the send's body, at most 20 user ids)
+  puts the message in each mentioned user's Offen.
 
 ## The platform clients
 

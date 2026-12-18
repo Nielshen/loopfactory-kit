@@ -20,16 +20,11 @@ const snapshot: { routes: SnapshotRoute[] } = JSON.parse(
  */
 const PENDING: RouteKey[] = [
   'auth.logout',
-  'chat.channels',
-  'chat.messages',
-  'chat.read',
-  'chat.send',
   'intents.create',
   'intents.status',
   'offen',
   'offen.action',
   'offen.undo',
-  'pulse',
 ];
 
 /** The answer type of each served route, as the snapshot names it. */
@@ -40,6 +35,11 @@ const ANSWER: Partial<Record<RouteKey, string>> = {
   project: 'Project',
   monitoring: 'Monitoring',
   deployments: 'DeploymentPage',
+  'chat.channels': 'ChannelList',
+  'chat.messages': 'MessagePage',
+  'chat.send': 'Message',
+  'chat.read': 'ReadCursor',
+  pulse: 'Pulse',
 };
 
 const entries = Object.entries(ROUTES);

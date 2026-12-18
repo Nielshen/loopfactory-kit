@@ -189,6 +189,7 @@ fn inputs_refuse_unknown_fields() {
     assert!(input::<MessagesQuery>(json!({ "after": "1", "x": 1 })).is_err());
     assert!(input::<SendMessageRequest>(json!({ "text": "a", "x": 1 })).is_err());
     assert!(input::<ReadCursorRequest>(json!({ "seq": "1", "x": 1 })).is_err());
+    assert!(input::<ChatExportQuery>(json!({ "after": "1", "x": 1 })).is_err());
     assert!(input::<MonitoringQuery>(json!({ "env": "prod", "range": "1h", "x": 1 })).is_err());
     assert!(input::<DeploymentsQuery>(json!({ "x": 1 })).is_err());
     assert!(
@@ -267,6 +268,35 @@ fn a_message_is_text_of_bounded_length() {
     assert!(input::<SendMessageRequest>(json!({ "text": " \n " })).is_err());
     assert!(input::<SendMessageRequest>(json!({ "text": "a", "replyTo": "" })).is_err());
     assert!(input::<ReadCursorRequest>(json!({ "seq": "x" })).is_err());
+}
+
+#[test]
+fn a_message_mentions_at_most_twenty_users_by_id() {
+    let ids = |n: usize| (0..n).map(|i| format!("u-{i}")).collect::<Vec<_>>();
+    let with =
+        |mentions: Value| input::<SendMessageRequest>(json!({ "text": "a", "mentions": mentions }));
+    assert!(with(json!(ids(20))).is_ok());
+    assert!(with(json!(ids(21))).is_err());
+    assert!(with(json!(["a b"])).is_err());
+    assert!(with(json!([""])).is_err());
+    let none: SendMessageRequest = input(json!({ "text": "a" })).unwrap();
+    assert_eq!(none.mentions, None);
+    assert_eq!(serde_json::to_value(&none).unwrap(), json!({ "text": "a" }));
+}
+
+#[test]
+fn an_export_line_is_tagged_by_its_type() {
+    let next = ChatExportLine::Next {
+        cursor: Cursor::from("500"),
+    };
+    assert_eq!(
+        serde_json::to_value(&next).unwrap(),
+        json!({ "type": "next", "cursor": "500" })
+    );
+    assert_eq!(
+        serde_json::to_value(ChatExportLine::End).unwrap(),
+        json!({ "type": "end" })
+    );
 }
 
 #[test]

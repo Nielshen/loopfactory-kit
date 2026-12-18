@@ -93,6 +93,79 @@
       ],
       "path": "/api/v1/projects/{id}/deployments",
       "query": "DeploymentsQuery"
+    },
+    {
+      "answer": "ChannelList",
+      "calls": [
+        "identity.session.get",
+        "delivery.projects"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get",
+        "delivery.projects"
+      ],
+      "path": "/api/v1/chat/channels",
+      "query": null
+    },
+    {
+      "answer": "MessagePage",
+      "calls": [
+        "identity.session.get",
+        "delivery.project"
+      ],
+      "etag": false,
+      "method": "GET",
+      "needs": [
+        "identity.session.get"
+      ],
+      "path": "/api/v1/chat/channels/{id}/messages",
+      "query": "MessagesQuery"
+    },
+    {
+      "answer": "Message",
+      "calls": [
+        "identity.session.get",
+        "delivery.project"
+      ],
+      "etag": false,
+      "method": "POST",
+      "needs": [
+        "identity.session.get"
+      ],
+      "path": "/api/v1/chat/channels/{id}/messages",
+      "query": null
+    },
+    {
+      "answer": "ReadCursor",
+      "calls": [
+        "identity.session.get",
+        "delivery.project"
+      ],
+      "etag": false,
+      "method": "PUT",
+      "needs": [
+        "identity.session.get"
+      ],
+      "path": "/api/v1/chat/channels/{id}/read",
+      "query": null
+    },
+    {
+      "answer": "Pulse",
+      "calls": [
+        "identity.session.get",
+        "delivery.projects",
+        "insight.alerts",
+        "insight.tasks"
+      ],
+      "etag": true,
+      "method": "GET",
+      "needs": [
+        "identity.session.get"
+      ],
+      "path": "/api/v1/pulse",
+      "query": "PulseQuery"
     }
   ]
 }

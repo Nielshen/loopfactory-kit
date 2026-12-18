@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::page::{self, Entry, PageRead, StoredMessage};
+use super::pulse::PulseRecord;
 use super::{
     BUCKET, CAS_ATTEMPTS, ChatError, STREAM, cursor_key, page_key, pulse_key, stream_id, subject,
 };
@@ -53,23 +54,6 @@ pub enum Sent {
     /// The message id was posted so long ago that the window, or the
     /// stream, let it go. Nothing was posted.
     AgedOut,
-}
-
-/// The organisation's record under `pulse.<org>`: the last position of
-/// each channel, and the revision of Offen. Fields this build does not
-/// know are kept as they are.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PulseRecord {
-    /// The last position per channel id.
-    #[serde(default)]
-    pub channels: BTreeMap<String, u64>,
-    /// Raised by every write to Offen in the organisation
-    /// ([`super::offen::OffenStore`]): an action, a Rückgängig, a mention.
-    #[serde(default)]
-    pub offen: u64,
-    #[serde(flatten)]
-    other: Map<String, Value>,
 }
 
 /// A user's record under `cursor.<org>.<user>`: the read cursor per
@@ -142,7 +126,7 @@ impl<A: Ambient> Backoff for Jittered<'_, A> {
 /// The chat store of one request.
 pub struct ChatStore<H: Host, B = NoBackoff> {
     kv: H::Kv,
-    stream: H::Stream,
+    pub(super) stream: H::Stream,
     backoff: B,
 }
 
@@ -155,9 +139,12 @@ impl<H: Host, B> fmt::Debug for ChatStore<H, B> {
     }
 }
 
-/// A record and the revision it was read at; `None` if the key is absent.
-pub(super) struct Read<T> {
-    pub(super) value: T,
+/// A record and the revision it was read at, which a compare-and-set
+/// starts from; `None` if the key is absent.
+#[derive(Debug, Clone)]
+pub struct Versioned<T> {
+    /// The record.
+    pub value: T,
     pub(super) revision: Option<u64>,
 }
 
@@ -222,8 +209,13 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
             same_send(&placed.item.message, &stored)?;
             let replayed = page::message(placed);
             // The pulse may have missed it if the first request died.
-            self.raise_pulse(&pulse_key, stored.channel.as_str(), placed.seq)
-                .await?;
+            self.raise_pulse(
+                &pulse_key,
+                stored.channel.as_str(),
+                placed.seq,
+                placed.item.stream_seq,
+            )
+            .await?;
             return Ok(Sent::Replayed(replayed));
         }
         if current.value.admit(draft_id.as_str()) == Admission::AgedOut {
@@ -254,7 +246,8 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         };
         let (sent, seq) = self.join(&page_key, current, entry).await?;
         if let Some(seq) = seq {
-            self.raise_pulse(&pulse_key, channel.as_str(), seq).await?;
+            self.raise_pulse(&pulse_key, channel.as_str(), seq, published.seq)
+                .await?;
         }
         Ok(sent)
     }
@@ -297,6 +290,12 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         Ok(self.read(&pulse_key(org)?).await?.value)
     }
 
+    /// The organisation's pulse record with its revision, for a write
+    /// that starts from it ([`super::pulse`]). One key-value read.
+    pub async fn pulse_versioned(&self, org: &str) -> Result<Versioned<PulseRecord>, ChatError> {
+        self.read(&pulse_key(org)?).await
+    }
+
     /// The user's read cursor per channel id of the organisation. One
     /// key-value read.
     pub async fn cursors(&self, org: &str, user: &str) -> Result<BTreeMap<String, u64>, ChatError> {
@@ -307,7 +306,9 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
     /// Moves the user's read cursor of the organisation's `channel` to
     /// `seq`, never back and never past the channel's last position;
     /// returns the cursor as it stands. Two key-value reads; without a
-    /// change, or in a channel without messages, nothing is written.
+    /// change, or in a channel without messages, nothing is written. A
+    /// cursor that moved raises the user's `reads` in the pulse record, so
+    /// that the user's other tabs see their unread counts change.
     pub async fn mark_read(
         &self,
         org: &str,
@@ -328,16 +329,24 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         }
         let channel = channel.as_str();
         let mut cursor = 0;
+        let mut moved = false;
         self.change(&key, |record: &mut UserRecord| {
             let current = record.reads.get(channel).copied();
             cursor = later(current, seq.min(last));
-            if current == Some(cursor) {
-                return Ok(false);
+            moved = current != Some(cursor);
+            if moved {
+                record.reads.insert(channel.to_string(), cursor);
             }
-            record.reads.insert(channel.to_string(), cursor);
-            Ok(true)
+            Ok(moved)
         })
         .await?;
+        if moved {
+            self.change(&pulse_key(org)?, |record: &mut PulseRecord| {
+                record.read_by(user);
+                Ok(true)
+            })
+            .await?;
+        }
         Ok(cursor)
     }
 
@@ -369,15 +378,24 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         .await
     }
 
-    /// Raises the channel's last position in the pulse record to `seq`.
-    async fn raise_pulse(&self, key: &str, channel: &str, seq: u64) -> Result<(), ChatError> {
+    /// Raises the channel's last position in the pulse record to `seq`,
+    /// and the organisation's last stream sequence to `stream_seq`.
+    async fn raise_pulse(
+        &self,
+        key: &str,
+        channel: &str,
+        seq: u64,
+        stream_seq: u64,
+    ) -> Result<(), ChatError> {
         self.change(key, |record: &mut PulseRecord| {
             let current = record.channels.get(channel).copied();
             let last = later(current, seq);
-            if current == Some(last) {
+            let stream = record.stream.max(stream_seq);
+            if current == Some(last) && stream == record.stream {
                 return Ok(false);
             }
             record.channels.insert(channel.to_string(), last);
+            record.stream = stream;
             Ok(true)
         })
         .await
@@ -388,7 +406,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
     async fn join(
         &self,
         key: &str,
-        mut current: Read<Window<Entry>>,
+        mut current: Versioned<Window<Entry>>,
         entry: Entry,
     ) -> Result<(Sent, Option<u64>), ChatError> {
         let id = entry.message.id.clone();
@@ -418,7 +436,7 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
             page::trim(window);
             let bytes = page::encode(window)?;
             match self.write(key, bytes, current.revision).await {
-                Ok(()) => return Ok((Sent::Posted(posted), Some(seq))),
+                Ok(_) => return Ok((Sent::Posted(posted), Some(seq))),
                 Err(KitError::RevisionMismatch(_)) => {
                     self.backoff.pause(attempt).await;
                     current = self.read_page(key).await?;
@@ -429,13 +447,13 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
         Err(ChatError::Contended)
     }
 
-    async fn read_page(&self, key: &str) -> Result<Read<Window<Entry>>, ChatError> {
+    async fn read_page(&self, key: &str) -> Result<Versioned<Window<Entry>>, ChatError> {
         Ok(match self.kv.get_revision(key).await? {
-            None => Read {
+            None => Versioned {
                 value: Window::default(),
                 revision: None,
             },
-            Some(entry) => Read {
+            Some(entry) => Versioned {
                 value: page::decode(&entry.value)?,
                 revision: Some(entry.revision),
             },
@@ -446,13 +464,13 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
     pub(super) async fn read<T: DeserializeOwned + Default>(
         &self,
         key: &str,
-    ) -> Result<Read<T>, ChatError> {
+    ) -> Result<Versioned<T>, ChatError> {
         Ok(match self.kv.get_revision(key).await? {
-            None => Read {
+            None => Versioned {
                 value: T::default(),
                 revision: None,
             },
-            Some(entry) => Read {
+            Some(entry) => Versioned {
                 value: serde_json::from_slice(&entry.value)
                     .map_err(|e| ChatError::Corrupt(format!("{key}: {e}")))?,
                 revision: Some(entry.revision),
@@ -461,39 +479,62 @@ impl<H: Host, B: Backoff> ChatStore<H, B> {
     }
 
     /// Writes `bytes` under `key` if it is still at `revision`: `create`
-    /// when it was absent.
+    /// when it was absent. Returns the new revision.
     async fn write(
         &self,
         key: &str,
         bytes: Vec<u8>,
         revision: Option<u64>,
-    ) -> Result<(), KitError> {
+    ) -> Result<u64, KitError> {
         match revision {
-            None => self.kv.create(key, bytes).await.map(drop),
-            Some(revision) => self.kv.update(key, bytes, revision).await.map(drop),
+            None => self.kv.create(key, bytes).await,
+            Some(revision) => self.kv.update(key, bytes, revision).await,
         }
     }
 
     /// Reads the JSON record under `key`, lets `apply` change it, and
     /// writes it by compare-and-set, again on a lost race. `apply` returns
     /// whether there is anything to write, or an error that ends it.
-    pub(super) async fn change<T, F>(&self, key: &str, mut apply: F) -> Result<(), ChatError>
+    pub(super) async fn change<T, F>(&self, key: &str, apply: F) -> Result<(), ChatError>
+    where
+        T: Serialize + DeserializeOwned + Default,
+        F: FnMut(&mut T) -> Result<bool, ChatError>,
+    {
+        self.change_from(key, None, apply).await.map(drop)
+    }
+
+    /// [`change`](Self::change), starting from `current` when the caller
+    /// has just read it; returns the record as it stands after.
+    pub(super) async fn change_from<T, F>(
+        &self,
+        key: &str,
+        mut current: Option<Versioned<T>>,
+        mut apply: F,
+    ) -> Result<Versioned<T>, ChatError>
     where
         T: Serialize + DeserializeOwned + Default,
         F: FnMut(&mut T) -> Result<bool, ChatError>,
     {
         for attempt in 0..CAS_ATTEMPTS {
-            let Read {
+            let Versioned {
                 mut value,
                 revision,
-            } = self.read::<T>(key).await?;
+            } = match current.take() {
+                Some(read) => read,
+                None => self.read::<T>(key).await?,
+            };
             if !apply(&mut value)? {
-                return Ok(());
+                return Ok(Versioned { value, revision });
             }
             let bytes = serde_json::to_vec(&value)
                 .map_err(|e| ChatError::Corrupt(format!("{key}: {e}")))?;
             match self.write(key, bytes, revision).await {
-                Ok(()) => return Ok(()),
+                Ok(written) => {
+                    return Ok(Versioned {
+                        value,
+                        revision: Some(written),
+                    });
+                }
                 Err(KitError::RevisionMismatch(_)) => self.backoff.pause(attempt).await,
                 Err(other) => return Err(other.into()),
             }

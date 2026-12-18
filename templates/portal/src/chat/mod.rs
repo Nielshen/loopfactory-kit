@@ -6,7 +6,7 @@
 //! | stream `chat` | `chat.<org>.<channel>.msg` | every message, published with the client's message id, so the stream drops a retry |
 //! | bucket `chat-state` | `page.<org>.<channel>` | the channel's newest 200 messages (at most 512 KiB), the last position, and the ids of the last 200 it let go of; written with compare-and-set |
 //! | | `cursor.<org>.<user>` | the user's read cursor per channel, and their sends of the last minute |
-//! | | `pulse.<org>` | the organisation's last position per channel and its Offen revision, which the pulse reads |
+//! | | `pulse.<org>` | the organisation's last position per channel, its last stream sequence, its Offen revision, the revisions of `delivery` and `insight`, and per user a read counter and the Offen counts: everything the pulse reads ([`pulse`]) |
 //! | | `offen.<org>.<user>` | the user's Offen actions: done, ignored, answered, taken back ([`offen`]) |
 //! | | `mentions.<org>` | the organisation's mentions (at most 300), and which their holder settled ([`offen`]) |
 //!
@@ -57,8 +57,10 @@
 //! pause), the API's chat types, `portal_domain`, `serde` and
 //! `serde_json`, never `axum` or the host.
 
+pub mod export;
 pub mod offen;
 pub mod page;
+pub mod pulse;
 pub mod store;
 
 use std::fmt;
@@ -67,7 +69,8 @@ use portal_domain::chat::token;
 
 pub use self::offen::{Act, Mention, OffenStore};
 pub use self::page::PageRead;
-pub use self::store::{Backoff, ChatStore, Draft, Jittered, NoBackoff, PulseRecord, Sent};
+pub use self::pulse::PulseRecord;
+pub use self::store::{Backoff, ChatStore, Draft, Jittered, NoBackoff, Sent, Versioned};
 use crate::kit::KitError;
 
 /// The stream of every message, as `app.toml` names it under

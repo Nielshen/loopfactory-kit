@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use garde::Error;
 
-use crate::ids::{ChoiceId, Cursor, MessageId, Seq};
+use crate::ids::{ChoiceId, Cursor, MessageId, Seq, UserId};
 
 /// The page limits, from their one source in `portal-domain`, which the
 /// component's capability clients use too.
@@ -16,6 +16,8 @@ pub use portal_domain::page::{DEFAULT_LIMIT, MAX_LIMIT};
 
 /// The longest message, in characters.
 pub(crate) const TEXT_MAX: usize = 4000;
+/// The most users one message mentions.
+pub(crate) const MENTIONS_MAX: usize = 20;
 /// The longest cursor a client may send back: the protocol's cursor
 /// token, so a capability's cursor passes through unchanged.
 const CURSOR_MAX: usize = 512;
@@ -103,6 +105,21 @@ pub(crate) fn id(value: &str, _: &()) -> garde::Result {
 /// that comes in a path segment, such as a project's.
 pub fn is_id(value: &str) -> bool {
     id(value, &()).is_ok()
+}
+
+/// The users a message mentions, when present: at most
+/// [`MENTIONS_MAX`], each an [`id`].
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&Option<T>` and `&()` are its signature"
+)]
+pub(crate) fn optional_mentions(value: &Option<Vec<UserId>>, ctx: &()) -> garde::Result {
+    let Some(users) = value else { return Ok(()) };
+    if users.len() > MENTIONS_MAX {
+        return Err(Error::new("a message mentions at most 20 users"));
+    }
+    users.iter().try_for_each(|user| id(user.as_str(), ctx))
 }
 
 /// [`id`] for a message, when present.

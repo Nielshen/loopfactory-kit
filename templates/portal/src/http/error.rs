@@ -81,6 +81,14 @@ impl ApiError {
         self
     }
 
+    /// The same error with a `Retry-After` of `ms`, rounded up to whole
+    /// seconds, for `rate-limited`.
+    #[must_use]
+    pub fn with_retry_after_ms(mut self, ms: u64) -> Self {
+        self.retry_after_s = Some(u32::try_from(ms.div_ceil(1000).max(1)).unwrap_or(u32::MAX));
+        self
+    }
+
     /// The same error with a message per field path, for `invalid`.
     #[must_use]
     pub fn with_fields(mut self, fields: BTreeMap<String, String>) -> Self {
@@ -190,7 +198,7 @@ impl From<&PlatformError> for ApiError {
             ..
         } = error
         {
-            api.retry_after_s = Some(ms.div_ceil(1000).max(1));
+            api = api.with_retry_after_ms(u64::from(*ms));
         }
         api
     }

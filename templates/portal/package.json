@@ -1,0 +1,14 @@
+{
+  "name": "portal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/dev.ts",
+    "dev:ui": "bun run --cwd web dev:ui",
+    "verify": "bun scripts/verify.ts"
+  },
+  "devDependencies": {
+    "@loopfactory/console-protocol": "workspace:*",
+    "@loopfactory/manifest": "workspace:*"
+  }
+}

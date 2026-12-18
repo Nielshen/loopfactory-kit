@@ -46,28 +46,93 @@ capabilities it calls are in `src/platform/`.
 | `tests/snapshots/` | the `insta` snapshots of `tests/`, committed |
 | `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` (see "The gates" below) |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
-| `test/smoke.sh` | the component under `wash dev` against a local nats-server, the size budgets, and its real WIT against `test/component.wit.snapshot` |
+| `test/smoke.sh`, `test/smoke.ts` | the component under `wash dev` against a local nats-server and the fake capabilities (sign-in, session, projects, a chat message sent and polled, injected faults), the size budgets, no fake in the build (`test/no-fake.ts`), and its real WIT against `test/component.wit.snapshot`; logs in `artifacts/smoke/` |
+| `package.json`, `scripts/dev.ts`, `scripts/verify.ts`, `scripts/platform.ts` | `bun run dev`, `dev:ui` and `verify` (see "Run"); `platform.ts` plays the platform's part of a local run: the chat's stream and bucket, and the fake capabilities |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
 ## Run
 
 ```sh
-bun install                    # in the kit's root (web/ is a workspace there)
+bun install                    # in the kit's root (the template and web/ are workspaces there)
 cd templates/portal
-bun run --cwd web dev:ui       # the UI alone on the demo scenario, http://localhost:5173
-bun run --cwd web dev          # the UI against the component under wash dev
+bun run dev                    # the whole stack: NATS, the fake capabilities, wash dev, Vite on :5173
+bun run dev:ui                 # the UI alone on the demo scenario, http://localhost:5173
+bun run verify                 # every level, timed, into artifacts/verify/summary.json
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
 cargo test --workspace         # the frame, the files, the crates; native
 cargo nextest run              # the same tests as CI runs them (see "The gates")
 wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
 bun scripts/size.ts            # the size budgets; --update writes scripts/size.json
-test/smoke.sh                  # the component under wash dev; needs wash, nats-server, bun, cargo
+test/smoke.sh                  # the component under wash dev; needs wash, nats-server, openssl, bun, cargo
 ```
 
-`dev:ui` answers `/api/v1` from `fixtures/api/v1/demo`; open
-`http://localhost:5173/?scenario=default` for another scenario. `wash dev`
-serves the component on port 8000; with `dev` beside it, Vite sends `/api`
-there.
+`dev:ui` answers `/api/v1` in the page from `fixtures/api/v1/demo`; open
+`http://localhost:5173/?scenario=default` for another scenario. No Rust,
+no NATS.
+
+`bun run dev` starts `nats-server -js` on 4222, the chat's stream and
+bucket, the fake capabilities with their login page on
+`https://127.0.0.1:8001`, `wash dev` on 8000 and Vite on 5173, which sends
+`/api` and `/auth` to the component. Open `http://localhost:5173`; the
+console sends you to the fake login page (a self-signed certificate:
+trust it once). Pick a scenario, an account and, if you like, faults
+there; or put `?scenario=busy` and `?fault=insight:timeout` on its
+address. Each sign-in is one session in one world: two tabs can show two
+scenarios. `--scenario <name>` sets the one preselected, `--clock fixture`
+keeps the fixtures' times instead of moving them to today. A change under
+`src/`, `crates/` or `Cargo.toml` restarts `wash dev`, which rebuilds the
+component in seconds; sessions survive it. Ctrl-C stops only what the
+script started.
+
+`bun run verify` runs levels 1 to 4 (`cargo nextest run`), 5 (`bun run
+--cwd web test`) and 6 (`test/smoke.sh`) and writes each level's result
+and wall time to `artifacts/verify/summary.json`; `--levels 5,6` picks.
+The browser journeys join level 6 later (K11).
+
+### The fake capabilities
+
+`@loopfactory/console-protocol/fake` is a NATS responder on
+`lf.cap.<cap>.v1.>` that answers `identity`, `delivery` and `insight` from
+the protocol's scenario catalogue, with a login page in place of Zitadel.
+It sets nothing the real kernel would not: requests are checked by the
+protocol's guards, a session op without a handle it issued, or past the
+session's 12 h or idle 60 min, is `unauthenticated`, errors carry the call's request id, `ifRev` answers
+`notModified`. The faults of `?fault=<capability or op>:<kind>`:
+
+| Kind | The call |
+|---|---|
+| `timeout` | gets no reply: the component answers `504 timeout` after 2.5 s |
+| `none` | gets "no responders": `503 unavailable` |
+| `malformed` | gets the `malformed` scenario's broken reply: `502` |
+| `slow` | is answered after 2 s |
+
+The fake never ships: only `scripts/` and `test/` import it, nothing in
+`src/`, `crates/` or `web/src/` names it or reads `fault` or `scenario`
+(`scripts/templates.test.ts` in the kit), and `test/no-fake.ts` proves the
+built component and `web/dist` hold none of it.
+
+### wash dev and the host group
+
+What a run under `wash dev` 2.14 does differently from the platform's host
+group, observed with the smoke test and `bun run dev` (2026-12-18):
+
+| | `wash dev` | host group |
+|---|---|---|
+| Capability subjects | arrive as the app publishes them, `lf.cap.<cap>.v1.<op>`: no account import | rewritten by the account's import to `lf.cap.<cap>.v1.<ns>.<app>.<op>`; the fake parses both |
+| Grant | the `wasmcloud-nats` plugin's `subject-allow`, `stream-allow`, `bucket-allow` in `.wash/config.yaml` | the tenant account's permissions and imports, set by the platform |
+| Connection | `nats://127.0.0.1:4222`, no credentials | the host's connection with the tenant account's credentials |
+| Stream and bucket | made by `scripts/platform.ts` before the first call | made by the platform from `app.toml` |
+| Headers of a call | only the component's: `Lf-Request-Id`, `Lf-Session`, `Lf-User-Initiated` (the smoke test prints them) | the same, plus what the server adds on an import (`Nats-Request-Info` across accounts, from the spike; not seen here) |
+| No responders | a reply with status `503` from a responder is reported as no responders, as the server's own is | the server's own |
+| Rebuild | once, when it starts: a changed source does not rebuild (90 s watched, non-interactive); `bun run dev` restarts it | a new image, deployed |
+| HTTP | plain HTTP on `0.0.0.0:8000`, reachable from the network the machine is on | behind the Gateway: TLS, HSTS, rate limits |
+| Outbound | `workload.allowedHosts` admits every host unless set | the platform's policy; the portal imports no outbound HTTP anyway |
+| Config | no `wasi:config` (the world imports none) | the same until the world imports it |
+| Logs | the component's JSON lines and the host's own on one stream; a body refused over the cap is also an `ERROR` line of the host (`HttpRequestBodySize`) | collected per workload |
+
+The first `wasmcloud:nats` request under axum that got an answer is the
+smoke test's `GET /api/v1/session`; KV and JetStream ran for the first
+time under `wash dev` with its chat send and poll.
 
 ## The component
 
@@ -524,6 +589,12 @@ mock module, and decodes every scenario through the guards.
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so
   run `bun install` in `web/` before `cargo test`.
+- Do the same in the template's own `package.json` (`console-protocol`
+  and `manifest`, dev only) and run `bun install` at the copy's root too:
+  `bun run dev`, `bun run verify`, `test/smoke.sh` and `test/no-fake.ts`
+  import the fake capabilities and the manifest parser from there. Without
+  that install they fail with "Cannot find package"; `test/copied.sh`
+  covers only the Rust tests.
 - Restyle by overriding token variables after the import in `src/index.css`;
   put your name and mark in `src/brand.ts`.
 - Add a module or extension to `src/navigation.ts` with its feature; the

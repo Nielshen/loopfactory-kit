@@ -13,6 +13,7 @@
     ".": "./src/index.ts",
     "./scenarios": "./src/scenarios.ts",
     "./scan": "./src/scan.ts",
+    "./fake": "./src/fake/responder.ts",
     "./v1/ops.v1.json": "./v1/ops.v1.json",
     "./v1/permissions.v1.json": "./v1/permissions.v1.json",
     "./v1/scenarios/*": "./v1/scenarios/*"

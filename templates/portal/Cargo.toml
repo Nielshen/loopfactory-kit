@@ -44,7 +44,7 @@ ts-rs = "=12.0.1"
 # the test and are committed; under `CI=true` a changed one fails and
 # nothing is written. Accept a change with `INSTA_UPDATE=always` and review
 # it in the diff; `cargo-insta` is not needed.
-insta = { version = "=1.49.0", default-features = false, features = ["json"] }
+insta = { version = "=1.49.0", default-features = false }
 # Property tests, native tests only. Without default features: no `fork`
 # (a child process per case) and no `timeout`.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

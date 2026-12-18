@@ -63,6 +63,7 @@ impl<H: Host + Clock> Delivery for Platform<H> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum ProjectKind {
     App,
     Platform,
@@ -70,6 +71,7 @@ pub enum ProjectKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum EnvironmentKind {
     Sandbox,
     Dev,
@@ -80,6 +82,7 @@ pub enum EnvironmentKind {
 /// from when the image says so.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Version {
     /// `sha256:` and 64 hex digits.
     pub digest: String,
@@ -95,6 +98,7 @@ pub struct Version {
 /// The workload's state, masked: never the cluster's own message text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct WorkloadStatus {
     pub ready: bool,
     /// A kebab-case reason code, such as `progressing`.
@@ -104,6 +108,7 @@ pub struct WorkloadStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Environment {
     /// Unique within its project: `dev`, `prod`, or a sandbox's name.
     pub name: String,
@@ -132,6 +137,7 @@ impl Check for Environment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Project {
     pub id: String,
     pub kind: ProjectKind,
@@ -152,6 +158,7 @@ impl Check for Project {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Projects {
     pub items: Vec<Project>,
 }
@@ -164,6 +171,7 @@ impl Check for Projects {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct ProjectRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_rev: Option<String>,
@@ -172,6 +180,7 @@ pub struct ProjectRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct DeploymentsRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_rev: Option<String>,
@@ -195,6 +204,7 @@ pub struct DeploymentsRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum DeploymentOutcome {
     Succeeded,
     Failed,
@@ -204,6 +214,7 @@ pub enum DeploymentOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Deployment {
     pub id: String,
     pub project: String,
@@ -218,6 +229,7 @@ pub struct Deployment {
 /// Newest first. `next_cursor` is absent on the last page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Deployments {
     pub items: Vec<Deployment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,6 +244,7 @@ impl Check for Deployments {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum NoticeTone {
     Info,
     Warn,
@@ -241,6 +254,7 @@ pub enum NoticeTone {
 /// A status or maintenance notice of the platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Notice {
     pub id: String,
     pub tone: NoticeTone,
@@ -265,6 +279,7 @@ impl Check for Notice {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Notices {
     pub items: Vec<Notice>,
 }

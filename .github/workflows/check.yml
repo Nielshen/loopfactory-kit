@@ -5,16 +5,32 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  # The RustSec advisories, daily: a new advisory fails this run, not every
+  # pull request (see the job `advisories`).
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+# Shared by the jobs `component` and `advisories`.
+env:
+  # sha256 of static.rust-lang.org/dist/channel-rust-<channel>.toml for the
+  # channel in the templates' rust-toolchain.toml; change them together
+  # (scripts/templates.test.ts checks that the templates share one).
+  RUST_MANIFEST_SHA256: 5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273
+  # cargo-deny, and the sha256 of its x86_64 Linux musl release archive.
+  DENY_VERSION: 0.22.3
+  DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -39,6 +55,7 @@ jobs:
   # For wasm-app, `bun run verify` runs the smoke test and the browser
   # journeys on one pinned Chromium headless shell.
   component:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -50,10 +67,6 @@ jobs:
       WASH_SHA256: 6b59bc85f92ad82a81390323042b20b6a3c09f8d8ded50c13da1c535d76f12b9
       NATS_VERSION: 2.15.4
       NATS_SHA256: f18e89a0646174fef4eae3ba9f6e8bec96f277657f089f1c2e6b51d3f37b9d85
-      # sha256 of static.rust-lang.org/dist/channel-rust-<channel>.toml for the
-      # channel in the templates' rust-toolchain.toml; change them together
-      # (scripts/templates.test.ts checks that the templates share one).
-      RUST_MANIFEST_SHA256: 5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273
       # The Chrome for Testing headless shell that the pinned @playwright/test
       # drives, and the sha256 of its linux64 zip. A Playwright bump fails
       # the install step below until both move with it.
@@ -62,11 +75,9 @@ jobs:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       # The Cargo gate tools at the shape's versions, each the sha256 of
       # its x86_64 Linux release archive (the project's own `.sha256` where
-      # it publishes one).
+      # it publishes one); cargo-deny's pin is the workflow's.
       NEXTEST_VERSION: 0.9.154
       NEXTEST_SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
-      DENY_VERSION: 0.22.3
-      DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
       MACHETE_VERSION: 0.10.1
       MACHETE_SHA256: 785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5
       WASM_TOOLS_VERSION: 1.264.0
@@ -88,27 +99,11 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: .
-      # rustup comes with the runner image, like curl and sha256sum. It checks
-      # every component it downloads against the channel manifest; that
-      # manifest is pinned here. rustup stores it re-serialised, so the check
-      # after the install compares digests: every one rustup went by, under
-      # any key, must be in the pinned manifest. No binary of the new
-      # toolchain runs before that: `rustup which` only resolves a path.
       - name: Rust toolchain from rust-toolchain.toml, manifest pinned
-        run: |
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          pinned="${RUNNER_TEMP}/channel-rust.toml"
-          curl -fsSL -o "$pinned" "https://static.rust-lang.org/dist/channel-rust-${channel}.toml"
-          echo "${RUST_MANIFEST_SHA256}  ${pinned}" | sha256sum -c -
-          rustup toolchain install
-          used="$(dirname "$(dirname "$(rustup which rustc)")")/lib/rustlib/multirust-channel-manifest.toml"
-          hashes() { grep -oE '"[0-9a-f]{64}"' "$1" | sort -u; }
-          test -n "$(hashes "$used")"
-          unknown="$(comm -23 <(hashes "$used") <(hashes "$pinned"))"
-          if [ -n "$unknown" ]; then
-            echo "rustup installed from a manifest with hashes the pinned one lacks" >&2
-            exit 1
-          fi
+        uses: ./.github/actions/rust-toolchain
+        with:
+          directory: templates/${{ matrix.template }}
+          manifest-sha256: ${{ env.RUST_MANIFEST_SHA256 }}
       - name: cargo-nextest, cargo-deny, cargo-machete and wasm-tools, checksums verified
         working-directory: ${{ runner.temp }}
         run: |
@@ -126,13 +121,31 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo nextest run --locked --profile ci
+      # The test report of the run above, also when it failed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-${{ matrix.template }}
+          path: templates/${{ matrix.template }}/target/nextest/ci/junit.xml
+          retention-days: 14
+          if-no-files-found: ignore
       # nextest runs no doc tests.
       - run: cargo test --locked --doc
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo machete
-      - run: cargo deny --locked check
+      - run: cargo deny --locked check bans licenses sources
+      # A new RustSec advisory is news about a crate, not about the pull
+      # request: it does not block one. The daily job `advisories` fails on
+      # it; on main it still fails here.
+      - name: cargo deny check advisories (does not block a pull request)
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if ! cargo deny --locked check advisories; then
+            echo "::warning title=RustSec advisory::cargo deny check advisories failed for templates/${{ matrix.template }}; see the job advisories"
+            exit 1
+          fi
       # The same tests in a copy outside the kit, as a product repo has it.
       - run: test/copied.sh
         if: matrix.template == 'portal'
@@ -170,6 +183,11 @@ jobs:
         if: matrix.template == 'portal'
       - run: bun run verify
         if: matrix.template == 'wasm-app'
+      # The release component `bun run verify` built under `wash dev` is
+      # valid WebAssembly and a valid component, as test/smoke.sh checks
+      # the portal's.
+      - run: wasm-tools validate target/wasm32-wasip2/release/wasm_app.wasm
+        if: matrix.template == 'wasm-app'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.template == 'wasm-app'
         with:
@@ -177,6 +195,39 @@ jobs:
           path: templates/wasm-app/artifacts/verify
           retention-days: 14
           if-no-files-found: ignore
+
+  # The RustSec advisories of both templates' lockfiles, daily and on
+  # demand: here a new advisory fails. Pull requests run the same check
+  # without blocking on it (the job `component`).
+  advisories:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [wasm-app, portal]
+    defaults:
+      run:
+        working-directory: templates/${{ matrix.template }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml, manifest pinned
+        uses: ./.github/actions/rust-toolchain
+        with:
+          directory: templates/${{ matrix.template }}
+          manifest-sha256: ${{ env.RUST_MANIFEST_SHA256 }}
+      - name: cargo-deny, checksum verified
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p gate-bin
+          curl -fsSL -o deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${DENY_SHA256}  deny.tar.gz" | sha256sum -c -
+          tar -xzf deny.tar.gz -C gate-bin --strip-components=1 "cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
+          echo "${RUNNER_TEMP}/gate-bin" >> "$GITHUB_PATH"
+      - run: cargo deny --locked check advisories
 
   cla:
     if: github.event_name == 'pull_request'

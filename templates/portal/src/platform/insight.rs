@@ -64,6 +64,7 @@ impl<H: Host + Clock> Insight for Platform<H> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum MonitoringRange {
     #[serde(rename = "1h")]
     Hour,
@@ -76,6 +77,7 @@ pub enum MonitoringRange {
 /// The named panels; there is no free query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum PanelName {
     HttpRate,
     #[serde(rename = "http_5xx_rate")]
@@ -87,6 +89,7 @@ pub enum PanelName {
 /// `per-second` for rates, `ratio` from 0 to 1, `seconds`, `bytes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum PanelUnit {
     PerSecond,
     Ratio,
@@ -96,6 +99,7 @@ pub enum PanelUnit {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct MonitoringRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_rev: Option<String>,
@@ -106,6 +110,7 @@ pub struct MonitoringRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Panel {
     pub name: PanelName,
     pub unit: PanelUnit,
@@ -124,6 +129,7 @@ impl Check for Panel {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Monitoring {
     pub panels: Vec<Panel>,
     /// The alerts of this project and environment that are not resolved.
@@ -138,6 +144,7 @@ impl Check for Monitoring {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum AlertSeverity {
     Info,
     Warn,
@@ -146,6 +153,7 @@ pub enum AlertSeverity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum AlertState {
     Pending,
     Firing,
@@ -154,6 +162,7 @@ pub enum AlertState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Alert {
     pub id: String,
     /// The alert rule's name.
@@ -179,6 +188,7 @@ pub struct Alert {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct AlertsRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_rev: Option<String>,
@@ -189,6 +199,7 @@ pub struct AlertsRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Alerts {
     pub items: Vec<Alert>,
 }
@@ -205,6 +216,7 @@ impl Check for Alerts {
     clippy::enum_variant_names,
     reason = "the variants serialise to the protocol's task kinds, `secret-rotation-due` and the others"
 )]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub enum TaskKind {
     SecretRotationDue,
     SecretRotationOverdue,
@@ -215,6 +227,7 @@ pub enum TaskKind {
 /// secret value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Task {
     pub id: String,
     pub kind: TaskKind,
@@ -240,6 +253,7 @@ impl Check for Task {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct Tasks {
     pub items: Vec<Task>,
 }
@@ -252,6 +266,7 @@ impl Check for Tasks {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct HealthRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_rev: Option<String>,
@@ -262,6 +277,7 @@ pub struct HealthRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct HealthEntry {
     pub project: String,
     pub env: String,
@@ -272,6 +288,7 @@ pub struct HealthEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct HealthReport {
     pub items: Vec<HealthEntry>,
 }

@@ -12,6 +12,8 @@
 #                     (Cargo.toml and Cargo.lock) and, on the platform, in
 #                     its registry, which holds only the listed versions
 #   needs-wasi-sdk    true for a crate with C code
+#   use               "dev" where only a dev-dependency may name it; without
+#                     this key, any kind of dependency
 #   note              a limit on how it may be used
 #
 # Transitive dependencies come with a listed crate at the versions of the
@@ -39,7 +41,8 @@ version = "0.3.34"
 name = "axum"
 purpose = "HTTP routing"
 default-features = false
-note = "no feature that needs hyper or tokio (http1, http2, ws, tokio)"
+features = ["matched-path"]
+note = "matched-path names the route template in the log line; the features that need hyper or tokio are refused below"
 
 [[crate]]
 name = "tower-service"
@@ -216,6 +219,7 @@ purpose = "property tests: fuzzing a parser or a validator with generated input,
 version = "=1.12.0"
 default-features = false
 features = ["std"]
+use = "dev"
 note = "added 2026-12-18 for the console's return_to fuzz (K2d); a dev-dependency only, never compiled into a component; no fork (a child process per case) and no timeout"
 
 [[crate]]
@@ -223,8 +227,8 @@ name = "insta"
 purpose = "snapshot tests: an answer, a header set or generated text compared with a committed file, in native tests"
 version = "=1.49.0"
 default-features = false
-features = ["json"]
-note = "added 2026-12-18 with the template gates (K10); a dev-dependency only, never compiled into a component; under CI=true a changed snapshot fails and nothing is written"
+use = "dev"
+note = "added 2026-12-18 with the template gates (K10); a dev-dependency only, never compiled into a component; no feature (json dropped after the K10 review: no test used it); under CI=true a changed snapshot fails and nothing is written"
 
 [[crate]]
 name = "image"
@@ -355,7 +359,12 @@ instead = "connectrpc"
 [[refused]]
 name = "axum"
 features = ["default"]
-instead = "axum without default features, with wstd-axum"
+instead = "axum with default-features = false and only matched-path"
+
+[[refused]]
+name = "axum"
+features = ["http1", "http2", "ws", "tokio"]
+instead = "the component's request frame, which calls the Router through tower-service; hyper and tokio's network do not run in a component"
 
 [[refused]]
 name = "tokio"

@@ -1,0 +1,42 @@
+name: Rust toolchain, manifest pinned
+description: >
+  Installs the toolchain of a template's rust-toolchain.toml with the
+  runner's rustup, against a pinned channel manifest.
+
+# rustup comes with the runner image, like curl and sha256sum. It checks
+# every component it downloads against the channel manifest; that manifest
+# is pinned here. rustup stores it re-serialised, so the check after the
+# install compares digests: every one rustup went by, under any key, must be
+# in the pinned manifest. No binary of the new toolchain runs before that:
+# `rustup which` only resolves a path.
+inputs:
+  directory:
+    description: The template directory that holds rust-toolchain.toml.
+    required: true
+  manifest-sha256:
+    description: >
+      sha256 of static.rust-lang.org/dist/channel-rust-<channel>.toml for
+      the channel in the templates' rust-toolchain.toml.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        RUST_MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
+      run: |
+        channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+        pinned="${RUNNER_TEMP}/channel-rust.toml"
+        curl -fsSL -o "$pinned" "https://static.rust-lang.org/dist/channel-rust-${channel}.toml"
+        echo "${RUST_MANIFEST_SHA256}  ${pinned}" | sha256sum -c -
+        rustup toolchain install
+        used="$(dirname "$(dirname "$(rustup which rustc)")")/lib/rustlib/multirust-channel-manifest.toml"
+        hashes() { grep -oE '"[0-9a-f]{64}"' "$1" | sort -u; }
+        test -n "$(hashes "$used")"
+        unknown="$(comm -23 <(hashes "$used") <(hashes "$pinned"))"
+        if [ -n "$unknown" ]; then
+          echo "rustup installed from a manifest with hashes the pinned one lacks" >&2
+          exit 1
+        fi

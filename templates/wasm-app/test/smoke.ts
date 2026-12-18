@@ -112,8 +112,22 @@ async function waitForApp(): Promise<void> {
   throw new Error(`the app at ${appUrl} did not come up`);
 }
 
-const nats = new MiniNats();
-await nats.connect(natsHost, Number(natsPort));
+/** Connects once nats-server listens; it may still be starting. */
+async function connectNats(): Promise<MiniNats> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const nats = new MiniNats();
+    try {
+      await nats.connect(natsHost, Number(natsPort));
+      return nats;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await Bun.sleep(250);
+    }
+  }
+}
+
+const nats = await connectNats();
 
 // The platform creates the buckets an app names; here we do.
 const created = JSON.parse(

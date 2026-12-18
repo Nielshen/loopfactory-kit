@@ -1,0 +1,53 @@
+{
+  "about": "The rename lf-kit update shares with the harness's new-app (loopfactory-agents a2ed56a, src/kit-lock.ts renamed, tests in src/kit-lock.test.ts). Each case: the template's name, the copy's app name, a text of the template and the text new-app writes for it. A case with a note pins a known gap of the shared rule. The harness keeps the same cases inline, so the two are kept in step by hand: change a case only together with the harness.",
+  "cases": [
+    { "template": "portal", "app": "acme-portal", "input": "[package]\nname = \"portal\"\n", "expected": "[package]\nname = \"acme-portal\"\n" },
+    { "template": "portal", "app": "acme-portal", "input": "portal-api = { path = \"crates/api\" }", "expected": "acme-portal-api = { path = \"crates/api\" }" },
+    { "template": "portal", "app": "acme-portal", "input": "use portal_api::Seq;", "expected": "use acme_portal_api::Seq;" },
+    { "template": "portal", "app": "acme-portal", "input": "use portal::kit;", "expected": "use acme_portal::kit;" },
+    { "template": "portal", "app": "acme-portal", "input": "use crate::portal;", "expected": "use crate::acme_portal;" },
+    {
+      "template": "portal",
+      "app": "acme-portal",
+      "input": "component_path: target/wasm32-wasip2/release/portal.wasm",
+      "expected": "component_path: target/wasm32-wasip2/release/acme_portal.wasm"
+    },
+    { "template": "portal", "app": "acme-portal", "input": "public = [\"portal.example.com\"]", "expected": "public = [\"acme-portal.example.com\"]" },
+    { "template": "portal", "app": "acme-portal", "input": "cargo test -p portal-api", "expected": "cargo test -p acme-portal-api" },
+    { "template": "portal", "app": "acme-portal", "input": "portal", "expected": "acme-portal", "note": "the harness's old two passes gave acme-acme_portal" },
+    { "template": "portal", "app": "acme-portal", "input": "portal and portal_x", "expected": "acme-portal and acme_portal_x" },
+    { "template": "portal", "app": "acme-portal", "input": "portal-admin and portal", "expected": "acme-portal-admin and acme-portal" },
+    { "template": "portal", "app": "acme-portal", "input": "my_portal, portal.wasmx", "expected": "my_acme_portal, acme-portal.wasmx" },
+    { "template": "portal", "app": "acme-portal", "input": "portals, myportal, Portal", "expected": "portals, myportal, Portal" },
+    {
+      "template": "portal",
+      "app": "acme-portal",
+      "input": "mod portal;",
+      "expected": "mod acme-portal;",
+      "note": "known gap, as in the harness: a bare Rust use of a hyphen-free name takes the kebab name, which does not compile"
+    },
+    {
+      "template": "portal",
+      "app": "acme-portal",
+      "input": "let portal = 1;",
+      "expected": "let acme-portal = 1;",
+      "note": "known gap, as in the harness: a bare Rust use of a hyphen-free name takes the kebab name, which does not compile"
+    },
+    { "template": "portal", "app": "portal-admin", "input": "portal, portal_domain, portal-api", "expected": "portal-admin, portal_admin_domain, portal-admin-api" },
+    { "template": "portal-admin", "app": "acme", "input": "portal, portal-admin, portal_admin", "expected": "portal, acme, acme" },
+    { "template": "demo", "app": "demo", "input": "same", "expected": "same" },
+    {
+      "template": "wasm-app",
+      "app": "shop-app",
+      "input": "wasm-app, wasm_app, use wasm_app::x, wasm-app-api, wasm_app_domain, wasm-app.wasm\n",
+      "expected": "shop-app, shop_app, use shop_app::x, shop-app-api, shop_app_domain, shop-app.wasm\n"
+    },
+    {
+      "template": "wasm-app",
+      "app": "shop-app",
+      "input": "wasm-apps, mywasm_app, wasm_app2\n",
+      "expected": "wasm-apps, mywasm_app, wasm_app2\n",
+      "note": "a word that only holds the name is not a name; K14's first one-pass rename renamed it"
+    }
+  ]
+}

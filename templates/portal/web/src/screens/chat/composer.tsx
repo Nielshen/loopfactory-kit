@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { actionKey } from '@/api/client';
 import type { Channel } from '@/api/gen';
 import { Icon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,9 @@ export function Composer({ channel, prefill = '' }: { channel: Channel; prefill?
   const send = useSend();
   const [text, setText] = useState(prefill);
   const [failed, setFailed] = useState<string | null>(null);
+  // A message sent again unchanged after a failure keeps its key, so an
+  // attempt that reached the component without an answer is not stored twice.
+  const retry = useRef<{ text: string; key: string } | null>(null);
   const title = `#${channel.name}`;
 
   const submit = (event: FormEvent) => {
@@ -18,8 +22,13 @@ export function Composer({ channel, prefill = '' }: { channel: Channel; prefill?
     if (body === '') return;
     setText('');
     setFailed(null);
-    void send(channel.id, { text: body }).then((result) => {
-      if (result.ok) return;
+    const key = retry.current?.text === body ? retry.current.key : actionKey();
+    retry.current = { text: body, key };
+    void send(channel.id, { text: body }, key).then((result) => {
+      if (result.ok) {
+        retry.current = null;
+        return;
+      }
       setText(body);
       setFailed(de.errors[result.error.code]);
     });

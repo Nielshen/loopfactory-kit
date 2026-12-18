@@ -15,6 +15,15 @@ import { shortVersion } from './list';
 const STAGE_NAME: Record<EnvironmentKind, string> = { sandbox: 'Sandbox', dev: 'dev', prod: 'prod' };
 
 /** One environment: version, age, change, ref, expiry, distance to dev. */
+/** The host of a link for its title; the URL itself when it is not absolute. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 export function EnvironmentTile({ env }: { env: Environment }) {
   const title = env.version?.title ?? env.name;
   const label = `${env.kind === 'sandbox' ? env.name : STAGE_NAME[env.kind]}: ${title}`;
@@ -32,7 +41,7 @@ export function EnvironmentTile({ env }: { env: Environment }) {
       {env.url === undefined ? (
         <span className="font-mono text-[13px] font-semibold">{version}</span>
       ) : (
-        <a href={env.url} title={`${new URL(env.url).host} öffnen`} className="font-mono text-[13px] font-semibold no-underline hover:underline">
+        <a href={env.url} title={`${hostOf(env.url)} öffnen`} className="font-mono text-[13px] font-semibold no-underline hover:underline">
           {version} ↗
         </a>
       )}

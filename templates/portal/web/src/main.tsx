@@ -36,4 +36,6 @@ void transport().then((deps) => {
       </RuntimeProvider>
     </StrictMode>,
   );
+}, (error: unknown) => {
+  root.textContent = `Die Konsole startet nicht: ${String(error)}`;
 });

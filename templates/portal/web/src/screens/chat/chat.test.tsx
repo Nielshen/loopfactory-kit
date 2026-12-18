@@ -117,6 +117,32 @@ describe('Channel', () => {
     expect((screen.getByRole('textbox', { name: 'Nachricht an #lager' }) as HTMLInputElement).value).toBe('');
   });
 
+  test('a message that reached the component without an answer is not stored twice when sent again', async () => {
+    const user = userEvent.setup();
+    const keys: string[] = [];
+    let lose = true;
+    const lossy =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        if (init.method !== 'POST' || !url.endsWith('/messages')) return fetch(url, init);
+        keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '');
+        const response = await fetch(url, init);
+        // Stored, but the answer is lost: on each of the client's own retries too.
+        if (lose) throw new TypeError('network down');
+        return response;
+      };
+    renderConsole('#/chat/lager', { wrap: lossy });
+    const box = await screen.findByRole('textbox', { name: 'Nachricht an #lager' });
+    await user.type(box, 'Einmal, bitte.{Enter}');
+    expect(await screen.findByText(/^Nicht gesendet/, {}, { timeout: 10_000 })).toBeTruthy();
+    const tries = keys.length;
+    lose = false;
+    await user.click(screen.getByRole('button', { name: 'Senden' }));
+    await waitFor(() => expect(keys.length).toBe(tries + 1));
+    expect(new Set(keys).size).toBe(1);
+    await waitFor(() => expect(screen.getAllByText('Einmal, bitte.')).toHaveLength(1));
+  }, 20_000);
+
   test('an unknown channel says so', async () => {
     renderConsole('#/chat/nirgends');
     expect(await screen.findByRole('heading', { name: 'Kanal nicht gefunden', level: 1 })).toBeTruthy();

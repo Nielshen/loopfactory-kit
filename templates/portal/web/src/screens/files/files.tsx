@@ -269,9 +269,11 @@ export function Files({ entry }: { entry: NavEntry }) {
   const listKey = `files:${owner ?? '*'}:${me ?? ''}:${tick}`;
   const loaded = useFilesRead(me === undefined ? null : listKey, (api) => api.list(owner === undefined ? {} : { owner }));
   // Keep the last list on screen while it reloads, so uploads in progress stay put.
-  const last = useRef<FilePage | undefined>(undefined);
-  if (loaded !== undefined) last.current = loaded;
-  const firstPage = loaded ?? last.current;
+  // Another user's list is never kept: a switch drops it.
+  const last = useRef<{ me: string | undefined; page: FilePage } | undefined>(undefined);
+  if (loaded !== undefined) last.current = { me, page: loaded };
+  else if (last.current?.me !== me) last.current = undefined;
+  const firstPage = loaded ?? last.current?.page;
   const extra = more?.key === listKey ? more : undefined;
   const list = firstPage === undefined ? undefined : [...firstPage.files, ...(extra?.files ?? [])];
   const next = extra === undefined ? (firstPage?.next ?? null) : extra.next;

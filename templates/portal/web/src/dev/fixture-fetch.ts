@@ -217,11 +217,15 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
     if (options.delayMs !== undefined && options.delayMs > 0) {
       const delay = options.delayMs;
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, delay);
-        init.signal?.addEventListener('abort', () => {
+        const abort = (): void => {
           clearTimeout(timer);
           reject(new DOMException('aborted', 'AbortError'));
-        });
+        };
+        const timer = setTimeout(() => {
+          init.signal?.removeEventListener('abort', abort);
+          resolve();
+        }, delay);
+        init.signal?.addEventListener('abort', abort, { once: true });
       });
     }
     if (init.signal?.aborted === true) throw new DOMException('aborted', 'AbortError');

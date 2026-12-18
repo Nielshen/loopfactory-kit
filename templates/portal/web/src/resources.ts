@@ -88,11 +88,11 @@ export function useOffenAction(): (item: A.BallItem, action: A.OffenAction, choi
 }
 
 /** Sends a message to a channel and reloads the channel's messages. */
-export function useSend(): (channel: string, request: A.SendMessageRequest) => Promise<Result<A.Message>> {
+export function useSend(): (channel: string, request: A.SendMessageRequest, key?: string) => Promise<Result<A.Message>> {
   const { client, cache } = useRuntime();
   return useCallback(
-    async (channel, request) => {
-      const result = await client.request('chat.send', { params: { id: channel }, body: request, key: actionKey() });
+    async (channel, request, idempotencyKey = actionKey()) => {
+      const result = await client.request('chat.send', { params: { id: channel }, body: request, key: idempotencyKey });
       const key = keyOf('chat.messages', { params: { id: channel } });
       // Sent, or no answer: the component may have stored it all the same.
       if (key !== null && (result.ok || result.status === 0)) cache.invalidate(key.url);

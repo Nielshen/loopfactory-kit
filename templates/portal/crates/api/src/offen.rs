@@ -108,14 +108,14 @@ pub enum ItemSource {
     },
 }
 
-/// The kinds of owner task `insight` reports.
+/// The kinds of owner task `insight` reports, with its names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskKind {
     SecretRotationDue,
     SecretRotationOverdue,
-    SecretExceptionRecheckDue,
+    SecretExceptionRecheck,
 }
 
 /// Why an item is with its holder. The client words each in German.

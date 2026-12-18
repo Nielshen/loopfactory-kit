@@ -7,10 +7,13 @@
  */
 export type IntentCreateRequest = { 
 /**
- * Such as `delivery.promote`.
+ * A kebab-case action, such as `promote`; the component passes it to
+ * the capability that owns it.
  */
 action: string, 
 /**
- * String values only; the capability parses what it needs.
+ * camelCase names. Text values only: a subset of the protocol, which
+ * also takes numbers and booleans, so the shape needs no untagged
+ * union; the capability parses what it needs.
  */
 params: { [key in string]: string }, };

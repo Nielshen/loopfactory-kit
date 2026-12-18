@@ -1,8 +1,8 @@
 {
-  "action": "delivery.promote",
+  "action": "promote",
   "params": {
-    "from": "dev",
+    "fromEnv": "dev",
     "project": "shop",
-    "to": "prod"
+    "toEnv": "prod"
   }
 }

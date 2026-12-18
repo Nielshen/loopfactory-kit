@@ -17,10 +17,13 @@ use crate::validate;
 #[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IntentCreateRequest {
-    /// Such as `delivery.promote`.
-    #[garde(custom(validate::id))]
+    /// A kebab-case action, such as `promote`; the component passes it to
+    /// the capability that owns it.
+    #[garde(custom(validate::kebab))]
     pub action: String,
-    /// String values only; the capability parses what it needs.
+    /// camelCase names. Text values only: a subset of the protocol, which
+    /// also takes numbers and booleans, so the shape needs no untagged
+    /// union; the capability parses what it needs.
     #[garde(custom(validate::params))]
     pub params: BTreeMap<String, String>,
 }

@@ -68,6 +68,12 @@ macro_rules! export_all {
     };
 }
 
+/// `API_GEN=write` regenerates the tree. The tests that read the committed
+/// tree then skip, since the write runs beside them.
+fn writing() -> bool {
+    std::env::var("API_GEN").as_deref() == Ok("write")
+}
+
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -136,7 +142,7 @@ fn fresh() -> BTreeMap<String, String> {
 fn the_committed_typescript_matches_the_types() {
     let fresh = fresh();
     let committed = read_tree(&gen_dir());
-    if std::env::var("API_GEN").as_deref() == Ok("write") {
+    if writing() {
         let _ = fs::remove_dir_all(gen_dir());
         fs::create_dir_all(gen_dir()).unwrap();
         for (name, text) in &fresh {
@@ -168,6 +174,9 @@ fn the_committed_typescript_matches_the_types() {
 
 #[test]
 fn every_generated_file_carries_the_header() {
+    if writing() {
+        return;
+    }
     for (name, text) in read_tree(&gen_dir()) {
         assert!(
             text.starts_with(HEADER),
@@ -224,6 +233,9 @@ fn every_public_type_is_generated() {
 /// as `bigint`, which `JSON.parse` never produces.
 #[test]
 fn no_64_bit_integer_reaches_the_wire() {
+    if writing() {
+        return;
+    }
     for (name, text) in read_tree(&gen_dir()) {
         assert!(
             !text.contains("bigint"),
@@ -257,6 +269,9 @@ fn no_64_bit_integer_reaches_the_wire() {
 /// one `null`.
 #[test]
 fn optional_fields_are_absent_not_null() {
+    if writing() {
+        return;
+    }
     for (name, text) in read_tree(&gen_dir()) {
         let code: String = text
             .lines()

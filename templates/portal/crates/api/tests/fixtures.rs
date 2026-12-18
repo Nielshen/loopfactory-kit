@@ -15,7 +15,7 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use garde::Validate;
 use portal_api::*;
@@ -283,4 +283,95 @@ fn outputs_omit_absent_fields() {
     assert_eq!(serde_json::to_value(body).unwrap(), json!({ "items": [] }));
     let back: OffenPage = serde_json::from_value(json!({ "items": [] })).unwrap();
     assert_eq!(back.next_cursor, None);
+}
+
+// ---------------------------------------------------------------------------
+// Pass-through: what the component hands on from a capability unchanged
+// must parse as the API type, in every scenario of the protocol package.
+
+/// `v1/` of the protocol package, found where `tests/platform.rs` finds it:
+/// installed under `web/node_modules`, or next to the template in the kit.
+fn protocol() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let installed = "node_modules/@loopfactory/console-protocol/v1";
+    std::iter::once(root.join("web").join(installed))
+        .chain(root.ancestors().flat_map(|dir| [dir.join(installed), dir.join("packages/console-protocol/v1")]))
+        .find(|dir| dir.join("ops.v1.json").is_file())
+        .expect("the protocol package @loopfactory/console-protocol is not installed: bun install in web/")
+}
+
+/// Every `value` a scenario's op answers, except in `malformed`, whose
+/// replies break the protocol on purpose.
+fn values(op: &str) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(protocol().join("scenarios")).unwrap() {
+        let dir = entry.unwrap().path();
+        let scenario = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let file = dir.join(op);
+        if scenario == "malformed" || !file.is_file() {
+            continue;
+        }
+        let exchanges: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        for exchange in exchanges["exchanges"].as_array().unwrap() {
+            if let Some(value) = exchange["reply"].get("value") {
+                out.push((format!("{scenario}/{op}"), value.clone()));
+            }
+        }
+    }
+    assert!(!out.is_empty(), "no scenario answers {op}");
+    out
+}
+
+fn parses<T: DeserializeOwned>(at: &str, value: &Value) -> T {
+    serde_json::from_value(value.clone()).unwrap_or_else(|err| panic!("{at}: {err}"))
+}
+
+#[test]
+fn capability_values_the_component_passes_on_parse_as_api_types() {
+    for (at, value) in values("insight/monitoring.json") {
+        let _: Monitoring = parses(&at, &value);
+    }
+    for (at, value) in values("insight/alerts.json") {
+        let _: Vec<Alert> = parses(&at, &value["items"]);
+    }
+    for (at, value) in values("delivery/deployments.json") {
+        let _: DeploymentPage = parses(&at, &value);
+    }
+    for (at, value) in values("delivery/projects.json") {
+        for project in value["items"].as_array().unwrap() {
+            let _: Vec<Environment> = parses(&at, &project["environments"]);
+            let _: Health = parses(&at, &project["health"]);
+            let _: ProjectKind = parses(&at, &project["kind"]);
+        }
+    }
+    for (at, value) in values("identity/session.get.json") {
+        let _: Vec<Role> = parses(&at, &value["roles"]);
+    }
+}
+
+#[test]
+fn every_task_kind_of_insight_is_an_api_task_kind() {
+    let mut seen = 0;
+    for (at, value) in values("insight/tasks.json") {
+        for task in value["items"].as_array().unwrap() {
+            let _: TaskKind = parses(&at, &task["kind"]);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+    // And the other way: the protocol's guard names exactly these kinds.
+    let guards = fs::read_to_string(protocol().join("../src/guards.ts")).ok();
+    if let Some(guards) = guards {
+        for kind in [
+            TaskKind::SecretRotationDue,
+            TaskKind::SecretRotationOverdue,
+            TaskKind::SecretExceptionRecheck,
+        ] {
+            let wire = serde_json::to_value(kind).unwrap();
+            assert!(
+                guards.contains(&format!("{wire}")),
+                "{wire} is not a task kind of the protocol"
+            );
+        }
+    }
 }

@@ -61,11 +61,47 @@ export function header(headers: ReadonlyMap<string, string>, name: string): stri
   return undefined;
 }
 
+/**
+ * Bytes waiting for the socket. Bun's `socket.write` sends what fits and
+ * drops the rest, answering how much it took; whatever it did not take
+ * stays here, in order, until the socket drains.
+ */
+export class Outbox {
+  private readonly pending: Buffer[] = [];
+
+  /** `write` sends what it can and answers how many bytes it took (negative when closed). */
+  constructor(private readonly write: (data: Buffer) => number) {}
+
+  send(data: string | Uint8Array): void {
+    this.pending.push(typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data));
+    if (this.pending.length === 1) this.flush();
+  }
+
+  /** Sends what waits, as far as the socket takes it; call it when the socket drains. */
+  flush(): void {
+    while (this.pending.length > 0) {
+      const head = this.pending[0] as Buffer;
+      const taken = Math.max(0, this.write(head));
+      if (taken < head.length) {
+        this.pending[0] = head.subarray(taken);
+        return;
+      }
+      this.pending.shift();
+    }
+  }
+
+  /** Bytes not yet taken by the socket. */
+  get waiting(): number {
+    return this.pending.reduce((sum, b) => sum + b.length, 0);
+  }
+}
+
 export class NatsConnection {
   private buffer: Buffer = Buffer.alloc(0);
   private nextSid = 1;
   private readonly handlers = new Map<string, Handler>();
   private socket: Awaited<ReturnType<typeof Bun.connect>> | undefined;
+  private outbox: Outbox | undefined;
   private closed = false;
   /** Waiting for a PONG, oldest first; the first is the CONNECT's own PING. */
   private readonly pongs: Array<() => void> = [() => undefined];
@@ -73,10 +109,11 @@ export class NatsConnection {
   /** `onError` gets a `-ERR` line from the server. */
   constructor(private readonly onError: (line: string) => void) {}
 
-  async connect(host: string, port: number, name: string): Promise<void> {
+  /** Connects and waits for the server's INFO, at most `timeoutMs`. */
+  async connect(host: string, port: number, name: string, timeoutMs = 10_000): Promise<void> {
     let ready!: () => void;
     const connected = new Promise<void>((resolve) => (ready = resolve));
-    this.socket = await Bun.connect({
+    const socket = await Bun.connect({
       hostname: host,
       port,
       socket: {
@@ -84,19 +121,33 @@ export class NatsConnection {
           this.buffer = Buffer.concat([this.buffer, chunk]);
           this.drain(ready);
         },
+        drain: () => this.outbox?.flush(),
         close: () => {
           if (!this.closed) this.onError('-ERR connection closed by the server');
         },
       },
     });
-    await connected;
+    this.socket = socket;
+    this.outbox = new Outbox((data) => socket.write(data));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no INFO from ${host}:${port} within ${timeoutMs} ms`)), timeoutMs);
+    });
+    try {
+      await Promise.race([connected, late]);
+    } catch (error) {
+      this.close();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     const options = { verbose: false, pedantic: false, headers: true, no_responders: true, name, lang: 'bun', version: '0' };
     this.write(`CONNECT ${JSON.stringify(options)}\r\nPING\r\n`);
   }
 
   private write(data: string | Uint8Array): void {
-    if (this.socket === undefined) throw new Error('not connected');
-    this.socket.write(data);
+    if (this.outbox === undefined) throw new Error('not connected');
+    this.outbox.send(data);
   }
 
   private drain(ready: () => void): void {
@@ -198,7 +249,7 @@ export async function connectNats(address: string, name: string, onError: (line:
   for (;;) {
     const nats = new NatsConnection(onError);
     try {
-      await nats.connect(host, Number(port), name);
+      await nats.connect(host, Number(port), name, Math.max(1000, deadline - Date.now()));
       return nats;
     } catch (error) {
       if (Date.now() > deadline) throw error;

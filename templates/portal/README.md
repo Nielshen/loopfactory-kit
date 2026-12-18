@@ -95,8 +95,8 @@ The browser journeys join level 6 later (K11).
 `lf.cap.<cap>.v1.>` that answers `identity`, `delivery` and `insight` from
 the protocol's scenario catalogue, with a login page in place of Zitadel.
 It sets nothing the real kernel would not: requests are checked by the
-protocol's guards, a session op without a handle it issued is
-`unauthenticated`, errors carry the call's request id, `ifRev` answers
+protocol's guards, a session op without a handle it issued, or past the
+session's 12 h or idle 60 min, is `unauthenticated`, errors carry the call's request id, `ifRev` answers
 `notModified`. The faults of `?fault=<capability or op>:<kind>`:
 
 | Kind | The call |
@@ -589,6 +589,12 @@ mock module, and decodes every scenario through the guards.
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so
   run `bun install` in `web/` before `cargo test`.
+- Do the same in the template's own `package.json` (`console-protocol`
+  and `manifest`, dev only) and run `bun install` at the copy's root too:
+  `bun run dev`, `bun run verify`, `test/smoke.sh` and `test/no-fake.ts`
+  import the fake capabilities and the manifest parser from there. Without
+  that install they fail with "Cannot find package"; `test/copied.sh`
+  covers only the Rust tests.
 - Restyle by overriding token variables after the import in `src/index.css`;
   put your name and mark in `src/brand.ts`.
 - Add a module or extension to `src/navigation.ts` with its feature; the

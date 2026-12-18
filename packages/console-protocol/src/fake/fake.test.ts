@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guardReply } from '../guards.ts';
 import { loadScenario } from '../scenarios.ts';
-import { localSubject } from '../subjects.ts';
+import { exportSubject, localSubject } from '../subjects.ts';
 import type { OpId } from '../types.ts';
 import { faultFor, parseFaults } from './faults.ts';
-import { decodeHeaders, encodeHeaders, headerStatus, type NatsConnection, connectNats } from './nats.ts';
+import { decodeHeaders, encodeHeaders, headerStatus, type NatsConnection, connectNats, Outbox } from './nats.ts';
 import { accountsOf, type FakeCapabilities, shiftTimes, startFakeCapabilities } from './responder.ts';
 
 /** A stub NATS server: CONNECT, PING, SUB, UNSUB, PUB, HPUB; `*` and `>` wildcards; 503 to a request nobody serves. */
@@ -88,7 +88,7 @@ describe('faults', () => {
   });
 
   test('refuse what they do not know', () => {
-    for (const bad of ['insight', 'insight:boom', 'billing:timeout', ':none', 'insight.nope:none']) {
+    for (const bad of ['insight', 'insight:boom', 'billing:timeout', ':none', 'insight.nope:none', 'identity.login.complete:timeout']) {
       expect(() => parseFaults([bad])).toThrow();
     }
   });
@@ -97,6 +97,28 @@ describe('faults', () => {
 test('shiftTimes moves whole RFC 3339 times only', () => {
   const moved = shiftTimes({ at: '2026-03-02T09:00:00Z', id: 'x-2026-03-02T09:00:00Z', list: ['2026-03-01T09:00:00.5Z'] }, 86_400_000);
   expect(moved).toEqual({ at: '2026-03-03T09:00:00Z', id: 'x-2026-03-02T09:00:00Z', list: ['2026-03-02T09:00:00Z'] });
+});
+
+test('the outbox keeps what the socket did not take, in order, until it drains', () => {
+  const sent: string[] = [];
+  let room = 5;
+  const outbox = new Outbox((data) => {
+    const taken = Math.min(room, data.length);
+    room -= taken;
+    sent.push(data.subarray(0, taken).toString());
+    return taken;
+  });
+  outbox.send('PUB a 10\r\n');
+  outbox.send('0123456789\r\n');
+  expect(outbox.waiting).toBe(22 - 5);
+  room = 1000;
+  outbox.flush();
+  expect(sent.join('')).toBe('PUB a 10\r\n0123456789\r\n');
+  expect(outbox.waiting).toBe(0);
+  // A closed socket takes nothing and loses nothing.
+  const closed = new Outbox(() => -1);
+  closed.send('x');
+  expect(closed.waiting).toBe(1);
 });
 
 test('NATS headers round-trip, and a status line is read', () => {
@@ -124,7 +146,15 @@ describe('the responder', () => {
   beforeAll(async () => {
     stub = stubNats();
     tlsDir = mkdtempSync(join(tmpdir(), 'lf-fake-test-'));
-    fake = await startFakeCapabilities({ nats: stub.address, appOrigin: 'http://127.0.0.1:8000', loginPort: 0, tlsDir, clock: 'fixture', onError: (l) => errors.push(l) });
+    fake = await startFakeCapabilities({
+      nats: stub.address,
+      appOrigin: 'http://127.0.0.1:8000',
+      loginPort: 0,
+      tlsDir,
+      clock: 'fixture',
+      lifetimes: { idleMs: 1500 },
+      onError: (l) => errors.push(l),
+    });
     await fake.ready();
     client = await connectNats(stub.address, 'test', (l) => errors.push(l));
   });
@@ -229,6 +259,42 @@ describe('the responder', () => {
     const out = await call('identity.logout', {}, { 'Lf-Session': owner });
     expect(guardReply('identity.logout', out.json).ok).toBe(true);
     expect(out.json?.value.endSessionUrl).toBe(`${fake.loginOrigin}/logout`);
+    expect((await call('identity.session.get', {}, { 'Lf-Session': owner })).json?.error.code).toBe('unauthenticated');
+  });
+
+  test('the export form of a subject is answered too; another major or op is not', async () => {
+    const owner = await signIn('default');
+    const viaImport = await client.request(exportSubject('delivery.projects', 'acme-dev', 'portal'), '{}', { headers: { 'Lf-Session': owner } });
+    expect(JSON.parse(decoder.decode(viaImport.body)).value.items.length).toBe(3);
+    // Nobody subscribes to another major: the server's own "no responders".
+    expect((await client.request('lf.cap.delivery.v2.projects', '{}', { headers: { 'Lf-Session': owner } })).status).toBe(503);
+    // An unknown op of v1 reaches the fake, which does not answer it.
+    await expect(client.request('lf.cap.delivery.v1.secrets', '{}', { headers: { 'Lf-Session': owner }, timeoutMs: 300 })).rejects.toThrow('no reply');
+  });
+
+  test("a code works only with its own sign-in", async () => {
+    const first = await call('identity.login.begin', { returnTo: '/' });
+    const second = await call('identity.login.begin', { returnTo: '/' });
+    const authorize = new URL(first.json?.value.authorizeUrl);
+    authorize.searchParams.set('account', 'fx-default-owner-0001');
+    const back = new URL((await fetch(authorize, { tls: { ca: fake.certificate }, redirect: 'manual' } as RequestInit)).headers.get('location') ?? '');
+    const crossed = await call('identity.login.complete', {
+      loginId: second.json?.value.loginId,
+      code: back.searchParams.get('code'),
+      state: new URL(second.json?.value.authorizeUrl).searchParams.get('state'),
+    });
+    expect(crossed.json?.error.code).toBe('unauthenticated');
+  });
+
+  test('a session ends when idle; only a call a person caused extends it', async () => {
+    const owner = await signIn('default');
+    await Bun.sleep(1000);
+    expect((await call('identity.session.get', {}, { 'Lf-Session': owner, 'Lf-User-Initiated': '1' })).json?.value).toBeDefined();
+    await Bun.sleep(1000);
+    // 2 s after the sign-in, 1 s after the person's call: still within 1.5 s idle.
+    expect((await call('identity.session.get', {}, { 'Lf-Session': owner })).json?.value).toBeDefined();
+    await Bun.sleep(1000);
+    // A poll did not extend it.
     expect((await call('identity.session.get', {}, { 'Lf-Session': owner })).json?.error.code).toBe('unauthenticated');
   });
 

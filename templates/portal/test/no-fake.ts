@@ -17,9 +17,10 @@ import { FAKE_MARK } from '@loopfactory/console-protocol/fake';
 /**
  * What only the fake carries: its mark, its id prefixes, its login page,
  * and the words of its two parameters (`fault` other than in `default`,
- * `scenario`), which no product code has a reason to name.
+ * `scenario`, in any case), which no product code has a reason to name. Strict
+ * on purpose: a product word such as `faulty` fails too; rename it.
  */
-export const MARKS: readonly (string | RegExp)[] = [FAKE_MARK, 'fk-login-', 'fk-code-', 'Test-Anmeldung', /(?<![Dd]e)fault/, /scenario/i];
+export const MARKS: readonly (string | RegExp)[] = [FAKE_MARK, 'fk-login-', 'fk-code-', 'Test-Anmeldung', /(?<!de)fault/i, /scenario/i];
 
 const label = (mark: string | RegExp) => (typeof mark === 'string' ? mark : String(mark));
 

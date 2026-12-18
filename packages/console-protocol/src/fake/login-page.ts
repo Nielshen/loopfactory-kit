@@ -18,7 +18,7 @@
  *
  * Development and tests only.
  */
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCENARIOS, type ScenarioName } from '../scenarios.ts';
 import { type Faults, FAULT_KINDS, formatFaults, parseFaults } from './faults.ts';
@@ -73,16 +73,22 @@ export function ensureCertificate(dir: string): Tls {
   const key = join(dir, 'login-page.key');
   const fresh = existsSync(cert) && existsSync(key) && Date.now() - statSync(cert).mtimeMs < CERT_MAX_AGE_MS;
   if (!fresh) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Made under temporary names and renamed, so no reader sees a file
+    // half written; two fakes starting at once in one directory may still
+    // pair one's key with the other's certificate, which TLS then refuses.
+    const tmp = `.${process.pid}-${crypto.randomUUID()}`;
     const made = Bun.spawnSync(
       [
         'openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-        '-keyout', key, '-out', cert, '-days', '30', '-subj', '/CN=localhost',
+        '-keyout', `${key}${tmp}`, '-out', `${cert}${tmp}`, '-days', '30', '-subj', '/CN=localhost',
         '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost',
       ],
       { stdout: 'pipe', stderr: 'pipe' },
     );
     if (made.exitCode !== 0) throw new Error(`openssl could not make the login page's certificate: ${made.stderr.toString()}`);
+    renameSync(`${key}${tmp}`, key);
+    renameSync(`${cert}${tmp}`, cert);
   }
   return { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') };
 }

@@ -269,13 +269,17 @@ authorize URL on its own login page (HTTPS on 127.0.0.1:8001 with a
 self-signed certificate it makes with `openssl`, because the protocol
 allows only `https` there). The page offers each scenario's accounts
 (every sign-in its `login.complete` answers) and takes `?scenario=` and
-`?fault=<capability or op>:<timeout|none|malformed|slow>`; it redirects to
+`?fault=<capability or op>:<timeout|none|malformed|slow>` (for the
+session's calls; the sign-in ops take none, a scenario such as
+`identity-down` fails them); it redirects to
 the app's `/auth/callback` with a one-time code. `login.complete` answers a
 fresh handle bound to that scenario, account and faults; every later call
 with it is answered from the scenario as the account's fixture session.
 
 As the real kernel would: every request passes `guardRequest` or is
-`invalid`; a session op without a handle it issued is `unauthenticated`;
+`invalid`; a session op without a handle it issued, or after the
+session's 12 h or its idle 60 min (only a call with `Lf-User-Initiated: 1`
+extends the idle time), is `unauthenticated`;
 an error carries the call's `Lf-Request-Id`; a read whose `ifRev` is
 current answers `notModified`; the fixture's own faults and delays apply.
 Fixture times move to the present (`clock: "fixture"` keeps them).

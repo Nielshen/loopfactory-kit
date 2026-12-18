@@ -11,7 +11,9 @@
  * | `slow` | is answered as usual, after 2 s |
  *
  * Several faults are separated by commas, or the parameter is repeated;
- * an op's own fault wins over its capability's. They exist only in the
+ * an op's own fault wins over its capability's. They apply to the calls of
+ * the session signed in with them; `identity` means `session.get` and
+ * `logout`, and the sign-in ops themselves take none. They exist only in the
  * fake: nothing in the component or the web reads `fault`.
  */
 import { CAPABILITIES } from '../subjects.ts';
@@ -28,6 +30,9 @@ export const SLOW_MS = 2000;
 export type Faults = ReadonlyMap<CapabilityName | OpId, FaultKind>;
 
 export const NO_FAULTS: Faults = new Map();
+
+/** Called before there is a session: a scenario's own fault applies to them, an injected one cannot. */
+const SIGN_IN_OPS: ReadonlySet<string> = new Set(['identity.login.begin', 'identity.login.complete']);
 
 const isKind = (value: string): value is FaultKind => (FAULT_KINDS as readonly string[]).includes(value);
 const isCapability = (value: string): value is CapabilityName => (CAPABILITIES as readonly string[]).includes(value);
@@ -47,6 +52,8 @@ export function parseFaults(values: readonly string[]): Faults {
       const kind = entry.slice(colon + 1);
       if (colon <= 0 || !isKind(kind)) throw new Error(`fault ${JSON.stringify(entry)}: expected <capability or op>:<${FAULT_KINDS.join('|')}>`);
       if (!isCapability(target) && !isOpId(target)) throw new Error(`fault ${JSON.stringify(entry)}: unknown capability or op ${JSON.stringify(target)}`);
+      // A fault belongs to a session, which a sign-in does not have yet.
+      if (SIGN_IN_OPS.has(target)) throw new Error(`fault ${JSON.stringify(entry)}: the sign-in takes no fault; pick a scenario such as identity-down`);
       faults.set(target, kind);
     }
   }

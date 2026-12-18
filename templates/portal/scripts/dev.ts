@@ -92,8 +92,12 @@ process.on('SIGTERM', () => void stop(0));
 /** Children that end on purpose, to be started again. */
 const restarting = new Set<Subprocess>();
 
-/** Starts a child; when one ends, everything ends. */
-function start(name: string, command: string[], options: { cwd?: string; log?: string } = {}): Subprocess {
+/**
+ * Starts a child; when one ends, everything ends, except a child that
+ * `waitsForChange` (wash dev after a failed build): it starts again on the
+ * next change, and the sessions in the fake live on.
+ */
+function start(name: string, command: string[], options: { cwd?: string; log?: string; waitsForChange?: boolean } = {}): Subprocess {
   const child = Bun.spawn(command, {
     cwd: options.cwd ?? root,
     stdin: 'ignore',
@@ -104,6 +108,11 @@ function start(name: string, command: string[], options: { cwd?: string; log?: s
   void child.exited.then((code) => {
     if (stopping || restarting.delete(child)) return;
     console.error(`dev: ${name} exited with ${code}${options.log === undefined ? '' : `; see ${options.log}`}`);
+    if (options.waitsForChange === true) {
+      children.splice(children.indexOf(child), 1);
+      console.error(`dev: ${name} starts again on the next change under src/, crates/ or Cargo.toml`);
+      return;
+    }
     void stop(code === 0 ? 1 : code);
   });
   return child;
@@ -124,9 +133,12 @@ try {
       fakeLog.write(`${new Date().toISOString()} ${line}\n`);
       fakeLog.flush();
     },
-    onError: (line) => console.error(`dev: nats-server answered ${line}`),
+    // The fake does not reconnect; nats-server is this script's child, and
+    // when it ends, everything ends.
+    onError: (line) => console.error(`dev: nats-server answered ${line}; restart bun run dev if the console stops answering`),
   });
-  let wash = start('wash dev', ['wash', 'dev', '--non-interactive']);
+  const startWash = () => start('wash dev', ['wash', 'dev', '--non-interactive'], { waitsForChange: true });
+  let wash = startWash();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const restartWash = () => {
     clearTimeout(timer);
@@ -137,8 +149,8 @@ try {
       restarting.add(old);
       old.kill();
       void old.exited.then(() => {
-        children.splice(children.indexOf(old), 1);
-        if (!stopping) wash = start('wash dev', ['wash', 'dev', '--non-interactive']);
+        if (children.includes(old)) children.splice(children.indexOf(old), 1);
+        if (!stopping) wash = startWash();
       });
     }, 500);
   };

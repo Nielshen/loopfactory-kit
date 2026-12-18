@@ -12,8 +12,9 @@
  * fixture session. Two tabs signed in to two scenarios see two worlds.
  *
  * **As the real kernel would.** Each call is checked with `guardRequest`
- * (`invalid` otherwise); a session op without a known handle is
- * `unauthenticated`; an error carries the call's `Lf-Request-Id`; a read
+ * (`invalid` otherwise); a session op without a known handle, or after
+ * the session's absolute or idle end (only a call with
+ * `Lf-User-Initiated: 1` extends the idle time), is `unauthenticated`; an error carries the call's `Lf-Request-Id`; a read
  * whose `ifRev` is current answers `notModified`. The fixture's own faults
  * (`timeout`, `no-responders`) and delays apply, and so do the session's
  * injected faults ([`faults.ts`](./faults.ts)). Fixture times are moved
@@ -27,6 +28,7 @@
  * CLI: `bun responder.ts --nats 127.0.0.1:4222 --app http://127.0.0.1:8000
  * [--login-port 8001] [--tls-dir <dir>] [--scenario default] [--clock fixture]`.
  */
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -52,6 +54,8 @@ export interface FakeOptions {
   loginPort?: number;
   /** Where the login page's certificate is kept. Default: a directory under the system's temp dir. */
   tlsDir?: string;
+  /** Lifetimes in ms; the platform's by default (sign-in 10 min, session 12 h, idle 60 min). For tests. */
+  lifetimes?: { loginMs?: number; absoluteMs?: number; idleMs?: number };
   /** The scenario of `login.begin` and the one the login page preselects. Default `default`. */
   scenario?: ScenarioName;
   /** `now` (default) moves every fixture time by now − `FIXTURE_NOW`; `fixture` keeps them. */
@@ -103,12 +107,16 @@ interface Session {
   /** The account's fixture handle, which the scenario's exchanges match. */
   fixtureHandle: string;
   faults: Faults;
+  /** When it ends whatever happens. */
+  expiresAtMs: number;
+  /** When it ends unless a call a person caused (`Lf-User-Initiated: 1`) comes first. */
+  idleExpiresAtMs: number;
 }
 
 /** As the platform's: 10 minutes for a sign-in, 12 h absolute, 60 min idle. */
-const LOGIN_MS = 10 * 60_000;
-const ABSOLUTE_MS = 12 * 3600_000;
-const IDLE_MS = 60 * 60_000;
+const DEFAULT_LOGIN_MS = 10 * 60_000;
+const DEFAULT_ABSOLUTE_MS = 12 * 3600_000;
+const DEFAULT_IDLE_MS = 60 * 60_000;
 const MAX_SESSIONS = 10_000;
 const MAX_CALLS = 1000;
 
@@ -170,6 +178,9 @@ export function accountsOf(scenario: Scenario): Account[] {
 /** Starts the responder and the login page; resolves once both listen. */
 export async function startFakeCapabilities(options: FakeOptions): Promise<FakeCapabilities> {
   const log = options.log ?? (() => undefined);
+  const LOGIN_MS = options.lifetimes?.loginMs ?? DEFAULT_LOGIN_MS;
+  const ABSOLUTE_MS = options.lifetimes?.absoluteMs ?? DEFAULT_ABSOLUTE_MS;
+  const IDLE_MS = options.lifetimes?.idleMs ?? DEFAULT_IDLE_MS;
   const defaultScenario = options.scenario ?? 'default';
   const offsetMs = options.clock === 'fixture' ? 0 : Math.round((Date.now() - Date.parse(FIXTURE_NOW)) / 60_000) * 60_000;
 
@@ -206,7 +217,8 @@ export async function startFakeCapabilities(options: FakeOptions): Promise<FakeC
     for (const [code, entry] of codes) if (entry.expiresAtMs < now) codes.delete(code);
   };
 
-  const tls = ensureCertificate(options.tlsDir ?? join(tmpdir(), FAKE_MARK));
+  // Without a directory, a fresh private one: a shared temp dir is no place to reuse a key from.
+  const tls = ensureCertificate(options.tlsDir ?? mkdtempSync(join(tmpdir(), `${FAKE_MARK}-`)));
   const loginPage: LoginPage = startLoginPage(
     {
       appOrigin: options.appOrigin,
@@ -376,8 +388,8 @@ export async function startFakeCapabilities(options: FakeOptions): Promise<FakeC
       if (resolved?.fixture.fault !== undefined) return reply(message, entry, { kind: 'fault', fault: resolved.fixture.fault, delayMs }, requestId);
       const handle = randomId('fk-');
       if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
-      sessions.set(handle, { scenario: code.scenario, fixtureHandle: code.account, faults: code.faults });
       const now = Date.now();
+      sessions.set(handle, { scenario: code.scenario, fixtureHandle: code.account, faults: code.faults, expiresAtMs: now + ABSOLUTE_MS, idleExpiresAtMs: now + IDLE_MS });
       const value = { handle, returnTo: login.returnTo, expiresAt: iso(now + ABSOLUTE_MS), idleExpiresAt: iso(now + IDLE_MS) };
       record({ ...entry, outcome: 'reply' });
       return send(message, delayMs, JSON.stringify({ value }));
@@ -385,7 +397,16 @@ export async function startFakeCapabilities(options: FakeOptions): Promise<FakeC
 
     // Every other op needs a session the fake issued.
     const handle = header(message.headers, HEADERS.session);
-    const session = handle === undefined ? undefined : sessions.get(handle);
+    let session = handle === undefined ? undefined : sessions.get(handle);
+    const now = Date.now();
+    if (session !== undefined && (now >= session.expiresAtMs || now >= session.idleExpiresAtMs)) {
+      sessions.delete(handle as string);
+      session = undefined;
+    }
+    // Only a call a person caused extends the idle time; a poll does not.
+    if (session !== undefined && header(message.headers, HEADERS.userInitiated) === '1') {
+      session.idleExpiresAtMs = Math.min(session.expiresAtMs, now + IDLE_MS);
+    }
     if (session === undefined) {
       record({ ...entry, outcome: 'error:unauthenticated' });
       return send(message, 0, errorBody('unauthenticated', 'no valid session', requestId));

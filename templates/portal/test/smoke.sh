@@ -60,6 +60,7 @@ fi
 # checks below.
 journeys_failed=false
 if [ "$journeys" = true ]; then
+  rm -rf artifacts/verify/test-results
   if ! APP_URL=http://127.0.0.1:8000 NATS_ADDRESS=127.0.0.1:4222 bun x --bun playwright test -c e2e/playwright.config.ts; then
     journeys_failed=true
   fi

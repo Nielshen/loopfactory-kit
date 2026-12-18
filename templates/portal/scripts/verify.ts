@@ -107,6 +107,11 @@ const summary = {
   journeys: ran,
 };
 await Bun.write(join(out, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
-for (const [id, c] of Object.entries(summary.acceptance)) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${id} (${c.journeys} journeys, ${c.ms} ms)`);
+for (const [id, c] of Object.entries(summary.acceptance)) {
+  // Passed only with findings let through: green for the gate, not proven.
+  const state = !c.ok ? 'FAIL' : c.proven ? 'ok  ' : 'ok, not proven:';
+  const excused = c.excused > 0 ? `, ${c.excused} findings excused` : '';
+  console.log(`${state} ${id} (${c.journeys} journeys, ${c.ms} ms${excused})`);
+}
 console.log(`verify: ${ok ? 'green' : 'red'} in ${summary.ms} ms; artifacts/verify/summary.json`);
 process.exit(ok ? 0 : 1);

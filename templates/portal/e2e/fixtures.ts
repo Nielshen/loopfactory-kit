@@ -71,7 +71,8 @@ const KNOWN: { kind: FindingKind; pattern: RegExp; why: string }[] = [
     // visible text is not part of the accessible name, so a speech user
     // who says what they see is not understood.
     kind: 'axe',
-    pattern: /: label-content-name-mismatch \(serious\) at /,
+    // Only on the elements named below: a new one still fails.
+    pattern: /: label-content-name-mismatch \(serious\) at (?:(?:#radix-_r_\w+_|\.max-sm\\:rounded-full|\.jump|a\[aria-label="Offen in allen Projekten: \d+"\])(?:, |$))+$/,
     why: 'Label in Name (WCAG 2.5.3): the account button shows initials, "Gehe zu" shows other text, "Kanal wählen" shows the channel, Offen in the phone bar and in a channel shows a count; to be fixed in the shell and the screens, then removed here',
   },
 ];

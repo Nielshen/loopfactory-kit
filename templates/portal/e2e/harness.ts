@@ -86,7 +86,17 @@ export function journeys(report: JSONReport): Journey[] {
 }
 
 export interface Criterion {
+  /** Every journey of it passed, in every project: the gate. */
   ok: boolean;
+  /**
+   * Passed with no axe finding or CSP report let through (`guard.allow`):
+   * a criterion that passes only because such findings were excused is
+   * not proven. A console error a journey causes on purpose (a refused
+   * read before the sign-in, a cut connection) does not count.
+   */
+  proven: boolean;
+  /** The axe findings and CSP reports its journeys let through, each named in `excused`. */
+  excused: number;
   /** The journeys that prove it, one per project. */
   journeys: number;
   ms: number;
@@ -94,15 +104,19 @@ export interface Criterion {
 
 /**
  * Each acceptance criterion a journey's title names (`AC-7: …`), green
- * when every journey of it is, in every project.
+ * when every journey of it is, in every project, and proven when none of
+ * them needed an axe finding or CSP report excused.
  */
 export function criteria(ran: Journey[]): Record<string, Criterion> {
   const out: Record<string, Criterion> = {};
   for (const journey of ran) {
     const id = /^(AC-\d+)\b/.exec(journey.title)?.[1];
     if (id === undefined) continue;
-    const seen = out[id] ?? { ok: true, journeys: 0, ms: 0 };
-    out[id] = { ok: seen.ok && journey.ok, journeys: seen.journeys + 1, ms: seen.ms + journey.ms };
+    const seen = out[id] ?? { ok: true, proven: true, excused: 0, journeys: 0, ms: 0 };
+    const findings: unknown[] = Array.isArray(journey.excused) ? journey.excused : [];
+    const excused = seen.excused + findings.filter((f) => typeof f === 'object' && f !== null && 'kind' in f && (f.kind === 'axe' || f.kind === 'csp')).length;
+    const ok = seen.ok && journey.ok;
+    out[id] = { ok, proven: ok && excused === 0, excused, journeys: seen.journeys + 1, ms: seen.ms + journey.ms };
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => Number(a.slice(3)) - Number(b.slice(3))));
 }

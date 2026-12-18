@@ -102,7 +102,10 @@ while a tab is open, 200 % zoom and reduced motion. Each runs at 390 px
 and 1280 px, in the light and the dark theme, in Chromium, against the
 component under `wash dev` with the fake capabilities
 (`e2e/platform.setup.ts` starts them; every page's clock starts at the
-fixtures' time). The summary names each criterion with pass or fail.
+fixtures' time). The summary names each criterion with pass or fail,
+and as proven only when none of its journeys needed an axe finding or a
+CSP report excused: AC-3, AC-7, AC-11 and AC-12 pass but are not proven
+while `KNOWN` lets the Label-in-Name findings through.
 
 A journey fails on its own assertions and on the guard (`e2e/guard.ts`,
 the same file as in `templates/wasm-app`): an axe violation of WCAG 2.2 A

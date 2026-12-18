@@ -34,8 +34,8 @@
 //! that table to one golden answer, an `ETag` and a `403` per missing
 //! permission, and Offen has none of the three (a page is computed per
 //! user and time, and a permission it lacks empties a source). The
-//! browser's route map lists `offen` and `offen.action` as pending, and
-//! has no entry for the Rückgängig yet.
+//! browser's route map lists `offen`, `offen.action` and `offen.undo` as
+//! pending.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

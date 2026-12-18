@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render } from '@testing-library/react';
 import axe from 'axe-core';
+import type { Clock } from '@/api/client';
 import type { Session } from '@/api/gen';
 import { decode, isRecord, session as sessionDecoder } from '@/api/guards';
 import { Console } from '@/console';
@@ -83,6 +84,40 @@ export interface RenderOptions {
   readonly files?: FilesSource;
   /** Wraps the responder, to watch or change what crosses it. */
   readonly wrap?: (fetch: FetchLike) => FetchLike;
+  /** The runtime's clock and randomness, for the poller's cadence. */
+  readonly clock?: Clock;
+  readonly random?: () => number;
+}
+
+/**
+ * A clock that moves only when told: `advance(ms)` runs what fell due,
+ * in order, and lets the promises they started settle in between.
+ */
+export function fakeClock(start = Date.parse('2026-12-18T10:00:00Z')) {
+  let now = start;
+  let next = 0;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  const clock: Clock = {
+    now: () => now,
+    after(ms, run) {
+      const id = (next += 1);
+      timers.set(id, { at: now + ms, run });
+      return () => timers.delete(id);
+    },
+  };
+  async function advance(ms: number): Promise<void> {
+    const until = now + ms;
+    for (;;) {
+      const due = [...timers.entries()].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+      if (due === undefined) break;
+      timers.delete(due[0]);
+      now = Math.max(now, due[1].at);
+      due[1].run();
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    }
+    now = until;
+  }
+  return { clock, advance };
 }
 
 /**
@@ -94,7 +129,7 @@ export function renderConsole(path: string = '/', options: RenderOptions = {}) {
   const files = scenario(options.scenario ?? 'demo');
   const responder = createFixtureFetch({ files, ...(options.overrides ? { overrides: options.overrides } : {}) });
   const fetch = options.wrap ? options.wrap(responder) : responder;
-  const runtime = createRuntime({ fetch });
+  const runtime = createRuntime({ fetch, ...(options.clock ? { clock: options.clock } : {}), ...(options.random ? { random: options.random } : {}) });
   runtimes.add(runtime);
   const session = asSession(options.overrides?.['session'] ?? files['session']);
   const api = createMockFilesApi(session);

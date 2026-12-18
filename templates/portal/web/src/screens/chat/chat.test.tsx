@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FetchLike } from '@/dev/fixture-fetch';
-import { a11yViolations, renderConsole, scenario } from '../../../test/render';
+import { a11yViolations, fakeClock, renderConsole, scenario } from '../../../test/render';
 
 const mineList = async () => within(await screen.findByRole('list', { name: /^Bei mir/ }));
 const rowOf = (list: ReturnType<typeof within>, title: string) => list.getByText(title).closest('li') as HTMLElement;
@@ -71,7 +71,7 @@ describe('Offen', () => {
 
   test('one finding across projects is one item with the projects as chips', async () => {
     const offen = structuredClone(scenario('demo')['offen']) as { items: { id: string; projects: string[] }[] };
-    for (const item of offen.items) if (item.id === 'i-task-fx-dt-1') item.projects = ['mara-b2b', 'shop', 'lager'];
+    for (const item of offen.items) if (item.id === 'task-00000000000d7001') item.projects = ['mara-b2b', 'shop', 'lager'];
     renderConsole('/chat', { overrides: { offen } });
     const chips = within(within(rowOf(await mineList(), 'Zugang des Mail-Versands erneuern')).getByLabelText('Betroffene Projekte'));
     expect(chips.getAllByText(/./).map((c) => c.textContent)).toEqual(['Mara B2B', 'Shop', 'Lager']);
@@ -120,11 +120,15 @@ describe('Channel', () => {
   test('a message that reached the component without an answer is not stored twice when sent again', async () => {
     const user = userEvent.setup();
     const keys: string[] = [];
-    let lose = true;
+    let lose = false;
     const lossy =
       (fetch: FetchLike): FetchLike =>
       async (url, init) => {
-        if (init.method !== 'POST' || !url.endsWith('/messages')) return fetch(url, init);
+        if (init.method !== 'POST' || !url.endsWith('/messages')) {
+          // The line is down: the reload after a write without an answer fails too.
+          if (lose && init.method === 'GET') throw new TypeError('network down');
+          return fetch(url, init);
+        }
         keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '');
         const response = await fetch(url, init);
         // Stored, but the answer is lost: on each of the client's own retries too.
@@ -133,13 +137,15 @@ describe('Channel', () => {
       };
     renderConsole('/chat/lager', { wrap: lossy });
     const box = await screen.findByRole('textbox', { name: 'Nachricht an #lager' });
+    lose = true;
     await user.type(box, 'Einmal, bitte.{Enter}');
     expect(await screen.findByText(/^Nicht gesendet/, {}, { timeout: 10_000 })).toBeTruthy();
     const tries = keys.length;
     lose = false;
-    await user.click(screen.getByRole('button', { name: 'Senden' }));
+    await user.click(screen.getByRole('button', { name: 'Erneut senden' }));
     await waitFor(() => expect(keys.length).toBe(tries + 1));
     expect(new Set(keys).size).toBe(1);
+    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/)).toBeNull());
     await waitFor(() => expect(screen.getAllByText('Einmal, bitte.')).toHaveLength(1));
   }, 20_000);
 
@@ -154,3 +160,252 @@ describe('Channel', () => {
     expect(await a11yViolations()).toEqual([]);
   });
 });
+
+/** Holds the channel's sends until `release()`; `refuse` answers them with a 400 instead. */
+function heldSends() {
+  let release = (): void => undefined;
+  let refuse = false;
+  const bodies: unknown[] = [];
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const wrap =
+    (fetch: FetchLike): FetchLike =>
+    async (url, init) => {
+      if (init.method !== 'POST' || !url.endsWith('/messages')) return fetch(url, init);
+      bodies.push(typeof init.body === 'string' ? JSON.parse(init.body) : undefined);
+      if (refuse) return new Response(JSON.stringify({ error: { code: 'invalid', message: 'no', requestId: 'r' } }), { status: 400 });
+      await gate;
+      return fetch(url, init);
+    };
+  return { wrap, bodies, release: () => release(), refuse: (on: boolean) => (refuse = on) };
+}
+
+describe('Channel, sending', () => {
+  test('a message shows at once as being sent, and as sent when the component has it', async () => {
+    const user = userEvent.setup();
+    const held = heldSends();
+    renderConsole('/chat/lager', { wrap: held.wrap });
+    await user.type(await screen.findByRole('textbox', { name: 'Nachricht an #lager' }), 'Gleich da.{Enter}');
+    const row = (await screen.findByText('Gleich da.')).closest('li') as HTMLElement;
+    expect(within(row).getByText('wird gesendet …')).toBeTruthy();
+    held.release();
+    // A boolean, not the element: a failed check that prints a DOM node holds the thread for seconds.
+    await waitFor(() => expect(screen.getByText('Gleich da.').closest('li')?.textContent?.includes('wird gesendet')).toBe(false));
+    expect(screen.getAllByText('Gleich da.')).toHaveLength(1);
+  });
+
+  test('a failed send stays as not sent, with the reason, and goes out on Erneut senden', async () => {
+    const user = userEvent.setup();
+    const held = heldSends();
+    held.refuse(true);
+    held.release();
+    renderConsole('/chat/lager', { wrap: held.wrap });
+    const field = await screen.findByRole('textbox', { name: 'Nachricht an #lager' });
+    await user.type(field, 'Bitte prüfen.{Enter}');
+    expect(await screen.findByText('Nicht gesendet · Die Eingabe passt nicht · bitte prüfen.')).toBeTruthy();
+    expect((field as HTMLInputElement).value).toBe('');
+    held.refuse(false);
+    await user.click(screen.getByRole('button', { name: 'Erneut senden' }));
+    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/)).toBeNull());
+    expect(screen.getAllByText('Bitte prüfen.')).toHaveLength(1);
+    expect(await a11yViolations()).toEqual([]);
+  });
+
+  test('Verwerfen drops a message that was not sent', async () => {
+    const user = userEvent.setup();
+    const held = heldSends();
+    held.refuse(true);
+    renderConsole('/chat/lager', { wrap: held.wrap });
+    await user.type(await screen.findByRole('textbox', { name: 'Nachricht an #lager' }), 'Doch nicht.{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Verwerfen' }));
+    expect(screen.queryByText('Doch nicht.')).toBeNull();
+    expect(window.sessionStorage.getItem('loopfactory.outbox.lager')).toBeNull();
+  });
+
+  test('a draft belongs to its channel and outlives a reload; a message not sent comes back after one', async () => {
+    const user = userEvent.setup();
+    const held = heldSends();
+    held.refuse(true);
+    const first = renderConsole('/chat/lager', { wrap: held.wrap });
+    await user.type(await screen.findByRole('textbox', { name: 'Nachricht an #lager' }), 'Nicht angekommen.{Enter}');
+    await screen.findByText(/^Nicht gesendet/);
+    await user.type(screen.getByRole('textbox', { name: 'Nachricht an #lager' }), 'Halb geschrieben');
+    await user.click(screen.getByRole('link', { name: /^shop/ }));
+    const shop = await screen.findByRole('textbox', { name: 'Nachricht an #shop' });
+    expect((shop as HTMLInputElement).value).toBe('');
+    await user.click(screen.getByRole('link', { name: /^lager/ }));
+    expect(((await screen.findByRole('textbox', { name: 'Nachricht an #lager' })) as HTMLInputElement).value).toBe('Halb geschrieben');
+
+    // A reload: the page goes, sessionStorage stays.
+    first.unmount();
+    renderConsole('/chat/lager');
+    expect(((await screen.findByRole('textbox', { name: 'Nachricht an #lager' })) as HTMLInputElement).value).toBe('Halb geschrieben');
+    const unsent = (await screen.findByText('Nicht angekommen.')).closest('li') as HTMLElement;
+    expect(within(unsent).getByText('Nicht gesendet · Nicht bestätigt')).toBeTruthy();
+    await user.click(within(unsent).getByRole('button', { name: 'Erneut senden' }));
+    await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/)).toBeNull());
+    expect(screen.getAllByText('Nicht angekommen.')).toHaveLength(1);
+  });
+
+  test('j and k move through the messages; r answers the focused one in its thread, Escape leaves the thread', async () => {
+    const user = userEvent.setup();
+    const held = heldSends();
+    held.release();
+    renderConsole('/chat/mara-b2b', { wrap: held.wrap });
+    await screen.findByText('Wo ist das Limit für Freigaben definiert?');
+    await user.keyboard('k');
+    expect(document.activeElement?.id).toBe('msg-m-mara-b2b-7');
+    await user.keyboard('kk');
+    expect(document.activeElement?.id).toBe('msg-m-mara-b2b-5');
+    await user.keyboard('r');
+    const field = await screen.findByRole('textbox', { name: 'Antwort an Lea Kranz im Thread' });
+    expect(document.activeElement).toBe(field);
+    // In the field, r and j are text.
+    await user.keyboard('rj{Escape}');
+    expect(screen.getByRole('textbox', { name: 'Nachricht an #mara-b2b' })).toBe(field);
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    await user.keyboard('kr');
+    await user.type(await screen.findByRole('textbox', { name: /^Antwort an/ }), ' – passt.{Enter}');
+    await waitFor(() => expect(held.bodies).toHaveLength(1));
+    expect(held.bodies[0]).toEqual({ text: 'rj – passt.', replyTo: expect.any(String) });
+    expect(await screen.findByText('rj – passt.')).toBeTruthy();
+  });
+});
+
+describe('Channel, reading', () => {
+  test('the messages are a log; the unread line stands before the first message after the read mark', async () => {
+    renderConsole('/chat/mara-b2b');
+    await screen.findByText('Wo ist das Limit für Freigaben definiert?');
+    const log = screen.getByRole('log', { name: 'Verlauf von #mara-b2b' });
+    const rows = within(log).getAllByRole('listitem');
+    const line = rows.findIndex((row) => row.textContent === 'Neu');
+    expect(line).toBeGreaterThan(0);
+    expect(rows[line + 1]?.id).toBe('msg-m-mara-b2b-6');
+  });
+
+  test('opening a channel sets its read mark to the newest message shown', async () => {
+    const reads: string[] = [];
+    const watch =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        if (init.method === 'PUT') reads.push(`${url} ${String(init.body)}`);
+        return fetch(url, init);
+      };
+    renderConsole('/chat/mara-b2b', { wrap: watch });
+    await waitFor(() => expect(reads).toContain('/api/v1/chat/channels/mara-b2b/read {"seq":"120"}'));
+  });
+
+  test('a channel opened in a hidden tab is marked read when the tab comes to the front', async () => {
+    const reads: string[] = [];
+    const watch =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        if (init.method === 'PUT') reads.push(url);
+        return fetch(url, init);
+      };
+    const visibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    let state: DocumentVisibilityState = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    try {
+      renderConsole('/chat/mara-b2b', { wrap: watch });
+      await screen.findByText('Wo ist das Limit für Freigaben definiert?');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(reads).toEqual([]);
+      state = 'visible';
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      await waitFor(() => expect(reads).toEqual(['/api/v1/chat/channels/mara-b2b/read']));
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+      if (visibility === undefined) Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    }
+  });
+
+  test('a poll brings a new message without moving anything: below the viewport, a pill says so', async () => {
+    const user = userEvent.setup();
+    const kai = someoneWrites();
+    const { runtime } = renderConsole('/chat/lager', { wrap: kai.wrap });
+    await screen.findByText('Läuft der Export auch für die Außenlager?');
+    const before = within(screen.getByRole('log')).getAllByRole('listitem');
+    // The end of the channel is below the viewport.
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return { ...rect.call(this), top: window.innerHeight + 400 };
+    };
+    const scrolls: unknown[] = [];
+    const scrollTo = window.scrollTo;
+    const intoView = HTMLElement.prototype.scrollIntoView;
+    window.scrollTo = ((...args: unknown[]) => void scrolls.push(args)) as typeof window.scrollTo;
+    HTMLElement.prototype.scrollIntoView = function (...args: unknown[]) {
+      scrolls.push(args);
+    };
+    try {
+      kai.write();
+      // What the pulse does when the channel's lastSeq moved.
+      runtime.cache.invalidate('/api/v1/chat/channels');
+      expect(await screen.findByText('Ja, ab morgen.')).toBeTruthy();
+      const after = within(screen.getByRole('log')).getAllByRole('listitem');
+      expect(after).toHaveLength(before.length + 1);
+      for (const [i, node] of before.entries()) expect(after[i]).toBe(node);
+      expect(scrolls).toEqual([]);
+      const pill = await screen.findByRole('button', { name: '1 neue Nachricht ↓' });
+      await user.click(pill);
+      expect(document.activeElement?.id).toBe('msg-m-lager-kai');
+      expect(screen.queryByRole('button', { name: /neue Nachricht/ })).toBeNull();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = rect;
+      HTMLElement.prototype.scrollIntoView = intoView;
+      window.scrollTo = scrollTo;
+    }
+  });
+
+  test('another tab sees a new message within the poll interval', async () => {
+    const { clock, advance } = fakeClock();
+    const kai = someoneWrites();
+    const { runtime } = renderConsole('/chat/lager', { wrap: kai.wrap, clock, random: () => 0.5 });
+    await screen.findByText('Läuft der Export auch für die Außenlager?');
+    runtime.poller.start();
+    await advance(0);
+    await waitFor(() => expect(runtime.poller.current()).toBeDefined());
+    kai.write();
+    // The longest wait of a visible tab: 15 s unfocused, 4 s focused; random 0.5 is no jitter.
+    await advance(15_000);
+    expect(await screen.findByText('Ja, ab morgen.')).toBeTruthy();
+  });
+});
+
+/**
+ * Kai writes in #lager, as the component would show it: once `write()` is
+ * called, the channel list, the pulse and the channel's messages have his
+ * message.
+ */
+function someoneWrites() {
+  let written = false;
+  const message = {
+    id: 'm-lager-kai',
+    channel: 'lager',
+    seq: '147',
+    author: { id: 'u-kai', kind: 'human', name: 'Kai Brandt' },
+    at: '2026-12-18T10:00:05Z',
+    replies: 0,
+    body: { type: 'text', text: 'Ja, ab morgen.', mentions: [] },
+  };
+  const moved = (channels: { id: string; lastSeq?: string }[]) => channels.map((c) => (c.id === 'lager' ? { ...c, lastSeq: '147', unread: 1 } : c));
+  const wrap =
+    (fetch: FetchLike): FetchLike =>
+    async (url, init) => {
+      if (!written || (init.method ?? 'GET') !== 'GET') return fetch(url, init);
+      // The answers differ from the responder's: its ETags no longer hold.
+      const headers = new Headers(init.headers);
+      headers.delete('if-none-match');
+      const response = await fetch(url, { ...init, headers });
+      if (response.status !== 200) return response;
+      const path = url.split('?')[0];
+      const body = await response.json();
+      if (path === '/api/v1/chat/channels/lager/messages') body.items = [...body.items, message];
+      else if (path === '/api/v1/chat/channels') body.items = moved(body.items);
+      else if (path === '/api/v1/pulse') body.channels = moved(body.channels);
+      const answer = new Headers(response.headers);
+      answer.set('etag', `"kai-${String(path)}"`);
+      return new Response(JSON.stringify(body), { status: 200, headers: answer });
+    };
+  return { wrap, write: () => (written = true) };
+}

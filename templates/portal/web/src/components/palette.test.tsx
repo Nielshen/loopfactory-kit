@@ -84,7 +84,7 @@ describe('The palette', () => {
     const input = await screen.findByRole('combobox', { name: 'Gehe zu' });
     await user.type(input, 'xyz');
     expect(screen.getByText('Nichts gefunden für „xyz“.')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('0 Ziele');
+    expect(within(screen.getByRole('dialog', { name: 'Gehe zu' })).getByRole('status').textContent).toBe('0 Ziele');
     expect(input.getAttribute('aria-expanded')).toBe('false');
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Gehe zu' })).toBeNull());

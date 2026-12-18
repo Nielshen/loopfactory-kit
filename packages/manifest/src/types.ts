@@ -111,3 +111,81 @@ export interface OutboundHost {
   port: number;
   wildcard: boolean;
 }
+
+/** Where `renderStandalone` puts the app, and how it reaches its services. */
+export interface StandaloneContext {
+  /** The namespace the objects are written into. */
+  namespace: string;
+  /**
+   * The app's name: object names and the pod label `app.kubernetes.io/name`.
+   * An RFC 1035 label, since it names the Service.
+   */
+  appName: string;
+  /** The port the app's container listens on; 8080 by default. */
+  port?: number;
+  /**
+   * An existing Secret holding the Postgres connection string, wired as
+   * `DATABASE_URL`. `key` is `url` by default. Only used with `postgres`.
+   */
+  postgresUrlSecret?: SecretKeyRef;
+  /**
+   * The NATS server, wired as `NATS_URL`, such as `nats://nats.nats:4222`.
+   * Must not carry credentials. Only used with `keyvalue`, `messaging` or
+   * `[[call]]`.
+   */
+  natsUrl?: string;
+  /**
+   * The port the NATS pods listen on, when it differs from the URL's port
+   * (a Service port mapped to another target port). A NetworkPolicy
+   * matches the pod's port, not the Service's.
+   */
+  natsPort?: number;
+  /**
+   * The ingress controller's namespace. With it, only pods there reach the
+   * app port; without it, pods of every namespace do.
+   */
+  ingressNamespace?: string;
+  /** The Ingress's class; without it, the cluster's default class serves it. */
+  ingressClassName?: string;
+}
+
+export interface SecretKeyRef {
+  name: string;
+  key?: string;
+}
+
+export type StandaloneEnvVar =
+  | { name: string; value: string }
+  | { name: string; valueFrom: { secretKeyRef: { name: string; key: string } } };
+
+/** A plain Kubernetes object: `NetworkPolicy`, `Service` or `Ingress`. */
+export interface KubeObject {
+  apiVersion: string;
+  kind: string;
+  metadata: { name: string; namespace: string; labels: Record<string, string> };
+  spec: Record<string, unknown>;
+}
+
+export type StandaloneWarningCode =
+  | "outbound-not-enforced"
+  | "postgres-unwired"
+  | "nats-unwired"
+  | "blobstore-unsupported"
+  | "service-not-rendered";
+
+export interface StandaloneWarning {
+  code: StandaloneWarningCode;
+  /** Field path in `app.toml`, such as `network.outbound[0]`. */
+  path: string;
+  message: string;
+}
+
+export interface StandaloneResult {
+  /** Labels the app's pods must carry; the policy and the Service select them. */
+  podLabels: Record<string, string>;
+  /** Environment entries for the app's container. */
+  env: StandaloneEnvVar[];
+  objects: KubeObject[];
+  /** What the standalone target does not render or cannot enforce. */
+  warnings: StandaloneWarning[];
+}

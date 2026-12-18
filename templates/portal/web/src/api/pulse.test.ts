@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { act, render } from '@testing-library/react';
 import { createElement } from 'react';
 import { createClient, type Clock } from '@/api/client';
-import type { Cache, Snapshot } from '@/api/cache';
+import { connect, createCache, keyOf, type Cache, type Snapshot } from '@/api/cache';
 import type { MessagePage, OffenPage, Pulse } from '@/api/gen';
 import { decode } from '@/api/guards';
 import {
@@ -318,7 +318,97 @@ describe('revisions', () => {
   });
 });
 
+describe('after a clear', () => {
+  test('an answer to a request from before the clear is dropped, with its cursor and ETag', async () => {
+    const time = fakeTime();
+    const held: ((response: Response) => void)[] = [];
+    const calls: Call[] = [];
+    // A fetch that ignores the abort, so that only the poller's own guard can drop the old answer.
+    const fetch = (url: string, init: RequestInit): Promise<Response> => {
+      calls.push({ url, init, headers: new Headers(init.headers) });
+      return new Promise((resolve) => held.push(resolve));
+    };
+    const client = createClient({ fetch, clock: time.clock, random: () => 0.5 });
+    const cache = fakeCache();
+    const poller = createPoller({ client, cache: cache.cache, clock: time.clock, random: () => 0.5, presence: fakePresence().presence });
+    running.push(poller);
+    poller.start();
+    await time.advance(0);
+    held[0]?.(json(200, raw('pulse'), { etag: '"p1"' }));
+    await time.advance(4_000);
+    expect(calls.length).toBe(2);
+    cache.clear();
+    expect(calls[1]?.init.signal?.aborted).toBe(true);
+    held[1]?.(json(200, pulse((p) => (p.cursor = 'old-user')), { etag: '"p2"' }));
+    await time.advance(0);
+    expect(poller.current()).toBeUndefined();
+    await time.advance(4_000);
+    expect(calls[2]?.url).toBe('/api/v1/pulse');
+    expect(calls[2]?.headers.has('if-none-match')).toBe(false);
+  });
+
+  test('a 401, a sign-in elsewhere, a pulse that succeeds: the screens load again', async () => {
+    const time = fakeTime();
+    const http = fakeFetch(OK, json(401, {}), json(401, {}), OK);
+    const client = createClient({ fetch: http.fetch, clock: time.clock, random: () => 0.5 });
+    const cache = createCache(time.clock);
+    connect(cache, client);
+    const poller = createPoller({ client, cache, clock: time.clock, random: () => 0.5, presence: fakePresence().presence });
+    running.push(poller);
+    const key = keyOf('projects');
+    if (key === null) throw new Error('no key');
+    let loads = 0;
+    const projects = raw('projects');
+    const decoded = decode(ROUTES.projects.answer, projects);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    const value = decoded.value;
+    cache.watch(key, () => {
+      loads += 1;
+      return Promise.resolve({ ok: true, value: structuredClone(value), etag: null, notModified: false });
+    }, () => {});
+    poller.start();
+    await time.advance(0);
+    expect(cache.read(key).state).toBe('ready');
+    // Tab A: the session expired; the cache is cleared and the screen is left loading.
+    await time.advance(4_000);
+    expect(cache.read(key).state).toBe('loading');
+    expect(loads).toBe(1);
+    await time.advance(8_000);
+    expect(cache.read(key).state).toBe('loading');
+    // Signed in again in tab B: the next pulse succeeds, and tab A's screen loads.
+    await time.advance(16_000);
+    expect(http.calls.length).toBeGreaterThanOrEqual(4);
+    expect(loads).toBe(2);
+    expect(cache.read(key).state).toBe('ready');
+    // Only the first success after a clear does that.
+    await time.advance(4_000);
+    expect(loads).toBe(2);
+  });
+});
+
 describe('stopping', () => {
+  test('a request that rejects does not wedge the poller: it backs off and goes on', async () => {
+    const time = fakeTime();
+    let attempts = 0;
+    const at: number[] = [];
+    const broken: Clock = {
+      now: time.clock.now,
+      after() {
+        attempts += 1;
+        at.push(time.now());
+        throw new Error('a bug in the client');
+      },
+    };
+    const client = createClient({ fetch: fakeFetch(OK).fetch, clock: broken, random: () => 0.5 });
+    const poller = createPoller({ client, cache: fakeCache().cache, clock: time.clock, random: () => 0.5, presence: fakePresence().presence });
+    running.push(poller);
+    poller.start();
+    await time.advance(8_000 + 16_000);
+    expect(at).toEqual([0, 8_000, 24_000]);
+    expect(poller.state()).toBe('polling');
+    expect(attempts).toBe(3);
+  });
+
   test('stop cancels the request in flight and leaves no timer', async () => {
     const { time, calls, poller } = setup(['hang']);
     poller.start();
@@ -417,6 +507,25 @@ describe('what screens read off the pulse', () => {
     expect(readMark(page(['812']))).toBe('812');
     expect(readMark(page([], '812'))).toBe('812');
     expect(readMark(page([]))).toBeUndefined();
+  });
+
+  test('the protocol\'s nextCursor carries the read mark past a message this build drops', () => {
+    // The fixture's page, with a message of a later build at its end, as an `after=` page names it.
+    const wire = raw('chat.messages');
+    if (typeof wire !== 'object' || wire === null || !Array.isArray(Reflect.get(wire, 'items'))) throw new Error('fixture');
+    const items: unknown[] = Reflect.get(wire, 'items');
+    const later = structuredClone(items.at(-1));
+    if (typeof later !== 'object' || later === null) throw new Error('fixture');
+    Reflect.set(later, 'seq', '813');
+    Reflect.set(later, 'id', 'fx-m-later');
+    Reflect.set(later, 'body', { type: 'poll', question: '?' });
+    items.push(later);
+    Reflect.set(wire, 'nextCursor', '813');
+    const decoded = decode(ROUTES['chat.messages'].answer, wire);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    expect(decoded.notes.map((note) => note.kind)).toContain('dropped');
+    expect(decoded.value.items.at(-1)?.seq).toBe('812');
+    expect(readMark(decoded.value)).toBe('813');
   });
 
   test('the Offen badge counts the list as shown while it is complete and current', () => {

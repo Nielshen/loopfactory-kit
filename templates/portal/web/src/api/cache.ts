@@ -13,11 +13,18 @@
  * - `invalidate` marks a resource behind the server (the pulse calls it when
  *   a `rev` moved) and reloads it when a screen watches it.
  * - Structural sharing: a new answer keeps the identity of every subtree
- *   equal to the last one, so unchanged rows do not re-render.
+ *   equal to the last one, so unchanged rows do not re-render. The
+ *   loader's value is not changed: a changed answer is shared in a copy.
  * - `mutate` patches optimistically, rolls back when the write fails, and
  *   keeps the patch after success until a load that started later lands.
- * - `clear` drops everything: on `session-expired` (`connect`) and on
- *   logout (`logout`).
+ * - `mutate` also reloads after a write that got no answer (status 0): the
+ *   component may have applied it.
+ * - `clear` drops everything: on `session-expired` (`connect`), on logout
+ *   (`logout`), and when a `session` answer names another user than the
+ *   last one (a sign-in as someone else in another tab); after that switch
+ *   it reloads what the screens watch.
+ * - At most `MAX_UNWATCHED` resources no screen watches are kept; the one
+ *   used longest ago goes first, never one with a pending patch.
  *
  * The states, as `useResource` gives them: `loading` (no value yet),
  * `ready`, `stale` (a value, but the last load failed or it was invalidated
@@ -55,7 +62,11 @@ export interface Key<K extends ReadRoute> {
   readonly url: string;
 }
 
-/** Loads a resource; pass `signal` and `cached` on to `client.request`. */
+/**
+ * Loads a resource; pass `signal` and `cached` on to `client.request`. The
+ * value it answers is the cache's from then on: the loader must not change
+ * it later.
+ */
 export type Loader<T> = (context: {
   signal: AbortSignal;
   cached: { value: T; etag: string } | undefined;
@@ -95,6 +106,7 @@ interface Handle {
   readonly route: ReadRoute;
   readonly url: string;
   readonly listeners: Set<() => void>;
+  readonly patches: readonly unknown[];
   inflight: Promise<void> | null;
   /** Marks it behind the server; `publish` shows it. */
   mark(loads: number): void;
@@ -215,12 +227,19 @@ function same(prev: unknown, next: unknown): boolean {
 }
 
 /**
- * Structural sharing: `prev` when `next` equals it, else `next` with every
- * subtree equal to `prev`'s replaced by `prev`'s own. Changes `next` in
- * place: it is a fresh answer, the cache's own.
+ * Structural sharing: `prev` when `next` equals it, else a copy of `next`
+ * with every subtree equal to `prev`'s replaced by `prev`'s own. Neither
+ * argument is changed.
  */
 export function share<T>(prev: T, next: T): T {
-  return same(prev, next) ? prev : next;
+  if (Object.is(prev, next)) return prev;
+  const copy = structuredClone(next);
+  return same(prev, copy) ? prev : copy;
+}
+
+/** The user a `session` answer names. */
+function userOf(session: unknown): string | undefined {
+  return idOf(isRecord(session) && Object.hasOwn(session, 'user') ? session['user'] : undefined);
 }
 
 interface KeyOptions {
@@ -258,16 +277,23 @@ function tablesOf(): Tables {
 
 export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
   const tables = tablesOf();
-  /** Every entry, oldest first. */
+  /** Every entry, the one used longest ago first. */
   const all = new Map<string, Handle>();
   const cleared = new Set<() => void>();
   let loads = 0;
   let generation = 0;
+  /** The user of the last `session` answer. */
+  let user: string | undefined;
 
+  /** The entry of `key`, made when missing; either way it becomes the one used last. */
   function entry<K extends ReadRoute>(key: Key<K>): Entry<Answer<K>> {
     const table: Map<string, Entry<Answer<K>>> = tables[key.route];
     const found = table.get(key.url);
-    if (found !== undefined) return found;
+    if (found !== undefined) {
+      all.delete(key.url);
+      all.set(key.url, found);
+      return found;
+    }
     const created = new Entry<Answer<K>>(key.route, key.url, load);
     table.set(key.url, created);
     all.set(key.url, created);
@@ -280,13 +306,17 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
     tables[handle.route].delete(handle.url);
   }
 
-  /** Drops the oldest unwatched entries beyond `MAX_UNWATCHED`, never `keep`, which is about to be used. */
+  /**
+   * Drops the unwatched entries used longest ago beyond `MAX_UNWATCHED`:
+   * never `keep`, which is about to be used, one loading, or one with a
+   * pending patch.
+   */
   function evict(keep: Handle): void {
     let unwatched = 0;
     for (const handle of all.values()) if (handle.listeners.size === 0) unwatched += 1;
     for (const handle of all.values()) {
       if (unwatched <= MAX_UNWATCHED) return;
-      if (handle !== keep && handle.listeners.size === 0 && handle.inflight === null) {
+      if (handle !== keep && handle.listeners.size === 0 && handle.inflight === null && handle.patches.length === 0) {
         drop(handle);
         unwatched -= 1;
       }
@@ -302,6 +332,17 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
   function settle<T>(e: Entry<T>, result: Result<T>, started: number): void {
     e.inflight = null;
     e.controller = null;
+    if (result.ok && e.route === 'session') {
+      const named = userOf(result.value);
+      if (user !== undefined && named !== undefined && named !== user) {
+        // Another user signed in, in another tab: nothing of the last one may stay.
+        clear();
+        user = named;
+        invalidate('/api/v1', true);
+        return;
+      }
+      user = named;
+    }
     if (result.ok) {
       e.base = e.base === undefined ? result.value : share(e.base, result.value);
       e.etag = result.etag;
@@ -356,6 +397,16 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
     }
   }
 
+  function clear(): void {
+    generation += 1;
+    user = undefined;
+    for (const handle of all.values()) {
+      handle.reset();
+      if (handle.listeners.size === 0) drop(handle);
+    }
+    for (const listener of cleared) listener();
+  }
+
   async function mutate<K extends ReadRoute, W>(
     key: Key<K>,
     update: (data: Answer<K>) => Answer<K>,
@@ -379,6 +430,12 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
     } else {
       e.patches = e.patches.filter((pending) => pending !== patch);
       e.recompute();
+      // No answer: the component may have applied the write all the same.
+      if (result.status === 0) {
+        e.mark(loads);
+        e.reload();
+        e.publish();
+      }
     }
     return result;
   }
@@ -401,14 +458,7 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
     },
     invalidate,
     mutate,
-    clear() {
-      generation += 1;
-      for (const handle of all.values()) {
-        handle.reset();
-        if (handle.listeners.size === 0) drop(handle);
-      }
-      for (const listener of cleared) listener();
-    },
+    clear,
     onClear(listener) {
       cleared.add(listener);
       return () => {

@@ -144,6 +144,21 @@ fn every_fixture_has_a_type() {
     assert_eq!(on_disk, listed);
 }
 
+/// The protocol's rule for `MessagePage::next_cursor`: a page of new
+/// messages names the sequence of its newest message, even as the last
+/// page, so that a client moves past a message it drops as unknown.
+#[test]
+fn a_page_of_new_messages_names_its_newest_sequence() {
+    let page: MessagePage = round_trip("chat.messages.json");
+    let newest = page
+        .items
+        .iter()
+        .map(|message| &message.seq)
+        .max_by_key(|seq| (seq.as_str().len(), seq.as_str()));
+    assert!(newest.is_some(), "the fixture needs messages");
+    assert_eq!(page.next_cursor.as_ref(), newest);
+}
+
 #[test]
 fn a_fixture_with_a_dropped_field_is_caught() {
     let mut wire = read("chat.send.json");

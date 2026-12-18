@@ -10,15 +10,20 @@
  * - Errors: the interval doubles with every failure in a row, up to 60 s
  *   (or the interval itself, when it is longer), and resets on success. A
  *   `Retry-After` is waited out in full. A `401` is an error like any
- *   other: the poller goes on at its backoff, so that a tab picks up again
- *   after a sign-in in another tab.
+ *   other: the poller goes on at its backoff.
  * - Idle: after 30 min hidden the poller stops; it resumes as soon as the
  *   tab is visible again.
  * - One request at a time, sending the last `cursor` and `ETag`; a `304`
  *   changes nothing.
- * - The cache's `clear` (logout, `session-expired`) drops the last pulse.
+ * - The cache's `clear` (logout, `session-expired`) drops the last pulse,
+ *   its cursor and `ETag`, and cancels the request in flight; an answer to
+ *   a request from before the clear is dropped. The first pulse that
+ *   succeeds after a clear (a sign-in again, in this tab or another)
+ *   invalidates every resource, so that the screens the clear left
+ *   `loading` load again.
  */
-import type { Client, Clock } from '@/api/client';
+import type { Client, Clock, Result } from '@/api/client';
+import { clientError } from '@/api/errors';
 import type { Cache, Snapshot } from '@/api/cache';
 import type { MessagePage, OffenCounts, OffenPage, PollHints, Pulse } from '@/api/gen';
 
@@ -102,13 +107,26 @@ export function createPoller(deps: PollerDeps): Poller {
   let cancelTimer: (() => void) | null = null;
   let controller: AbortController | null = null;
   let unlisten: (() => void) | null = null;
+  /** Bumped by every clear: an answer to a request of an older one is dropped. */
+  let epoch = 0;
+  /** A clear happened, and no pulse has succeeded since. */
+  let cleared = false;
 
   const notify = (): void => {
     for (const listener of listeners) listener();
   };
   const unclear = cache.onClear(() => {
+    epoch += 1;
+    cleared = true;
     last = undefined;
+    if (controller !== null) {
+      // The request cancelled counts as ended now, so the next one keeps the cadence.
+      controller.abort();
+      controller = null;
+      lastAt = clock.now();
+    }
     notify();
+    schedule();
   });
 
   function interval(): number {
@@ -140,19 +158,26 @@ export function createPoller(deps: PollerDeps): Poller {
   async function poll(): Promise<void> {
     const mine = new AbortController();
     controller = mine;
+    const at = epoch;
     const before = last;
-    const result = await client.request('pulse', {
-      signal: mine.signal,
-      query: before === undefined ? {} : { cursor: before.pulse.cursor },
-      cached: before === undefined || before.etag === null ? undefined : { value: before.pulse, etag: before.etag },
-    });
-    if (controller !== mine) return;
+    const result = await client
+      .request('pulse', {
+        signal: mine.signal,
+        query: before === undefined ? {} : { cursor: before.pulse.cursor },
+        cached: before === undefined || before.etag === null ? undefined : { value: before.pulse, etag: before.etag },
+      })
+      .catch((): Result<Pulse> => ({ ok: false, status: 0, error: clientError('network', 'the request threw') }));
+    if (controller !== mine || at !== epoch) return;
     controller = null;
     lastAt = clock.now();
     if (result.ok) {
       errors = 0;
       notBefore = 0;
       last = { pulse: result.value, etag: result.etag };
+      if (cleared) {
+        cleared = false;
+        cache.invalidate('/api/v1', true);
+      }
       if (result.value !== before?.pulse) {
         if (before !== undefined) invalidate(cache, before.pulse, result.value);
         notify();
@@ -215,11 +240,14 @@ export function compareSeq(a: string, b: string): number {
 }
 
 /**
- * The read mark after showing a page read with `after`: the last sequence
- * the component sent, not the last message shown, since this build drops a
- * message of a later build from the page, and a mark before it would leave
- * the channel unread for good. That sequence is the page's `nextCursor`;
- * without one, the last message shown.
+ * The read mark after showing a page read with `after` (or the newest
+ * page): the last sequence the component sent, not the last message shown,
+ * since this build drops a message of a later build from the page, and a
+ * mark before it would leave the channel unread for good. The protocol
+ * settles where it is: such a page always carries `nextCursor`, the
+ * sequence of the newest message the component included (`MessagePage` in
+ * `crates/api/src/chat.rs`). The last message shown is the fallback for a
+ * component that breaks that rule.
  */
 export function readMark(page: MessagePage): string | undefined {
   const shown = page.items.at(-1)?.seq;

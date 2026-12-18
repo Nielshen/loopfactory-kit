@@ -214,8 +214,23 @@ describe('structural sharing', () => {
     expect(share({ a: 1 }, { a: 1, b: 2 })).toEqual({ a: 1, b: 2 });
   });
 
+  test('the loader\'s value is never changed', () => {
+    const before = offen();
+    const next = offen();
+    const title = next.items[0]?.title;
+    const holder = next.items[1]?.holder;
+    if (next.items[0] !== undefined) next.items[0] = { ...next.items[0], title: 'neu' };
+    const snapshot = JSON.stringify(next);
+    const after = share(before, next);
+    expect(JSON.stringify(next)).toBe(snapshot);
+    expect(next.items[1]?.holder).toBe(holder);
+    expect(after.items[1]?.holder).toBe(before.items[1]?.holder);
+    expect(after.items[0]?.title).toBe('neu');
+    expect(title).not.toBe('neu');
+  });
+
   test('a reload with the same content keeps the cached value and does not notify', async () => {
-    const cache = createCache();
+    const cache = createCache(clock().clock);
     const load = manual<ProjectList>();
     const { seen } = watching(cache, PROJECTS, load.loader);
     await load.answer(ok(projects()));
@@ -323,6 +338,18 @@ describe('optimistic writes', () => {
     expect(cache.read(OFFEN).data).toBe(base);
   });
 
+  test('a write that got no answer rolls back and reloads: the component may have applied it', async () => {
+    const { cache, load, base, first } = await loaded();
+    const lost = await cache.mutate(OFFEN, without(first), () => Promise.resolve(failed(0)));
+    expect(lost.ok).toBe(false);
+    expect(cache.read(OFFEN).data).toBe(base);
+    expect(load.calls()).toBe(2);
+    await load.answer(ok(offen()));
+    const refused = await cache.mutate(OFFEN, without(first), () => Promise.resolve(failed(409)));
+    expect(refused.ok).toBe(false);
+    expect(load.calls()).toBe(2);
+  });
+
   test('a successful write keeps its patch until a load started after it lands', async () => {
     const { cache, load, first } = await loaded();
     const ids = (): string[] | undefined => cache.read(OFFEN).data?.items.map((item) => item.id);
@@ -346,6 +373,33 @@ describe('optimistic writes', () => {
 });
 
 describe('clearing', () => {
+  test('a session of another user clears everything and reloads what is watched', async () => {
+    const cache = createCache();
+    const session = manual<Answer<'session'>>();
+    const list = manual<ProjectList>();
+    watching(cache, must(keyOf('session')), session.loader);
+    watching(cache, PROJECTS, list.loader);
+    const mara = typed(ROUTES.session.answer, 'session');
+    await session.answer(ok(mara));
+    await list.answer(ok(projects()));
+    let heard = 0;
+    cache.onClear(() => (heard += 1));
+
+    cache.invalidate('/api/v1/session');
+    await session.answer(ok(typed(ROUTES.session.answer, 'session')));
+    expect(heard).toBe(0);
+
+    cache.invalidate('/api/v1/session');
+    await session.answer(ok({ ...mara, user: { ...mara.user, id: 'u-someone-else' } }));
+    expect(heard).toBe(1);
+    expect(cache.read(PROJECTS)).toMatchObject({ data: undefined, state: 'loading' });
+    expect([session.calls(), list.calls()]).toEqual([4, 2]);
+    await session.answer(ok({ ...mara, user: { ...mara.user, id: 'u-someone-else' } }), 3);
+    await list.answer(ok(projects()), 1);
+    expect(cache.read(PROJECTS).state).toBe('ready');
+    expect(heard).toBe(1);
+  });
+
   test('drops every value, aborts the loads and ignores their late answers', async () => {
     const cache = createCache();
     const load = manual<ProjectList>();
@@ -405,6 +459,29 @@ test('keeps at most MAX_UNWATCHED resources no screen watches, dropping the olde
   expect(cache.read(keys[2] ?? null).state).toBe('ready');
   expect(cache.read(PROJECTS).state).toBe('ready');
   watched.stop();
+});
+
+test('evicts the resource used longest ago, never one with a pending patch', async () => {
+  const cache = createCache();
+  const answer = (): Promise<Result<Answer<'project'>>> => Promise.resolve(ok(typed(ROUTES.project.answer, 'project')));
+  const project = (id: string) => must(keyOf('project', { params: { id } }));
+  // The oldest entry has a write pending.
+  const pending = project('pending');
+  await cache.load(pending, answer);
+  void cache.mutate(pending, (value) => ({ ...value, name: 'neu' }), () => new Promise<Result<never>>(() => {}));
+  const keys = Array.from({ length: MAX_UNWATCHED }, (_, i) => project(`p${i}`));
+  for (const key of keys) await cache.load(key, answer);
+  const [p0, p1, p2, p3] = keys;
+  if (p0 === undefined || p1 === undefined || p2 === undefined || p3 === undefined) throw new Error('four keys');
+  expect(cache.read(pending).data?.name).toBe('neu');
+  expect(cache.read(p0).state).toBe('loading');
+  // p1 is used again, so p2 is the one used longest ago.
+  await cache.load(p1, answer);
+  await cache.load(project('new'), answer);
+  expect(cache.read(p1).state).toBe('ready');
+  expect(cache.read(p2).state).toBe('loading');
+  expect(cache.read(p3).state).toBe('ready');
+  expect(cache.read(pending).data?.name).toBe('neu');
 });
 
 test('never drops the entry it just made, even when every other one is busy', async () => {

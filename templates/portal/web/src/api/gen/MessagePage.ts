@@ -9,7 +9,13 @@ import type { Seq } from "./Seq";
  */
 export type MessagePage = { items: Array<Message>, 
 /**
- * The sequence to pass as `after` (or `before`, for history) to go on
- * in the same direction; absent when there is nothing more yet.
+ * The sequence to pass on to go on in the same direction.
+ *
+ * A page read with `after`, or the newest page, always carries it: the
+ * sequence of the newest message the component included, or the
+ * `after` it was given when there is nothing new. A client that drops
+ * a message of a later build still moves its cursor and its read mark
+ * past it. A page read with `before` (history) carries the sequence to
+ * pass as `before`, and has none at the start of the channel.
  */
 nextCursor?: Seq, };

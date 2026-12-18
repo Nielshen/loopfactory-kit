@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useOffenAction } from '@/resources';
-import { to } from '@/router';
+import { href } from '@/router';
 import { de } from '@/text/de';
 
 const VERB: Record<OffenAction, string> = { done: 'Erledigt', ignore: 'Ignoriert', choose: 'Entschieden' };
@@ -37,7 +37,8 @@ export function projectNames(item: BallItem, projects: readonly Project[]): stri
 
 export function anchorHref(item: BallItem): string | undefined {
   if (item.anchor === undefined) return undefined;
-  return to(`chat/${item.anchor.channel}`, item.anchor.message === undefined ? {} : { m: item.anchor.message });
+  const { channel, message } = item.anchor;
+  return href(message === undefined ? { name: 'channel', channel } : { name: 'channel', channel, message });
 }
 
 export type Run = (item: BallItem, action: OffenAction, choice?: string) => void;

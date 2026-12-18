@@ -145,6 +145,9 @@ describe("a customer's override in CSS", () => {
       @media (min-width: 40rem) { :root { --bad: red; } }
       :root { &.dark { --ok: red; } }
       @theme { --info: red; }
+      @import "./brand.css";
+      :root.acme { --primary: #9ad0c0; }
+      html.acme { --primary: #9ad0c0; }
       @utility jump { color: var(--primary); &:hover { background: var(--accent); } }`);
     expect(failures).toEqual([]);
     expect(unchecked).toEqual([
@@ -152,6 +155,9 @@ describe("a customer's override in CSS", () => {
       '@media (min-width: 40rem) { --bad: red }',
       ':root { --ok: red }',
       '@theme { --info: red }',
+      ':root.acme { --primary: #9ad0c0 }',
+      'html.acme { --primary: #9ad0c0 }',
+      '@import "./brand.css";',
     ]);
   });
 });

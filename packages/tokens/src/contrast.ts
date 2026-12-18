@@ -368,8 +368,10 @@ function rootSelector(selector: string): RootSelector | null {
     specificity += 100;
     rest = rest.slice(m[0].length);
   }
-  // Without :root or html, only the theme classes are known to sit on <html>.
-  return root || (has.length > 0 && has.every((c) => THEME_CLASSES.includes(c))) ? { has, lacks, specificity } : null;
+  // Only the theme classes are known to sit on <html>; a rule needing another
+  // class (a brand class, or a bare class on any element) is not followed.
+  if (!has.every((c) => THEME_CLASSES.includes(c))) return null;
+  return root || has.length > 0 ? { has, lacks, specificity } : null;
 }
 
 interface Declaration {
@@ -468,6 +470,10 @@ export function checkCss(css: string): CssCheck {
   const top: Context = { device: null, layered: false, opaque: null };
   collect(parseCss(renderCss()), top, declarations, []);
   collect(parseCss(css), top, declarations, unchecked);
+  // An imported stylesheet of the customer's own is not read.
+  for (const [rule, url = ''] of css.replace(/\/\*[\s\S]*?\*\//g, ' ').matchAll(/@import\s+(?:url\()?\s*["']([^"']+)["'][^;]*;/g)) {
+    if (url !== 'tailwindcss' && !url.startsWith('@loopfactory/tokens')) unchecked.push(rule.trim());
+  }
   const failures = MODES.flatMap((mode) => checkPalette(palette(cascade(declarations, mode.classes, mode.device)), mode.id));
   return { failures, unchecked };
 }

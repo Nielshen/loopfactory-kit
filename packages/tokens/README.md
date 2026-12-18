@@ -53,9 +53,11 @@ const { failures, unchecked } = checkCss(await Bun.file('src/index.css').text())
 applies it to `<html>`, in every theme choice (System, Hell, Dunkel) on a
 light and on a dark device. It follows rules on `html`, `:root`, `.light`
 and `.dark`, inside `@media (prefers-color-scheme: …)` and `@layer`, with
-specificity, order, `!important` and `var()`. A colour override anywhere
-else (a scoped selector, another media query, nesting, Tailwind's `@theme`)
-is returned in `unchecked`, and the templates fail on it.
+specificity, order, `!important` and `var()`; all layers count as one,
+below unlayered rules. A colour override anywhere else (a scoped selector,
+a class of your own on `<html>`, another media query, nesting, Tailwind's
+`@theme`) and an `@import` of your own stylesheet are returned in
+`unchecked`, and the templates fail on them.
 
 `checkOverrides({ light: { primary: '#1f5a4e' } })` checks values given in
 TS, per theme; an alias such as `card-foreground` follows its target.

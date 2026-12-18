@@ -1,23 +1,72 @@
 # Portal template: the Loopfactory console
 
-A Vite + React + TypeScript (strict) starter for a customer's console, built
-from the console prototypes (rounds 7 to 9, "chat is the centre") in the
-colour direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
+The console a customer gets, as a wasmCloud 2 component: a Rust
+`wasi:http` handler at the root that serves the console UI, embedded from
+`web/`. The UI is a Vite + React + TypeScript (strict) app built from the
+console prototypes (rounds 7 to 9, "chat is the centre") in the colour
+direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
 `@loopfactory/tokens`, so every colour comes from the shared token names.
 **Copy it, then own it:** change anything, nothing here is a dependency.
+
+The component is built like `templates/wasm-app`: same toolchain, same
+pinned crates, same lints. Today it only serves the UI, which runs on mock
+data; `/api` is reserved for the console's API.
+
+| Path | What |
+|---|---|
+| `src/lib.rs` | the routes on plain types: files, the `index.html` fallback, `/api`, the security headers |
+| `src/kit/` | plain HTTP types |
+| `src/host.rs` | wasmCloud: `wasi:http/handler@0.3.2` (wasm32 only), the only module that sees the bindings |
+| `src/assets.rs`, `build.rs` | `web/dist` embedded at build time; standard library only |
+| `wit/` | the world, and its dependencies vendored unchanged |
+| `app.toml` | what the portal asks the platform for: nothing yet |
+| `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
+| `tests/app.rs` | the routes, natively |
+| `test/smoke.sh` | the component under `wash dev` |
+| `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
 ## Run
 
 ```sh
-bun install          # in the kit's root (the template is a workspace there)
+bun install                    # in the kit's root (web/ is a workspace there)
 cd templates/portal
-bun run dev          # http://localhost:5173
-bun test             # component and a11y tests (happy-dom, axe-core)
-bun run build
+bun run --cwd web dev          # the UI alone, http://localhost:5173
+bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
+cargo test                     # the routes, native
+wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
+test/smoke.sh                  # the component under wash dev; needs wash, bun, cargo
 ```
 
 Open `http://localhost:5173/?als=jonas` or `?als=lea` to see the console as
-another sample account, or switch in the account menu.
+another sample account, or switch in the account menu. `wash dev` serves the
+component on port 8000; with Vite beside it, Vite sends `/api` there.
+
+## The component
+
+| Route | What |
+|---|---|
+| `/api`, `/api/*` | reserved for the console's API: a JSON 404, `no-store` |
+| `GET`, `HEAD` of a file in `web/dist` | the file |
+| `GET`, `HEAD` of a path without a file extension | `index.html`; the UI routes itself |
+| anything else | a JSON 404, or 405 for a method other than `GET` and `HEAD` |
+
+Content-hashed files under `/assets/` are cached for a year (`immutable`);
+a missing one is a 404, never `index.html`. Everything else is revalidated
+(`no-cache`). Errors are JSON, `{"error": {"code", "message"}}`, request
+bodies above 64 KiB get 413, and paths with `..`, an encoded `/` or `\`, or
+a control character get 400.
+
+Every response carries a content security policy, `nosniff` and a
+referrer policy. Scripts, fonts and requests come only from the portal's
+own origin. Styles may also be inline: Radix UI's modal menus lock
+scrolling with a `<style>` element whose content depends on the scrollbar
+width, so no hash fits. A portal that uploads files straight to an object
+store adds the store's origin to `connect-src` in `src/lib.rs`.
+
+Pinned as in `templates/wasm-app`: Rust 1.100.1 (`rust-toolchain.toml`,
+with the `wasm32-wasip2` target), `wit-bindgen` 0.60.0, `serde` 1.0.230,
+`serde_json` 1.0.157, `Cargo.lock` committed; wash 2.14.0 in CI. Clippy
+denies `unwrap_used`, `expect_used`, `panic` and `indexing_slicing`.
 
 ## What is built
 
@@ -119,6 +168,8 @@ instead of `<MockConsole>`.
 
 ## After copying
 
+- Rename the crate in `Cargo.toml` and the component path in
+  `.wash/config.yaml` together, and name your hosts in `app.toml`.
 - Replace `"@loopfactory/tokens": "workspace:*"` with a pinned version.
 - Restyle by overriding token variables after the import in `src/index.css`;
   put your name and mark in `src/brand.ts`.
@@ -126,8 +177,14 @@ instead of `<MockConsole>`.
 - Add shadcn/ui components with its CLI (`components.json` is set up).
 - For Dateien: mount the files endpoints of `@loopfactory/files` in the
   portal's backend, set the bucket's CORS for the portal's origin (with
-  `ETag` exposed), and give the source `files: createFilesClient()` and
-  `uploader: createUppyUploader`. `bun test/files-server.ts` starts the
-  endpoints on a fake store to try the page against.
+  `ETag` exposed), add its origin to the CSP's `connect-src`, and give the
+  source `files: createFilesClient()` and `uploader: createUppyUploader`.
+  `bun test/files-server.ts` (in `web/`) starts the endpoints on a fake
+  store to try the page against.
 - Routing is a tiny hash router in `src/router.ts`; swap it for a router
   when the portal grows.
+
+## Licences of the vendored WIT
+
+`wit/deps/` holds WIT files copied unchanged from WASI, `wasi-*-0.3.2`
+(Apache-2.0 WITH LLVM-exception): `wasi:http` and what it depends on.

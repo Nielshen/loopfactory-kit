@@ -1,0 +1,9 @@
+version: 2.0.0
+
+build:
+  # The frontend is built first: build.rs embeds web/dist into the component.
+  command: bun run --cwd web build && cargo build --target wasm32-wasip2 --release --locked
+  component_path: target/wasm32-wasip2/release/portal.wasm
+
+# `wash dev` serves the portal on port 8000. It imports nothing yet, so it
+# needs no plugins and no grants; the API's NATS binding comes with the API.

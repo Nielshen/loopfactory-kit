@@ -8,5 +8,7 @@ dependencies.
 
 | Path | What |
 |---|---|
+| `bun-app/` | a minimal native TypeScript on Bun HTTP service (zero external runtime dependencies, `/healthz`, HTTP scale-to-zero in `app.toml`, non-root read-only-rootfs OCI `Containerfile`) |
+| `static-site/` | a pure static site starter (zero pods, zero cluster RAM, `kind = "static"` targeting S3 + CDN, builds cleanly to `dist/`) |
 | `portal/` | the Loopfactory console as a wasmCloud 2 Rust component that serves its embedded UI (Vite, React, Tailwind, shadcn/ui on `@loopfactory/tokens`, mock data for now) and reserves `/api` |
 | `wasm-app/` | a tenant app as a wasmCloud 2 Rust component: `wasi:http` with an embedded React frontend, config, NATS request/reply and key-value behind thin adapters |

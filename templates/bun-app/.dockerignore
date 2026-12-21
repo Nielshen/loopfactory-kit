@@ -1,0 +1,10 @@
+.git
+.DS_Store
+node_modules
+dist
+*.tsbuildinfo
+*.test.ts
+*.test.tsx
+README.md
+tsconfig.json
+app.toml

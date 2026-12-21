@@ -1,4 +1,28 @@
 /**
+ * `service`: a dynamic workload (container/microVM) answering HTTP or NATS traffic.
+ * `static`: a pure static site built to files and served from object storage + CDN (zero pods).
+ */
+export type AppKindV1 = "service" | "static";
+
+export interface StaticV1 {
+  /** Build output directory relative to the app root; `"dist"` by default. */
+  dir: string;
+  /** Serve `index.html` as fallback for client-side routes; `true` by default. */
+  spa?: boolean;
+}
+
+export interface ScalingV1 {
+  /** Scale idle replicas to 0 and wake on incoming HTTP traffic. */
+  scale_to_zero?: boolean;
+  /** Seconds of HTTP inactivity before scaling to 0 (60..3600). */
+  idle_seconds?: number;
+  /** Minimum running replicas (0..10). Must be 0 when `scale_to_zero = true` and >= 1 otherwise. */
+  min_replicas?: number;
+  /** Maximum replicas (1..10, >= min_replicas). */
+  max_replicas?: number;
+}
+
+/**
  * Version 1 of an app's `app.toml`: everything the app asks the platform
  * for. Everything not named here is denied. The platform renders the
  * grants from it after checking them against the tenant's allowance; the
@@ -7,12 +31,18 @@
 export interface AppManifestV1 {
   /** The schema version; this package reads 1. */
   schema: 1;
+  /** Workload kind: `"service"` (default) or `"static"` (zero pods, S3 + CDN). */
+  kind?: AppKindV1;
   network?: NetworkV1;
   capabilities?: CapabilitiesV1;
   /** Calls to other apps of the same tenant, over NATS subjects. */
   call?: CallV1[];
   /** Further services of the app, built by the platform's pipeline. */
   service?: ServiceV1[];
+  /** Static site build output settings; only allowed when `kind = "static"`. */
+  static?: StaticV1;
+  /** Replica and scale-to-zero settings; only allowed when `kind = "service"`. */
+  scaling?: ScalingV1;
 }
 
 export interface NetworkV1 {
@@ -93,7 +123,11 @@ export type ManifestErrorCode =
   | "domain"
   | "subject"
   | "runtime"
-  | "platform-capability";
+  | "platform-capability"
+  | "kind"
+  | "path"
+  | "range"
+  | "incompatible";
 
 export interface ManifestError {
   code: ManifestErrorCode;
@@ -185,13 +219,24 @@ export type StandaloneWarningCode =
   | "nats-unwired"
   | "blobstore-unsupported"
   | "service-not-rendered"
-  | "platform-capability-not-available";
+  | "platform-capability-not-available"
+  | "static-not-in-cluster"
+  | "scaling-not-rendered";
 
 export interface StandaloneWarning {
   code: StandaloneWarningCode;
   /** Field path in `app.toml`, such as `network.outbound[0]`. */
   path: string;
   message: string;
+}
+
+export interface StandaloneStaticSite {
+  /** Relative build output directory to upload or serve. */
+  dir: string;
+  /** Whether unknown paths fall back to `index.html`. */
+  spa: boolean;
+  /** Public host names to bind on the static host or CDN. */
+  hosts: string[];
 }
 
 export interface StandaloneResult {
@@ -202,4 +247,6 @@ export interface StandaloneResult {
   objects: KubeObject[];
   /** What the standalone target does not render or cannot enforce. */
   warnings: StandaloneWarning[];
+  /** Present for `kind = "static"` apps: static hosting details without a dynamic backend image. */
+  staticSite?: StandaloneStaticSite;
 }

@@ -1,6 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import schema from "../schema/app.v1.json";
-import { KNOWN_FIELDS, MAX_MANIFEST_BYTES, PLATFORM_CAPABILITIES, outboundHost, parseAppManifest } from "./parse.ts";
+import {
+  APP_KINDS,
+  KNOWN_FIELDS,
+  MAX_IDLE_SECONDS,
+  MAX_MANIFEST_BYTES,
+  MAX_REPLICAS,
+  MIN_IDLE_SECONDS,
+  MIN_MAX_REPLICAS,
+  MIN_REPLICAS,
+  PLATFORM_CAPABILITIES,
+  outboundHost,
+  parseAppManifest,
+} from "./parse.ts";
 import type { ManifestError, ParseResult } from "./types.ts";
 
 const FULL = `
@@ -260,7 +272,19 @@ describe("capabilities, call and service", () => {
 });
 
 describe("schema/app.v1.json agrees with the parser", () => {
-  type Node = { properties?: Record<string, Node>; items?: Node; oneOf?: Node[]; pattern?: string };
+  type Node = {
+    properties?: Record<string, Node>;
+    items?: Node;
+    oneOf?: Node[];
+    allOf?: { if?: Node; then?: Node; else?: Node }[];
+    not?: Node;
+    required?: string[];
+    const?: unknown;
+    minimum?: number;
+    maximum?: number;
+    maxItems?: number;
+    pattern?: string;
+  };
   const root = schema as unknown as Node;
   const props = (node: Node | undefined) => Object.keys(node?.properties ?? {});
   const p = root.properties!;
@@ -273,6 +297,13 @@ describe("schema/app.v1.json agrees with the parser", () => {
     expect(props(p["capabilities"]!.properties!["messaging"]!.oneOf![1])).toEqual([...KNOWN_FIELDS.messaging]);
     expect(props(p["call"]!.items)).toEqual([...KNOWN_FIELDS.call]);
     expect(props(p["service"]!.items)).toEqual([...KNOWN_FIELDS.service]);
+    expect(props(p["static"])).toEqual([...KNOWN_FIELDS.static]);
+    expect(props(p["scaling"])).toEqual([...KNOWN_FIELDS.scaling]);
+  });
+
+  test("the same app kinds", () => {
+    const kind = p["kind"] as Node & { enum: string[] };
+    expect(kind.enum).toEqual([...APP_KINDS]);
   });
 
   test("the same platform capabilities", () => {
@@ -300,5 +331,346 @@ describe("schema/app.v1.json agrees with the parser", () => {
     for (const entry of entries) {
       expect([entry, pattern.test(entry)]).toEqual([entry, "manifest" in parseAppManifest(outbound(entry))]);
     }
+  });
+
+  test("the same verdict on static.dir entries", () => {
+    const pattern = new RegExp(p["static"]!.properties!["dir"]!.pattern!);
+    const entries = [
+      "dist",
+      ".well-known/public",
+      "a/b-c_1.0",
+      "_site",
+      "-rf",
+      "dist/-rf",
+      "dist;id",
+      "dist/$(id)",
+      " .. ",
+      "dist*",
+      "~user",
+      "dist\u0085",
+      "dist\u202e",
+      "..",
+      ".",
+      "../dist",
+      "dist/../other",
+      "..hidden",
+      "/dist",
+      "dist/",
+      "a//b",
+      "a\\b",
+      "dist\u0000",
+      "C:dist",
+      "",
+    ];
+    for (const entry of entries) {
+      const parsed = parseAppManifest(`schema = 1\nkind = "static"\n[static]\ndir = ${JSON.stringify(entry)}\n`);
+      expect([entry, pattern.test(entry)]).toEqual([entry, "manifest" in parsed]);
+    }
+  });
+
+  test("the same scaling bounds and cross-field rules", () => {
+    const scalingProps = p["scaling"]!.properties!;
+    expect([scalingProps["idle_seconds"]!.minimum, scalingProps["idle_seconds"]!.maximum]).toEqual([
+      MIN_IDLE_SECONDS,
+      MAX_IDLE_SECONDS,
+    ]);
+    expect([scalingProps["min_replicas"]!.minimum, scalingProps["min_replicas"]!.maximum]).toEqual([
+      MIN_REPLICAS,
+      MAX_REPLICAS,
+    ]);
+    expect([scalingProps["max_replicas"]!.minimum, scalingProps["max_replicas"]!.maximum]).toEqual([
+      MIN_MAX_REPLICAS,
+      MAX_REPLICAS,
+    ]);
+
+    // Root kind cross-field rule: static forbids dynamic fields; non-static forbids static.
+    const kindRule = root.allOf?.[0];
+    expect(kindRule?.if).toEqual({ properties: { kind: { const: "static" } }, required: ["kind"] });
+    expect(kindRule?.then?.not).toEqual({ required: ["scaling"] });
+    expect(kindRule?.then?.properties?.["network"]?.properties?.["outbound"]?.maxItems).toBe(0);
+    expect(kindRule?.then?.properties?.["capabilities"]?.properties).toEqual({
+      postgres: { const: false },
+      blobstore: { const: false },
+      keyvalue: { const: false },
+      messaging: { const: false },
+      platform: { maxItems: 0 },
+    });
+    expect(kindRule?.then?.properties?.["call"]?.maxItems).toBe(0);
+    expect(kindRule?.then?.properties?.["service"]?.maxItems).toBe(0);
+    expect(kindRule?.else).toEqual({ not: { required: ["static"] } });
+
+    // Scaling scale_to_zero cross-field rule.
+    const scalingRule = p["scaling"]?.allOf?.[0];
+    expect(scalingRule?.if).toEqual({ properties: { scale_to_zero: { const: true } }, required: ["scale_to_zero"] });
+    expect(scalingRule?.then).toEqual({ properties: { min_replicas: { const: 0 } } });
+    expect(scalingRule?.else).toEqual({
+      not: { required: ["idle_seconds"] },
+      properties: { min_replicas: { minimum: 1 } },
+    });
+  });
+});
+
+describe("kind, [static] and [scaling]", () => {
+  test("kind = service works explicitly and with scaling", () => {
+    expect(
+      parseAppManifest(`
+schema = 1
+kind = "service"
+
+[scaling]
+scale_to_zero = true
+idle_seconds = 300
+max_replicas = 5
+`),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        kind: "service",
+        scaling: { scale_to_zero: true, idle_seconds: 300, min_replicas: 0, max_replicas: 5 },
+      },
+      warnings: [],
+    });
+  });
+
+  test("kind = static defaults static.dir to dist and static.spa to true", () => {
+    expect(parseAppManifest('schema = 1\nkind = "static"\n')).toEqual({
+      manifest: { schema: 1, kind: "static", static: { dir: "dist", spa: true } },
+      warnings: [],
+    });
+  });
+
+  test("kind = static with custom [static] and public domains", () => {
+    expect(
+      parseAppManifest(`
+schema = 1
+kind = "static"
+
+[network]
+public = ["docs.example.com"]
+
+[static]
+dir = "web/dist"
+spa = false
+`),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        kind: "static",
+        network: { public: ["docs.example.com"] },
+        static: { dir: "web/dist", spa: false },
+      },
+      warnings: [],
+    });
+  });
+
+  test("invalid kind values are refused", () => {
+    expect(only('schema = 1\nkind = "worker"\n')).toMatchObject({ code: "kind", path: "kind" });
+    expect(only("schema = 1\nkind = 1\n")).toMatchObject({ code: "type", path: "kind" });
+  });
+
+  test("[static] is refused on service apps (explicit or default)", () => {
+    expect(only('schema = 1\n[static]\ndir = "dist"\n')).toMatchObject({ code: "incompatible", path: "static" });
+    expect(only('schema = 1\nkind = "service"\n[static]\ndir = "dist"\n')).toMatchObject({
+      code: "incompatible",
+      path: "static",
+    });
+  });
+
+  test.each([
+    "",
+    "/",
+    "/dist",
+    "..",
+    "../dist",
+    "dist/../other",
+    "dist/..",
+    "..hidden",
+    ".",
+    "./dist",
+    "dist/",
+    "a//b",
+    "a\\b",
+    "-rf",
+    "dist/-rf",
+    "dist;id",
+    "dist/$(id)",
+    " .. ",
+    "dist*",
+    "~",
+    "dist\u0000",
+    "dist\n",
+    "dist\u0085",
+    "dist\u202e",
+    "C:dist",
+    "   ",
+    "a".repeat(256),
+  ])("static.dir refuses unsafe path %p", (dir) => {
+    const result = parseAppManifest(`schema = 1\nkind = "static"\n[static]\ndir = ${JSON.stringify(dir)}\n`);
+    expect(errors(result)).toEqual([expect.objectContaining({ code: "path", path: "static.dir" })]);
+  });
+
+  test.each(["dist", ".well-known/public", "a/b-c_1.0", "_site"])("static.dir accepts safe path %p", (dir) => {
+    expect(parseAppManifest(`schema = 1\nkind = "static"\n[static]\ndir = ${JSON.stringify(dir)}\n`)).toEqual({
+      manifest: { schema: 1, kind: "static", static: { dir, spa: true } },
+      warnings: [],
+    });
+  });
+
+  test("static field types and unknown fields", () => {
+    const list = errors(parseAppManifest('schema = 1\nkind = "static"\n[static]\ndir = 123\nspa = "yes"\nextra = true\n'));
+    expect(list.map((e) => [e.code, e.path])).toEqual([
+      ["unknown-field", "static.extra"],
+      ["type", "static.dir"],
+      ["type", "static.spa"],
+    ]);
+  });
+
+  test("kind = static refuses incompatible dynamic-only capabilities and scaling", () => {
+    const list = errors(
+      parseAppManifest(`
+schema = 1
+kind = "static"
+
+[network]
+outbound = ["api.example.com"]
+public = ["site.example.com"]
+
+[capabilities]
+postgres = true
+blobstore = true
+keyvalue = { buckets = ["sessions"] }
+messaging = true
+platform = ["identity"]
+
+[[call]]
+app = "billing"
+subject = "billing.create"
+
+[[service]]
+name = "worker"
+runtime = "native"
+
+[scaling]
+scale_to_zero = true
+idle_seconds = 300
+`),
+    );
+    expect(list.map((e) => [e.code, e.path])).toEqual([
+      ["incompatible", "scaling"],
+      ["incompatible", "capabilities.postgres"],
+      ["incompatible", "capabilities.blobstore"],
+      ["incompatible", "capabilities.keyvalue"],
+      ["incompatible", "capabilities.messaging"],
+      ["incompatible", "capabilities.platform"],
+      ["incompatible", "call"],
+      ["incompatible", "service"],
+      ["incompatible", "network.outbound"],
+    ]);
+  });
+
+  test("kind = static allows explicit false dynamic flags", () => {
+    expect(
+      parseAppManifest('schema = 1\nkind = "static"\n[capabilities]\npostgres = false\nkeyvalue = false\n'),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        kind: "static",
+        capabilities: { postgres: false, keyvalue: false },
+        static: { dir: "dist", spa: true },
+      },
+      warnings: [],
+    });
+  });
+
+  test("[scaling] accepts valid bounds and default service kind", () => {
+    expect(
+      parseAppManifest(`
+schema = 1
+[scaling]
+scale_to_zero = true
+idle_seconds = 60
+min_replicas = 0
+max_replicas = 10
+`),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        scaling: { scale_to_zero: true, idle_seconds: 60, min_replicas: 0, max_replicas: 10 },
+      },
+      warnings: [],
+    });
+
+    expect(
+      parseAppManifest(`
+schema = 1
+[scaling]
+scale_to_zero = false
+min_replicas = 2
+max_replicas = 4
+`),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        scaling: { scale_to_zero: false, min_replicas: 2, max_replicas: 4 },
+      },
+      warnings: [],
+    });
+
+    expect(
+      parseAppManifest(`
+schema = 1
+[scaling]
+min_replicas = 1
+max_replicas = 3
+`),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        scaling: { min_replicas: 1, max_replicas: 3 },
+      },
+      warnings: [],
+    });
+  });
+
+  test("[scaling] refuses out-of-range, non-integer and inconsistent values", () => {
+    expect(only("schema = 1\n[scaling]\nscale_to_zero = true\nidle_seconds = 59\n")).toMatchObject({
+      code: "range",
+      path: "scaling.idle_seconds",
+    });
+    expect(only("schema = 1\n[scaling]\nscale_to_zero = true\nidle_seconds = 3601\n")).toMatchObject({
+      code: "range",
+      path: "scaling.idle_seconds",
+    });
+    expect(only("schema = 1\n[scaling]\nscale_to_zero = true\nidle_seconds = 120.5\n")).toMatchObject({
+      code: "type",
+      path: "scaling.idle_seconds",
+    });
+    expect(only("schema = 1\n[scaling]\nmin_replicas = -1\n")).toMatchObject({ code: "range", path: "scaling.min_replicas" });
+    expect(only("schema = 1\n[scaling]\nmax_replicas = 0\n")).toMatchObject({ code: "range", path: "scaling.max_replicas" });
+    expect(only("schema = 1\n[scaling]\nmax_replicas = 11\n")).toMatchObject({ code: "range", path: "scaling.max_replicas" });
+    expect(only("schema = 1\n[scaling]\nmin_replicas = 4\nmax_replicas = 2\n")).toMatchObject({
+      code: "range",
+      path: "scaling.min_replicas",
+    });
+    expect(only("schema = 1\n[scaling]\nscale_to_zero = true\nmin_replicas = 1\n")).toMatchObject({
+      code: "incompatible",
+      path: "scaling.min_replicas",
+    });
+    expect(only("schema = 1\n[scaling]\nscale_to_zero = false\nidle_seconds = 300\n")).toMatchObject({
+      code: "incompatible",
+      path: "scaling.idle_seconds",
+    });
+    expect(only("schema = 1\n[scaling]\nscale_to_zero = false\nmin_replicas = 0\n")).toMatchObject({
+      code: "incompatible",
+      path: "scaling.min_replicas",
+    });
+    expect(only("schema = 1\n[scaling]\nidle_seconds = 300\n")).toMatchObject({
+      code: "incompatible",
+      path: "scaling.idle_seconds",
+    });
+    expect(only("schema = 1\n[scaling]\nmin_replicas = 0\n")).toMatchObject({
+      code: "incompatible",
+      path: "scaling.min_replicas",
+    });
   });
 });

@@ -16,10 +16,16 @@ Pre-release and optional, like every package in this kit.
 
 ```toml
 schema = 1                               # required, first
+kind = "service"                         # optional: "service" (default) or "static"
 
 [network]
 outbound = ["api.payments.example", "*.example.org", "smtp.example.net:587"]
 public = ["shop.example.com"]
+
+[scaling]
+scale_to_zero = true                     # optional; implies min_replicas = 0
+idle_seconds = 300                       # 60..3600
+max_replicas = 3                         # 1..10
 
 [capabilities]
 postgres = true                          # own role, through the pooler
@@ -37,7 +43,35 @@ name = "pdf"
 runtime = "native"                       # wasm, native or bun
 ```
 
+For a pure static site (zero pods, object storage + CDN):
+
+```toml
+schema = 1
+kind = "static"
+
+[network]
+public = ["site.example.com"]
+
+[static]
+dir = "dist"                             # safe relative directory (default "dist")
+spa = true                               # index.html fallback (default true)
+```
+
 - **Unknown fields are refused** at every level, with a hint for a typo.
+- **`kind`:** `"service"` (default) for dynamic workloads, or `"static"` for
+  static files served from object storage + CDN. A `"static"` app refuses
+  dynamic-only capabilities (`postgres`, `blobstore`, NATS `keyvalue` /
+  `messaging` / `[[call]]`, `platform`, `network.outbound`, `[[service]]`,
+  and `[scaling]`).
+- **`[static]`:** only allowed with `kind = "static"`. `dir` defaults to
+  `"dist"` and must be a safe relative path (no leading `/`, no `..`, no
+  null bytes); `spa` defaults to `true`.
+- **`[scaling]`:** only allowed with `kind = "service"`. `idle_seconds` is
+  bounded to `60..3600` and requires `scale_to_zero = true`; `min_replicas`
+  is `0..10` (`0` only when `scale_to_zero = true`, `1..10` otherwise) and
+  `max_replicas` is `1..10` with `min_replicas <= max_replicas`.
+  `scale_to_zero = true` implies `min_replicas = 0` and refuses
+  `min_replicas > 0`.
 - **`outbound`:** `host` (port 443) or `host:port`, lower case, two
   labels or more. `*.example.org` matches one level below `example.org`;
   a bare `*`, `*.*.example.org`, `*.org` and IP addresses are refused.
@@ -107,6 +141,8 @@ const { podLabels, env, objects, warnings } = renderStandalone(parsed.manifest, 
 | `outbound` | nothing: each entry stays closed and becomes a warning |
 | `blobstore`, `[[service]]` | nothing, with a warning |
 | `platform` | nothing: each entry becomes a warning with code `platform-capability-not-available` |
+| `[scaling]` | nothing: warning with code `scaling-not-rendered` (plain Kubernetes has no built-in HTTP scale-to-zero activator) |
+| `kind = "static"` | no cluster objects (`objects: []`, `podLabels: {}`), `staticSite` metadata (`dir`, `spa`, `hosts`) and a `static-not-in-cluster` note |
 
 Connection strings only ever come from Secrets you reference; the result
 holds no secret value, and a `natsUrl` with credentials is refused. A

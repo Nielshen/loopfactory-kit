@@ -1,0 +1,19 @@
+# Minimal native Bun OCI image for Kata microVMs and Kubernetes (non-root, read-only rootfs compatible).
+FROM oven/bun:1.4.2-slim
+
+WORKDIR /app
+
+# Root-owned, read-only files so the non-root runtime user (1000) cannot modify code at runtime.
+COPY --chown=0:0 --chmod=0444 package.json ./package.json
+COPY --chown=0:0 --chmod=0444 src/server.ts ./src/server.ts
+
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOME=/tmp \
+    TMPDIR=/tmp
+
+USER 1000:1000
+
+EXPOSE 8080
+
+CMD ["bun", "src/server.ts"]

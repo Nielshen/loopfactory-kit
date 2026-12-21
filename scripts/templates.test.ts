@@ -1,24 +1,33 @@
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from 'bun:test';
-import { parseAppManifest } from '../packages/manifest/src/index.ts';
+import { HtmlValidate } from 'html-validate';
+import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
+import { buildStaticSite } from '../templates/static-site/scripts/build.ts';
 
 /** The templates that are wasmCloud components: Rust at the root, the UI in web/. */
 const components = ['wasm-app', 'portal'] as const;
-type Component = (typeof components)[number];
+const allTemplates = ['wasm-app', 'portal', 'bun-app', 'static-site'] as const;
+type Template = (typeof allTemplates)[number];
 
-const read = (template: Component, path: string) =>
+const read = (template: Template, path: string) =>
   Bun.file(new URL(`../templates/${template}/${path}`, import.meta.url)).text();
 
-async function manifest(template: Component) {
+async function manifest(template: Template) {
   const result = parseAppManifest(await read(template, 'app.toml'));
   if ('errors' in result) throw new Error(result.errors.map((e) => `${e.path}: ${e.message}`).join('\n'));
   return result;
 }
 
-for (const template of components) {
+for (const template of allTemplates) {
   test(`the ${template} template has a valid app.toml`, async () => {
     expect((await manifest(template)).warnings).toEqual([]);
   });
+}
 
+for (const template of components) {
   test(`the ${template} build names the component its Cargo.toml builds`, async () => {
     const name = (await read(template, 'Cargo.toml')).match(/^name = "([^"]+)"$/m)?.[1] ?? '(missing)';
     const wash = await read(template, '.wash/config.yaml');
@@ -159,5 +168,82 @@ test("the protocol package's browser entry does not reach the fake", async () =>
   expect(entry).not.toContain('fake');
   for (const file of ['guards.ts', 'ops.ts', 'subjects.ts', 'types.ts']) {
     expect(await Bun.file(new URL(`../packages/console-protocol/src/${file}`, import.meta.url)).text()).not.toContain('./fake/');
+  }
+});
+
+test('the bun-app template is a zero-dependency Bun service with scale-to-zero and a hardened Containerfile', async () => {
+  const { manifest: app } = await manifest('bun-app');
+  expect(app.kind).toBe('service');
+  expect(app.scaling).toEqual({ scale_to_zero: true, idle_seconds: 300, min_replicas: 0 });
+
+  const pkg = JSON.parse(await read('bun-app', 'package.json')) as {
+    dependencies?: Record<string, string>;
+    scripts?: Record<string, string>;
+  };
+  expect(pkg.dependencies ?? {}).toEqual({});
+  expect(pkg.scripts?.['start']).toBe('bun src/server.ts');
+  expect(pkg.scripts?.['test']).toBe('bun test');
+
+  const containerfile = await read('bun-app', 'Containerfile');
+  expect(containerfile).toMatch(/^FROM oven\/bun:[0-9]+\.[0-9]+\.[0-9]+-slim(?:@sha256:[0-9a-f]{64})?$/m);
+  expect(containerfile).not.toContain(':latest');
+  expect(containerfile).toContain('COPY --chown=0:0 --chmod=0444 package.json ./package.json');
+  expect(containerfile).toContain('COPY --chown=0:0 --chmod=0444 src/server.ts ./src/server.ts');
+  expect(containerfile).not.toContain('server.test.ts');
+  expect(containerfile).toContain('USER 1000:1000');
+  expect(containerfile).toContain('TMPDIR=/tmp');
+
+  const dockerignore = await read('bun-app', '.dockerignore');
+  expect(dockerignore).toContain('.git');
+  expect(dockerignore).toContain('node_modules');
+  expect(dockerignore).toContain('*.test.ts');
+});
+
+test('the static-site template declares kind = static, validates HTML, and builds cleanly to dist/', async () => {
+  const { manifest: app } = await manifest('static-site');
+  expect(app.kind).toBe('static');
+  expect(app.static).toEqual({ dir: 'dist', spa: true });
+
+  const standalone = renderStandalone(app, { namespace: 'demo', appName: 'site' });
+  expect(standalone.objects).toEqual([]);
+  expect(standalone.staticSite).toEqual({ dir: 'dist', spa: true, hosts: ['site.example.com'] });
+
+  const pkg = JSON.parse(await read('static-site', 'package.json')) as {
+    dependencies?: Record<string, string>;
+    scripts?: Record<string, string>;
+  };
+  expect(pkg.dependencies ?? {}).toEqual({});
+  expect(pkg.scripts?.['build']).toBe('bun scripts/build.ts');
+
+  const html = await read('static-site', 'src/index.html');
+  const validator = new HtmlValidate({
+    extends: ['html-validate:recommended', 'html-validate:document'],
+    rules: {
+      'doctype-style': 'off',
+      'void-style': 'off',
+      'long-title': 'off',
+      // Same-origin files need no SRI; anything cross-origin still does.
+      'require-sri': ['error', { target: 'crossorigin' }],
+    },
+  });
+  const report = await validator.validateString(html, 'templates/static-site/src/index.html');
+  expect(report.results.flatMap((r) => r.messages)).toEqual([]);
+
+  const tempProject = await mkdtemp(join(tmpdir(), 'lf-static-site-'));
+  try {
+    const templateRoot = fileURLToPath(new URL('../templates/static-site', import.meta.url));
+    await cp(join(templateRoot, 'src'), join(tempProject, 'src'), { recursive: true });
+    const built = await buildStaticSite(tempProject);
+    expect(built.outDir).toBe(join(tempProject, 'dist'));
+    expect(built.files).toEqual(['index.html', 'styles.css']);
+    expect(await Bun.file(join(built.outDir, 'index.html')).text()).toContain('Fast, static, zero pods.');
+    expect(await Bun.file(join(built.outDir, 'styles.css')).text()).toContain('color-scheme: light dark;');
+
+    // Guard against unsafe outDir targets before rm.
+    for (const badOutDir of ['', '/', tempProject, '..', join(tempProject, 'src'), join(tempProject, 'src', 'sub')]) {
+      await expect(buildStaticSite(tempProject, badOutDir)).rejects.toThrow('static-site build refused');
+    }
+  } finally {
+    await rm(tempProject, { recursive: true, force: true });
   }
 });

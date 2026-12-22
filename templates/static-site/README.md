@@ -22,12 +22,17 @@ platform serves the built files from object storage.
 - Styles, scripts and images that pages in `src/` load go to `assets/` with a
   content hash in the name. The platform serves `/assets/` as immutable, so
   browsers do not ask for these files again. The build refuses any other file there.
-- The build fails for a page that
+- The build fails for a page, in `src/` or `static/`, that
   - loads a file the output does not have,
   - loads a script, style or font from another host, which would learn of every
-    visitor. What a script loads later, the build cannot see,
+    visitor (`scripts/rules.ts`),
+  - has `<base>` or a frame with `srcdoc`, which would hide what it loads,
   - has no `lang`, no `<title>` or an image without `alt`,
   - loads more than 500,000 bytes when it opens (`PAGE_BUDGET`).
+- It reads tags, `@import`, `@font-face` and the imports of scripts. It does not
+  see what a script loads when it runs or what a frame shows, and it allows
+  images, video and frames from other hosts. Only a Content Security Policy
+  stops everything else.
 - The same commit must always build the same files: the platform never changes a
   release once it is uploaded, and refuses a second build that differs.
 

@@ -177,6 +177,11 @@ describe("a page", () => {
     '<link rel="stylesheet" href="https://fonts.example.com/css?family=A">',
     '<link rel="preconnect" href="https://fonts.example.com">',
     '<style>@import "https://fonts.example.com/a.css";</style>',
+    '<style>@import/**/"https://fonts.example.com/a.css";</style>',
+    '<script type="module">import { a } from "https://cdn.example.com/a.js"; a();</script>',
+    '<script type="importmap">{ "imports": { "a": "https://cdn.example.com/a.js" } }</script>',
+    '<svg><script href="https://cdn.example.com/a.js"></script></svg>',
+    '<svg><script xlink:href="https://cdn.example.com/a.js"></script></svg>',
   ])("does not load from another host: %p", async (html) => {
     await head(html);
     await expect(buildStaticSite(root)).rejects.toThrow("from another host");
@@ -189,6 +194,39 @@ describe("a page", () => {
       await expect(buildStaticSite(root)).rejects.toThrow("from another host");
     },
   );
+
+  test.each(["src/app.ts", "static/app.js", "static/app.mjs"])("nor does the script %p", async (path) => {
+    await write(path, 'import { a } from "https://cdn.example.com/a.js";\na();\n');
+    if (path.startsWith("src/")) await head('<script type="module" src="./app.ts"></script>');
+    await expect(buildStaticSite(root)).rejects.toThrow("from another host");
+  });
+
+  test("in static/ is checked as well, and stays as it is", async () => {
+    const page = '<!doctype html><html lang="en"><title>A</title><script src="/a.js"></script></html>\n';
+    await write("static/a.js", "");
+    await write("static/a.html", page);
+    // What a search engine asks for, to see who owns the site.
+    await write("static/proof.html", "site-verification: 1234\n");
+    await buildStaticSite(root);
+    expect(await read("dist/a.html")).toBe(page);
+    await write("static/a.html", page.replace("/a.js", "https://cdn.example.com/a.js"));
+    await expect(buildStaticSite(root)).rejects.toThrow("a.html: loads https://cdn.example.com/a.js from another host");
+  });
+
+  test.each(['<base href="https://cdn.example.com/">', '<iframe title="A" srcdoc="&lt;script src=x&gt;"></iframe>'])("cannot hide what it loads: %p", async (html) => {
+    await head(html);
+    await expect(buildStaticSite(root)).rejects.toThrow("index.html: ");
+  });
+
+  test("may load images from another host, and name one in a comment or a string", async () => {
+    await write(
+      "static/more.css",
+      '/* from https://example.com/ url(https://fonts.example.com/a.woff2) @import "https://example.com/a.css"; */\n' +
+        'body { background: url("https://images.example.com/a.png"); }\nq::before { content: "/*"; }\n',
+    );
+    await write("static/a.js", 'export const text = \'import a from "https://example.com/a.js"\';\n');
+    await buildStaticSite(root);
+  });
 
   test("may name another host where nothing is loaded", async () => {
     await head('<link rel="canonical" href="https://site.example.com/">');
@@ -207,7 +245,14 @@ describe("a page", () => {
   test("stays within its budget, lazy images aside", async () => {
     await Bun.write(join(root, "static/big.jpg"), new Uint8Array(PAGE_BUDGET));
     await addToPage('<img src="/big.jpg" alt="" loading="lazy">');
+    // The browser fetches these when a visitor plays them, or not at all.
+    await addToPage('<video preload="none" src="/big.jpg"></video><audio controls><source src="/big.jpg"></audio>');
+    await write("src/index.html", (await read("src/index.html")).replace("</head>", '<link rel="alternate" href="/big.jpg"></head>'));
     await buildStaticSite(root);
+    const page = await read("src/index.html");
+    await addToPage('<video autoplay muted><source src="/big.jpg"></video>');
+    await expect(buildStaticSite(root)).rejects.toThrow(`the budget is ${PAGE_BUDGET}`);
+    await write("src/index.html", page);
     await addToPage('<img src="/big.jpg" alt="">');
     await expect(buildStaticSite(root)).rejects.toThrow(`the budget is ${PAGE_BUDGET}`);
   });

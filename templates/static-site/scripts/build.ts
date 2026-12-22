@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
-import { checkPage, foreignInCss } from "./rules.ts";
+import { checkPage, foreignInCss, foreignInScript } from "./rules.ts";
 
 const DEFAULT_DIR = "dist";
 /** The platform serves everything below this path as immutable. */
@@ -129,13 +129,15 @@ export async function buildStaticSite(root: string): Promise<BuildResult> {
   const missing: string[] = [];
   const problems: string[] = [];
   for (const [path, file] of output) {
-    if (path.endsWith(".css")) problems.push(...foreignInCss(await file.text()).map((problem) => `${path}: ${problem}`));
+    const check = /\.css$/i.test(path) ? foreignInCss : /\.m?js$/i.test(path) ? foreignInScript : undefined;
+    if (check !== undefined) problems.push(...check(await file.text()).map((problem) => `${path}: ${problem}`));
   }
-  for (const page of pages) {
+  for (const page of [...output.keys()].filter((path) => /\.html?$/i.test(path))) {
     const checked = checkPage(page, await output.get(page)!.text(), output);
     missing.push(...checked.missing);
     problems.push(...checked.problems);
-    output.set(page, new Blob([checked.html]));
+    // Files of static/ stay as they are.
+    if (pages.includes(page)) output.set(page, new Blob([checked.html]));
   }
   if (missing.length > 0) throw new Error(`static-site build failed: a page loads files that are not in the output:\n${missing.join("\n")}`);
   if (problems.length > 0) throw new Error(`static-site build refused:\n${problems.join("\n")}`);

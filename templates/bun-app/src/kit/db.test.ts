@@ -282,7 +282,8 @@ describe.skipIf(!REAL)("a real Postgres, 17 or later", () => {
       }),
     );
     const ended = Promise.allSettled(hanging);
-    await Bun.sleep(100);
+    // The query waits for a connection, and that wait has the same limit.
+    await Bun.sleep(400);
     expect(await db.sql`select * from bun_app_limits`).toEqual([]);
     for (const result of await ended) expect(result).toMatchObject({ status: "rejected", reason: over });
     await db.sql`drop table bun_app_limits`;

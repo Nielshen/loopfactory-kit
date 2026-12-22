@@ -1,0 +1,4 @@
+{
+  "description": "The default owner's apps on a platform that scales to zero: one asleep, one waking, one switched off, and a static website without replicas; nothing is wrong.",
+  "base": "default"
+}

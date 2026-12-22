@@ -29,6 +29,7 @@ export const SCENARIOS = [
   "slow",
   "malformed",
   "expired",
+  "asleep",
 ] as const;
 
 export type ScenarioName = (typeof SCENARIOS)[number];

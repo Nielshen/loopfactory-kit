@@ -1,6 +1,6 @@
 {
   "protocol": "v1",
-  "revision": 1,
+  "revision": 2,
   "subjects": {
     "local": "lf.cap.<cap>.v1.<op>",
     "export": "lf.cap.<cap>.v1.<ns>.<app>.<op>",

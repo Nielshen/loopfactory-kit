@@ -42,6 +42,12 @@ import { loadScenario, answer } from "@loopfactory/console-protocol/scenarios";
   beside `v1`.
 - **`revision`** in `ops.v1.json` counts the additions within v1. It
   starts at 1; every additive change raises it by one.
+
+  | `revision` | Added |
+  |---|---|
+  | 1 | the first list of ops |
+  | 2 | `Environment.site`, a static website's release; the reason codes `asleep` and `waking` |
+
 - **The package version** follows semver on top: an addition is a minor
   release, a fix a patch. A major release of the package means a new wire
   major and ships with its codemod.
@@ -148,6 +154,30 @@ cluster's own message text never leaves the platform. `Version.digest` is
 always there; `commit` and `title` only when the image carries the
 annotations, so a tile can say it shows a digest only.
 
+**Apps that scale to zero.** The reason codes are an open list; these tell
+an app without replicas apart:
+
+| `reason` | `ready` | `health` | Meaning |
+|---|---|---|---|
+| `asleep` | `true` | `ok` | nobody asks for it; the next request wakes it |
+| `waking` | `false` | `unknown` | that request came, no replica is ready yet |
+| `stopped` | `false` | `off` | switched off; a request does not wake it |
+
+A failed start has the codes of any fault, with `health: "bad"`.
+
+**Static websites** are projects of kind `app` whose environments carry
+`site` (the release: commit, title, ref) in place of `version`, and no
+replicas: they are `ready` with no reason while they are served. `url` is
+their address. The deploy history has no entry for them, since
+`Deployment.version` names an image.
+
+**An older reader** meets nothing it refuses: `asleep` and `waking` are codes
+in an open list beside a `ready` and a `health` it knows, and `site` is a
+field it ignores. It shows a sleeping app as healthy and a website as a
+healthy app without a version. That is why neither is a new `Health` or
+`ProjectKind`: a reader matches on those, so a new value there is `v2`.
+`src/revision-1.test.ts` holds every scenario to it.
+
 ## The permission table
 
 `permissions.v1.json` holds one row per op and per console action:
@@ -195,6 +225,7 @@ annotations, so a tile can say it shows a digest only.
 | `slow` | `default`, every answer after 2 s |
 | `malformed` | replies that break the protocol |
 | `expired` | `default` after the session ended: every op that needs a session answers `unauthenticated` |
+| `asleep` | the default owner with four other projects: one asleep, one waking, one switched off, one static website; no alerts |
 
 ### Files
 

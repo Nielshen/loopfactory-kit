@@ -216,7 +216,7 @@ keyvalue = { buckets = ["sessions"] }
       { ...CTX, postgresUrlSecret: { name: "web-db" }, natsUrl: "nats://nats.nats:4222" },
     );
     expect(result.objects.map((o) => o.kind)).toEqual(["NetworkPolicy", "Service", "Ingress"]);
-    expect(result.warnings.map((w) => w.code)).toEqual(["outbound-not-enforced"]);
+    expect(result.warnings.map((w) => w.code)).toEqual(["outbound-not-enforced", "nats-resources-not-created"]);
     expect(result.env).toEqual([
       { name: "DATABASE_URL", valueFrom: { secretKeyRef: { name: "web-db", key: "url" } } },
       { name: "NATS_URL", value: "nats://nats.nats:4222" },
@@ -296,6 +296,90 @@ idle_seconds = 300
   });
 });
 
+const IMAGE = `registry.example.com/web@sha256:${"a".repeat(64)}`;
+
+function spec(objects: KubeObject[], kind: string): Record<string, unknown> {
+  const found = objects.find((o) => o.kind === kind);
+  if (!found) throw new Error(`no ${kind}`);
+  return found.spec;
+}
+
+describe("renderStandalone: with an image and a Gateway", () => {
+  const PUBLIC: AppManifestV1 = { schema: 1, network: { public: ["shop.example.com"] } };
+
+  test("the objects come in the order to apply them, the policy before the first pod", () => {
+    const { objects } = renderStandalone(PUBLIC, { ...CTX, image: IMAGE, gateway: { name: "public", namespace: "edge" } });
+    expect(objects.map((o) => o.kind)).toEqual(["NetworkPolicy", "Service", "Deployment", "HTTPRoute"]);
+    expect(renderStandalone({ schema: 1 }, { ...CTX, image: IMAGE }).objects.map((o) => o.kind)).toEqual(["NetworkPolicy", "Deployment"]);
+  });
+
+  test("an HTTPRoute takes at most 16 hosts; more make another route", () => {
+    const hosts = Array.from({ length: 17 }, (_, i) => `h${i}.example.com`);
+    const { objects } = renderStandalone({ schema: 1, network: { public: hosts } }, { ...CTX, gateway: { name: "public" } });
+    const routes = objects.filter((o) => o.kind === "HTTPRoute");
+    expect(routes.map((o) => o.metadata.name)).toEqual(["web", "web-2"]);
+    expect(routes.flatMap((o) => o.spec["hostnames"])).toEqual(hosts);
+    expect(routes[0]!.spec["parentRefs"]).toEqual([{ name: "public" }]);
+  });
+
+  test("an app that sleeps on the platform always runs, at least one replica", () => {
+    const replicas = (scaling: string) => {
+      const result = renderStandalone(manifest(`schema = 1\n[scaling]\n${scaling}\n`), { ...CTX, image: IMAGE });
+      return [spec(result.objects, "Deployment")["replicas"], result.warnings.map((w) => w.code)];
+    };
+    expect(replicas("scale_to_zero = true")).toEqual([1, ["scaling-not-rendered"]]);
+    expect(replicas("min_replicas = 3")).toEqual([3, ["scaling-not-rendered"]]);
+  });
+
+  test("an image without a digest is a warning", () => {
+    expect(renderStandalone({ schema: 1 }, { ...CTX, image: "web:1.2" }).warnings.map((w) => w.code)).toEqual(["image-not-pinned"]);
+    expect(renderStandalone({ schema: 1 }, { ...CTX, image: IMAGE }).warnings).toEqual([]);
+  });
+
+  test("without an image the files the variables name come back for the operator's own Deployment", () => {
+    const result = renderStandalone({ schema: 1, capabilities: { keyvalue: true } }, { ...CTX, natsSecret: { name: "web-nats" } });
+    expect(result.volumes?.map((v) => v.secret.secretName)).toEqual(["web-nats"]);
+    expect(result.volumeMounts).toEqual([{ name: "nats", mountPath: "/etc/app/nats", readOnly: true }]);
+    expect(result.env.find((e) => e.name === "NATS_CREDS")).toEqual({ name: "NATS_CREDS", value: "/etc/app/nats/creds" });
+  });
+});
+
+describe("renderStandalone: outside addresses", () => {
+  const egress = (m: AppManifestV1, ctx: Partial<StandaloneContext>) => policy(renderStandalone(m, { ...CTX, ...ctx }).objects).spec["egress"] as unknown[];
+
+  test("openOutbound opens the declared ports to public addresses only, never to private ones", () => {
+    const m: AppManifestV1 = { schema: 1, network: { outbound: ["a.example.com", "b.example.com", "smtp.example.net:587"] } };
+    const [, open, ...rest] = egress(m, { openOutbound: true }) as { to: { ipBlock: { cidr: string; except: string[] } }[]; ports: unknown[] }[];
+    expect(rest).toEqual([]);
+    expect(open?.ports).toEqual([
+      { protocol: "TCP", port: 443 },
+      { protocol: "TCP", port: 587 },
+    ]);
+    expect(open?.to.map((t) => t.ipBlock.cidr)).toEqual(["0.0.0.0/0", "::/0"]);
+    for (const range of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]) expect(open?.to[0]?.ipBlock.except).toContain(range);
+    expect(egress({ schema: 1 }, { openOutbound: true })).toEqual([DNS]);
+  });
+
+  test("allowEgress opens one address and port, whatever app.toml says", () => {
+    expect(egress({ schema: 1 }, { allowEgress: [{ cidr: "2001:db8::/48", port: 5432 }] })).toEqual([
+      DNS,
+      { to: [{ ipBlock: { cidr: "2001:db8::/48" } }], ports: [{ protocol: "TCP", port: 5432 }] },
+    ]);
+  });
+
+  test("a wired S3 or OIDC that the policy keeps closed is a warning, not a surprise", () => {
+    const m: AppManifestV1 = { schema: 1, capabilities: { blobstore: true } };
+    const ctx = { ...CTX, s3Secret: { name: "web-s3" }, oidcSecret: { name: "web-oidc" } };
+    const codes = (more: Partial<StandaloneContext>) => renderStandalone(m, { ...ctx, ...more }).warnings.map((w) => [w.code, w.path]);
+    expect(codes({})).toEqual([
+      ["egress-closed", "capabilities.blobstore"],
+      ["egress-closed", "oidcSecret"],
+    ]);
+    expect(codes({ openOutbound: true })).toEqual([]);
+    expect(codes({ allowEgress: [{ cidr: "203.0.113.7/32", port: 443 }] })).toEqual([]);
+  });
+});
+
 describe("renderStandalone: invalid context", () => {
   test.each([
     [{ namespace: "Shop" }, "invalid namespace"],
@@ -325,6 +409,18 @@ describe("renderStandalone: invalid context", () => {
     [{ postgresUrlSecret: { name: "web-db", key: "a/b" } }, "invalid postgresUrlSecret.key"],
     [{ natsUrl: "not a url" }, "invalid natsUrl"],
     [{ natsUrl: "http://nats.nats:4222" }, "nats:// or tls://"],
+    [{ natsUrl: "nats://nats.nats:4222", natsSecret: { name: "web-nats" } }, "choose one"],
+    [{ image: "Web" }, "invalid image"],
+    [{ image: "web@sha256:abc" }, "invalid image"],
+    [{ image: "web\nx" }, "invalid image"],
+    [{ healthPort: 0 }, "invalid healthPort"],
+    [{ gateway: { name: "a", namespace: "B" } }, "invalid gateway.namespace"],
+    [{ gateway: { name: "a" }, ingressClassName: "nginx" }, "choose one"],
+    [{ s3Secret: { name: "S3" } }, "invalid s3Secret.name"],
+    [{ postgresUrlSecret: { name: "web-db", caKey: "a/b" } }, "invalid postgresUrlSecret.caKey"],
+    [{ env: { "A-B": "x" } }, "invalid env"],
+    [{ allowEgress: [{ cidr: "10.0.0.0", port: 1 }] }, "invalid allowEgress"],
+    [{ allowEgress: [{ cidr: "::/129", port: 1 }] }, "invalid allowEgress"],
   ] as [Record<string, unknown>, string][])("%j", (patch, message) => {
     expect(() => renderStandalone({ schema: 1 }, { ...CTX, ...patch } as StandaloneContext)).toThrow(message);
   });

@@ -1,0 +1,232 @@
+import { outboundHost } from "./parse.ts";
+import type {
+  AppManifestV1,
+  EgressRule,
+  SecretRef,
+  StandaloneContext,
+  StandaloneEnvVar,
+  StandaloneVolume,
+  StandaloneVolumeMount,
+  StandaloneWarning,
+} from "./types.ts";
+
+const POSTGRES_PORT = 5432;
+const NATS_PORT = 4222;
+const HTTPS_PORT = 443;
+/** Where the Secrets' files are mounted: whole directories, so a renewed Secret reaches the file. */
+const POSTGRES_CA_DIR = "/etc/app/postgres";
+export const NATS_DIR = "/etc/app/nats";
+/** Readable by the pod's group (`fsGroup`) alone. */
+const SECRET_MODE = 0o440;
+
+/** The keys the Secrets hold. `postgresUrlSecret` may name others. */
+export const STANDALONE_SECRET_KEYS = {
+  postgres: { url: "url", ca: "ca.crt" },
+  nats: { url: "url", ca: "ca.crt", creds: "creds" },
+  s3: { endpoint: "endpoint", region: "region", bucket: "bucket", accessKeyId: "access-key-id", secretAccessKey: "secret-access-key" },
+  oidc: { issuer: "issuer", clientId: "client-id", clientSecret: "client-secret" },
+} as const;
+
+/** What the app's container gets, what its pod may reach, and what stays open. */
+export interface Wiring {
+  env: StandaloneEnvVar[];
+  volumes: StandaloneVolume[];
+  volumeMounts: StandaloneVolumeMount[];
+  egress: Record<string, unknown>[];
+  warnings: StandaloneWarning[];
+}
+
+/** The app's outside: `outbound`, Postgres, S3, OIDC, NATS and the context's own additions. */
+export function wire(manifest: AppManifestV1, ctx: StandaloneContext): Wiring {
+  const wiring: Wiring = { env: [], volumes: [], volumeMounts: [], egress: [clusterDns()], warnings: [] };
+  const publicPorts = new Set<number>();
+  wireOutbound(manifest, ctx, wiring, publicPorts);
+  if (manifest.capabilities?.postgres) wirePostgres(ctx, wiring);
+  if (manifest.capabilities?.blobstore) wireS3(ctx, wiring, publicPorts);
+  if (ctx.oidcSecret) wireOidc(ctx, ctx.oidcSecret, wiring, publicPorts);
+  wireNats(manifest, ctx, wiring);
+  if (ctx.openOutbound && publicPorts.size > 0) wiring.egress.push(toPublic([...publicPorts].sort((a, b) => a - b)));
+  for (const rule of ctx.allowEgress ?? []) wiring.egress.push(toAddress(rule));
+  for (const [name, value] of Object.entries(ctx.env ?? {})) {
+    if (wiring.env.some((entry) => entry.name === name)) throw new Error(`invalid env ${name}: the renderer sets it already`);
+    wiring.env.push({ name, value });
+  }
+  return wiring;
+}
+
+function wireOutbound(manifest: AppManifestV1, ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>): void {
+  (manifest.network?.outbound ?? []).forEach((entry, i) => {
+    const { port } = outboundHost(entry);
+    publicPorts.add(port);
+    wiring.warnings.push({
+      code: "outbound-not-enforced",
+      path: `network.outbound[${i}]`,
+      message: ctx.openOutbound
+        ? `a plain NetworkPolicy cannot name hosts: for ${entry}, port ${port} is open to every public address; a CNI that filters by name can narrow it`
+        : `${entry} stays closed: a plain NetworkPolicy cannot name hosts; open it with a policy of your own, a CNI that filters by name, or openOutbound (--open-outbound), which opens port ${port} to every public address`,
+    });
+  });
+}
+
+function wirePostgres(ctx: StandaloneContext, wiring: Wiring): void {
+  const secret = ctx.postgresUrlSecret;
+  if (!secret) {
+    wiring.warnings.push({
+      code: "postgres-unwired",
+      path: "capabilities.postgres",
+      message: "no postgresUrlSecret given: DATABASE_URL is not set and Postgres stays closed",
+    });
+    return;
+  }
+  wiring.env.push(fromSecret("DATABASE_URL", secret, secret.key ?? STANDALONE_SECRET_KEYS.postgres.url));
+  if (secret.caKey !== undefined) {
+    const file = `${POSTGRES_CA_DIR}/ca.crt`;
+    // libpq and its kin read the first; Bun and Node trust the second beside the public CAs.
+    wiring.env.push({ name: "PGSSLROOTCERT", value: file }, { name: "NODE_EXTRA_CA_CERTS", value: file });
+    mount(wiring, "postgres-ca", POSTGRES_CA_DIR, secret, [{ key: secret.caKey, path: "ca.crt" }]);
+  }
+  wiring.egress.push(inCluster(POSTGRES_PORT));
+}
+
+function wireS3(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>): void {
+  const secret = ctx.s3Secret;
+  if (!secret) {
+    wiring.warnings.push({
+      code: "blobstore-unsupported",
+      path: "capabilities.blobstore",
+      message: "no s3Secret given: the standalone target makes no blob store, and the FILES_S3_* variables are not set",
+    });
+    return;
+  }
+  const keys = STANDALONE_SECRET_KEYS.s3;
+  wiring.env.push(
+    // Absent for AWS.
+    fromSecret("FILES_S3_ENDPOINT", secret, keys.endpoint, true),
+    fromSecret("FILES_S3_REGION", secret, keys.region),
+    fromSecret("FILES_S3_BUCKET", secret, keys.bucket),
+    fromSecret("FILES_S3_ACCESS_KEY_ID", secret, keys.accessKeyId),
+    fromSecret("FILES_S3_SECRET_ACCESS_KEY", secret, keys.secretAccessKey),
+  );
+  openHttps(ctx, wiring, publicPorts, "capabilities.blobstore", "the S3 store");
+}
+
+function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, publicPorts: Set<number>): void {
+  const keys = STANDALONE_SECRET_KEYS.oidc;
+  wiring.env.push(
+    fromSecret("OIDC_ISSUER", secret, keys.issuer),
+    fromSecret("OIDC_CLIENT_ID", secret, keys.clientId),
+    // Absent for a public client.
+    fromSecret("OIDC_CLIENT_SECRET", secret, keys.clientSecret, true),
+  );
+  openHttps(ctx, wiring, publicPorts, "oidcSecret", "the OIDC issuer");
+}
+
+/** Its address stands in a Secret, so the policy cannot open it by itself. */
+function openHttps(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>, path: string, what: string): void {
+  publicPorts.add(HTTPS_PORT);
+  if (ctx.openOutbound || ctx.allowEgress?.length) return;
+  wiring.warnings.push({
+    code: "egress-closed",
+    path,
+    message: `the app is wired to ${what}, but the NetworkPolicy keeps it closed: open its address with allowEgress (--allow-egress), or port 443 to every public address with openOutbound (--open-outbound)`,
+  });
+}
+
+function wireNats(manifest: AppManifestV1, ctx: StandaloneContext, wiring: Wiring): void {
+  const { keyvalue, messaging } = manifest.capabilities ?? {};
+  const calls = manifest.call ?? [];
+  const path = keyvalue ? "capabilities.keyvalue" : messaging ? "capabilities.messaging" : calls.length ? "call" : undefined;
+  if (path === undefined) return;
+  if (ctx.natsSecret) {
+    const keys = STANDALONE_SECRET_KEYS.nats;
+    wiring.env.push(
+      fromSecret("NATS_URL", ctx.natsSecret, keys.url),
+      { name: "NATS_CA", value: `${NATS_DIR}/${keys.ca}` },
+      { name: "NATS_CREDS", value: `${NATS_DIR}/${keys.creds}` },
+      { name: "NATS_INBOX_PREFIX", value: `_INBOX_${ctx.appName}` },
+    );
+    mount(wiring, "nats", NATS_DIR, ctx.natsSecret, [keys.ca, keys.creds].map((key) => ({ key, path: key })));
+    wiring.egress.push(inCluster(natsPort(ctx)));
+  } else if (ctx.natsUrl) {
+    wiring.env.push({ name: "NATS_URL", value: ctx.natsUrl });
+    wiring.egress.push(inCluster(natsPort(ctx)));
+  } else {
+    wiring.warnings.push({
+      code: "nats-unwired",
+      path,
+      message: "no natsUrl or natsSecret given: NATS_URL is not set and NATS stays closed",
+    });
+    return;
+  }
+  if (keyvalue) notCreated(wiring, "keyvalue", "key-value buckets", keyvalue === true ? [] : keyvalue.buckets);
+  if (messaging) notCreated(wiring, "messaging", "JetStream streams, each <stream> on the subjects <stream>.>, and their consumers", messaging === true ? [] : messaging.streams);
+  calls.forEach(({ app, subject }, i) => {
+    wiring.warnings.push({
+      code: "call-needs-app",
+      path: `call[${i}]`,
+      message: `calls get an answer only if ${app} runs too and answers ${subject} in the same NATS account`,
+    });
+  });
+}
+
+/** The NATS pods' port, which the policy opens. */
+export function natsPort(ctx: StandaloneContext): number {
+  return ctx.natsPort ?? Number((ctx.natsUrl && new URL(ctx.natsUrl).port) || NATS_PORT);
+}
+
+function notCreated(wiring: Wiring, capability: string, what: string, names: readonly string[]): void {
+  wiring.warnings.push({
+    code: "nats-resources-not-created",
+    path: `capabilities.${capability}`,
+    message: `create the app's ${what} on your NATS server before the first start${names.length ? `: ${names.join(", ")}` : ""}`,
+  });
+}
+
+function fromSecret(name: string, secret: SecretRef, key: string, optional = false): StandaloneEnvVar {
+  return { name, valueFrom: { secretKeyRef: { name: secret.name, key, ...(optional ? { optional: true as const } : {}) } } };
+}
+
+function mount(wiring: Wiring, name: string, mountPath: string, secret: SecretRef, items: { key: string; path: string }[]): void {
+  wiring.volumes.push({ name, secret: { secretName: secret.name, defaultMode: SECRET_MODE, items } });
+  wiring.volumeMounts.push({ name, mountPath, readOnly: true });
+}
+
+function clusterDns(): Record<string, unknown> {
+  return {
+    to: [
+      {
+        namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "kube-system" } },
+        podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+      },
+    ],
+    ports: [
+      { protocol: "UDP", port: 53 },
+      { protocol: "TCP", port: 53 },
+    ],
+  };
+}
+
+/** Pods in any namespace of the cluster on one TCP port; no outside address. */
+function inCluster(port: number): Record<string, unknown> {
+  return { to: [{ namespaceSelector: {} }], ports: [{ protocol: "TCP", port }] };
+}
+
+function toAddress({ cidr, port }: EgressRule): Record<string, unknown> {
+  return { to: [{ ipBlock: { cidr } }], ports: [{ protocol: "TCP", port }] };
+}
+
+/** Every address but the private, shared, loopback and link-local ones. */
+function toPublic(ports: readonly number[]): Record<string, unknown> {
+  return {
+    to: [
+      {
+        ipBlock: {
+          cidr: "0.0.0.0/0",
+          except: ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"],
+        },
+      },
+      { ipBlock: { cidr: "::/0", except: ["::1/128", "fc00::/7", "fe80::/10"] } },
+    ],
+    ports: ports.map((port) => ({ protocol: "TCP", port })),
+  };
+}

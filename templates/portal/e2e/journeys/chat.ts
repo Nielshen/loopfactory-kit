@@ -13,7 +13,7 @@ export const said = (page: Page, channel: string, text: string): Locator =>
   log(page, channel).getByRole('listitem').filter({ has: page.getByText(text, { exact: true }) });
 
 /**
- * Sends `text` from the channel's composer and waits until the component
+ * Sends `text` from the channel's composer and waits until the server
  * has it: the row leaves "wird gesendet".
  */
 export async function send(page: Page, channel: string, text: string): Promise<void> {

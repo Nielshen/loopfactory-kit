@@ -1,16 +1,16 @@
 /**
- * The size budgets: measures the release component and the built
+ * The size budgets: measures the release server and the built
  * frontend, prints each size with its change against the committed
  * baseline (`scripts/size.json`), and exits 1 when one is over its hard
  * limit. A size over its target alone is reported, not failed.
  * `test/smoke.sh` runs it after the release build; in CI the table also
  * goes to the job summary.
  *
- *   bun scripts/size.ts [--component <wasm>] [--dist <dir>] [--baseline <json>] [--update]
+ *   bun scripts/size.ts [--server <file>] [--dist <dir>] [--baseline <json>] [--update]
  *
  * `--update` writes the measured sizes as the new baseline; commit it with
  * the change that moved them. Compressed sizes are those of the `.gz`
- * files `web/scripts/compress.ts` wrote, which is what the component
+ * files `web/scripts/compress.ts` wrote, which is what the server
  * serves, or of a fresh gzip where there is none.
  */
 
@@ -21,7 +21,7 @@ import { constants, gzipSync } from 'node:zlib';
 const KB = 1000;
 const MiB = 1024 * 1024;
 
-export type Key = 'component' | 'initialJs' | 'largestChunk' | 'css' | 'fonts';
+export type Key = 'server' | 'initialJs' | 'largestChunk' | 'css' | 'fonts';
 export type Sizes = Record<Key, number>;
 
 export interface Budget {
@@ -39,7 +39,7 @@ export interface Budget {
  * enforced where they are served, not here.
  */
 export const BUDGETS: readonly Budget[] = [
-  { key: 'component', label: 'component, release', hard: 4 * MiB, target: 1.5 * MiB },
+  { key: 'server', label: 'server, release', hard: 8 * MiB, target: 6 * MiB },
   { key: 'initialJs', label: 'initial JavaScript, gzip', hard: 250 * KB, target: 150 * KB },
   { key: 'largestChunk', label: 'largest lazy chunk, gzip', hard: 60 * KB },
   { key: 'css', label: 'CSS, gzip', hard: 30 * KB },
@@ -62,7 +62,7 @@ function files(dir: string): string[] {
   return out.sort();
 }
 
-/** What the component serves a gzip client: the stored `.gz`, else a fresh gzip. */
+/** What the server serves a gzip client: the stored `.gz`, else a fresh gzip. */
 function gzipSize(dist: string, path: string): number {
   const stored = join(dist, `${path}.gz`);
   if (existsSync(stored)) return statSync(stored).size;
@@ -85,8 +85,8 @@ export function initialScripts(html: string): string[] {
   return [...paths].map((p) => p.replace(/^\.?\//, '').split(/[?#]/)[0] ?? p).sort();
 }
 
-export function measure(component: string, dist: string): Sizes {
-  if (!existsSync(component)) throw new Error(`${component} is missing: build the component first (wash build)`);
+export function measure(server: string, dist: string): Sizes {
+  if (!existsSync(server)) throw new Error(`${server} is missing: build the server first (cargo build --release)`);
   if (!existsSync(join(dist, 'index.html'))) throw new Error(`${dist}/index.html is missing: run bun run --cwd web build`);
   const all = files(dist).filter((p) => !p.endsWith('.gz'));
   const initial = new Set(initialScripts(readFileSync(join(dist, 'index.html'), 'utf8')));
@@ -96,7 +96,7 @@ export function measure(component: string, dist: string): Sizes {
   const sum = (paths: string[], size: (p: string) => number): number => paths.reduce((n, p) => n + size(p), 0);
   const lazy = all.filter((p) => SCRIPT.test(p) && !initial.has(p)).map((p) => gzipSize(dist, p));
   return {
-    component: statSync(component).size,
+    server: statSync(server).size,
     initialJs: sum([...initial], (p) => gzipSize(dist, p)),
     largestChunk: Math.max(0, ...lazy),
     css: sum(all.filter((p) => p.endsWith('.css')), (p) => gzipSize(dist, p)),
@@ -178,12 +178,12 @@ export function main(
   write: (line: string) => void = console.log,
   env: Record<string, string | undefined> = process.env,
 ): number {
-  const component = option(args, '--component') ?? join(root, 'target/wasm32-wasip2/release/portal.wasm');
+  const server = option(args, '--server') ?? join(root, 'target/release/portal');
   const dist = option(args, '--dist') ?? join(root, 'web/dist');
   const baselinePath = option(args, '--baseline') ?? join(root, 'scripts/size.json');
   let sizes: Sizes;
   try {
-    sizes = measure(component, dist);
+    sizes = measure(server, dist);
   } catch (error) {
     write(`size: ${(error as Error).message}`);
     return 1;

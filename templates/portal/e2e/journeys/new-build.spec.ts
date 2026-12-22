@@ -1,7 +1,7 @@
 import { expect, signIn, test, width } from '../fixtures.ts';
 
 /**
- * Plan 6.3: a deploy of a new build while a tab is open. The component's
+ * Plan 6.3: a deploy of a new build while a tab is open. The server's
  * answers start to carry another `Lf-Build`; the tab offers "Neue Version ·
  * Neu laden" and reloads only when asked, so a draft is not lost; the
  * reload runs the new build.

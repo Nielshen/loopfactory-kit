@@ -36,7 +36,7 @@ test('AC-7: Offen shows what is with me and why; âœ“ and Ignorieren work with RÃ
   await press(undo(page));
   await expectTitles(page, MINE);
 
-  // Settled on the component, not only on the screen: a reload shows the same.
+  // Settled on the server, not only on the screen: a reload shows the same.
   await page.reload();
   await expectTitles(page, MINE);
 

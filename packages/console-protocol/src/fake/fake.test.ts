@@ -2,7 +2,7 @@
  * The fake capabilities against a stub NATS server in this process (just
  * enough routing for one client and one responder), so the tests need no
  * nats-server. The portal's smoke test runs the fake against a real one
- * and the component under `wash dev`.
+ * and the app on a local NATS server.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';

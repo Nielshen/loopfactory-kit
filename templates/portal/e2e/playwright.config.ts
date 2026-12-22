@@ -4,9 +4,9 @@ import { matrix, WIDTHS } from './harness.ts';
 /**
  * The console's browser journeys, one spec per acceptance criterion of the
  * console plan (section 8) and per extra journey of its section 6.3,
- * against the component under `wash dev` with the fake capabilities. Run
- * them through `bun run verify` (level 6), which starts nats-server and
- * `wash dev` first; `platform.setup.ts` starts the fake capabilities and
+ * against the release server with the fake capabilities. Run them
+ * through `bun run verify` (level 6), which starts nats-server and the
+ * server first; `platform.setup.ts` starts the fake capabilities and
  * their login page. APP_URL points elsewhere; CHROMIUM_PATH names a pinned
  * Chromium headless shell, as CI installs it.
  *

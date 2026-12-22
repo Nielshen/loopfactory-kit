@@ -37,7 +37,7 @@ test('AC-11: messages and thread replies in a project channel and #plattform; an
   await expect(said(page, 'plattform', tapped)).toContainText('↪ Antwort an Mara Lindqvist');
   await expect(said(page, 'plattform', seen)).toContainText('1 Antwort');
 
-  // A send whose answers are lost: the component stores it, the browser
+  // A send whose answers are lost: the server stores it, the browser
   // never hears back, on the client's own retries too; and the line is
   // down for the channel's reads, or the reload after the failed send
   // would show the stored message before the retry. The reads come back
@@ -73,14 +73,14 @@ test('AC-11: messages and thread replies in a project channel and #plattform; an
   expect(statuses.slice(1).every((status) => status === 200), JSON.stringify(statuses)).toBe(true);
   expect(statuses.length).toBeGreaterThan(1);
   await page.unroute(messages);
-  // What the component kept: the message once.
+  // What the server kept: the message once.
   await page.reload();
   await expect(said(page, 'plattform', once)).toHaveCount(1);
   await guard.axe('#plattform after the retry');
 });
 
-test('AC-11: deploys show as lines and alerts as cards that link to Monitoring (the demo fixture: the component posts no cards yet)', async ({ page, guard }) => {
-  // The component stores text only; deploy and alert cards come with the
+test('AC-11: deploys show as lines and alerts as cards that link to Monitoring (the demo fixture: the server posts no cards yet)', async ({ page, guard }) => {
+  // The server stores text only; deploy and alert cards come with the
   // platform's events (M2). Until then their rendering is held to the
   // demo fixture, answered in the browser for #shop.
   const demo = (await Bun.file(join(import.meta.dir, '..', '..', 'fixtures', 'api', 'v1', 'demo', 'chat.messages.json')).json()) as {

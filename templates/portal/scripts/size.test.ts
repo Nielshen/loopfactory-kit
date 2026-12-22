@@ -17,14 +17,14 @@ function noise(bytes: number): Uint8Array {
 }
 
 interface Fixture {
-  component?: number;
+  server?: number;
   initialJs?: number;
   lazyJs?: number;
   css?: number;
   fonts?: number;
 }
 
-/** A template root with a component and a dist of the given (incompressible) sizes. */
+/** A template root with a server and a dist of the given (incompressible) sizes. */
 function root(sizes: Fixture = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'portal-size-'));
   dirs.push(dir);
@@ -32,7 +32,7 @@ function root(sizes: Fixture = {}): string {
     mkdirSync(join(dir, path, '..'), { recursive: true });
     writeFileSync(join(dir, path), body);
   };
-  put('target/wasm32-wasip2/release/portal.wasm', noise(sizes.component ?? 1000));
+  put('target/release/portal', noise(sizes.server ?? 1000));
   put(
     'web/dist/index.html',
     `<!doctype html><script src="/theme.js"></script><script type="module" crossorigin src="/assets/index-a1.js"></script>` +
@@ -62,11 +62,11 @@ test('index.html names the initial scripts: script src and modulepreload, in any
 });
 
 test('measure splits initial and lazy scripts and uses the stored gzip', () => {
-  const dir = root({ initialJs: 2000, lazyJs: 3000, css: 700, fonts: 900, component: 1234 });
+  const dir = root({ initialJs: 2000, lazyJs: 3000, css: 700, fonts: 900, server: 1234 });
   const dist = join(dir, 'web/dist');
   writeFileSync(join(dist, 'assets/index-c3.css.gz'), new Uint8Array(42));
-  const sizes = measure(join(dir, 'target/wasm32-wasip2/release/portal.wasm'), dist);
-  expect(sizes.component).toBe(1234);
+  const sizes = measure(join(dir, 'target/release/portal'), dist);
+  expect(sizes.server).toBe(1234);
   expect(sizes.css).toBe(42);
   expect(sizes.fonts).toBe(900);
   // Random bytes grow a little under gzip; the scripts `index.html` loads count, the lazy one does not.
@@ -77,22 +77,22 @@ test('measure splits initial and lazy scripts and uses the stored gzip', () => {
 });
 
 test('within the budgets it passes and prints each size with its change', () => {
-  const dir = root({ component: 2000 });
+  const dir = root({ server: 2000 });
   mkdirSync(join(dir, 'scripts'));
-  writeFileSync(join(dir, 'scripts/size.json'), JSON.stringify({ component: 1500 }));
+  writeFileSync(join(dir, 'scripts/size.json'), JSON.stringify({ server: 1500 }));
   const { code, out } = run(dir);
   expect(code).toBe(0);
-  expect(out).toContain('component, release');
+  expect(out).toContain('server, release');
   expect(out).toContain('2,000 B');
   expect(out).toContain('+500 B (+33.3 %)');
-  writeFileSync(join(dir, 'scripts/size.json'), JSON.stringify({ component: 2500 }));
+  writeFileSync(join(dir, 'scripts/size.json'), JSON.stringify({ server: 2500 }));
   expect(run(dir).out).toContain('−500 B (−20.0 %)');
   expect(out).toContain('new');
   expect(out).not.toContain('OVER');
 });
 
 test.each([
-  ['component', { component: 4 * 1024 * 1024 + 1 }, 'component, release'],
+  ['server', { server: 8 * 1024 * 1024 + 1 }, 'server, release'],
   ['initial JavaScript', { initialJs: 250_000 }, 'initial JavaScript, gzip'],
   ['a lazy chunk', { lazyJs: 60_000 }, 'largest lazy chunk, gzip'],
   ['CSS', { css: 30_000 }, 'CSS, gzip'],
@@ -105,16 +105,16 @@ test.each([
 });
 
 test('over a target alone is reported, not failed', () => {
-  const sizes: Sizes = { component: 2 * 1024 * 1024, initialJs: 160_000, largestChunk: 0, css: 0, fonts: 0 };
+  const sizes: Sizes = { server: 7 * 1024 * 1024, initialJs: 160_000, largestChunk: 0, css: 0, fonts: 0 };
   const { over, text, markdown } = report(sizes);
   expect(over).toEqual([]);
   expect(text.match(/over target/g)?.length).toBe(2);
-  expect(markdown).toContain('| component, release | 2,097,152 B (2.00 MiB) | new | 1.50 MiB | 4.00 MiB | over target |');
+  expect(markdown).toContain('| server, release | 7,340,032 B (7.00 MiB) | new | 6.00 MiB | 8.00 MiB | over target |');
 });
 
 test('the hard limits are those of the plan', () => {
   expect(Object.fromEntries(BUDGETS.map((b) => [b.key, [b.hard, b.target]]))).toEqual({
-    component: [4 * 1024 * 1024, 1.5 * 1024 * 1024],
+    server: [8 * 1024 * 1024, 6 * 1024 * 1024],
     initialJs: [250_000, 150_000],
     largestChunk: [60_000, undefined],
     css: [30_000, undefined],
@@ -122,23 +122,23 @@ test('the hard limits are those of the plan', () => {
   });
 });
 
-test('a missing component or frontend fails with what to build', () => {
+test('a missing server or frontend fails with what to build', () => {
   const dir = root();
   rmSync(join(dir, 'target'), { recursive: true });
-  expect(run(dir)).toEqual({ code: 1, out: expect.stringContaining('build the component first') });
+  expect(run(dir)).toEqual({ code: 1, out: expect.stringContaining('build the server first') });
   const other = root();
   rmSync(join(other, 'web/dist/index.html'));
   expect(run(other)).toEqual({ code: 1, out: expect.stringContaining('bun run --cwd web build') });
 });
 
 test('--update writes the measured sizes as the baseline, and the summary gets the table', () => {
-  const dir = root({ component: 3000 });
+  const dir = root({ server: 3000 });
   mkdirSync(join(dir, 'scripts'));
   const summary = join(dir, 'summary.md');
   const lines: string[] = [];
   expect(main(['--update'], dir, (l) => lines.push(l), { GITHUB_STEP_SUMMARY: summary })).toBe(0);
   const baseline = JSON.parse(readFileSync(join(dir, 'scripts/size.json'), 'utf8')) as Sizes;
-  expect(baseline.component).toBe(3000);
+  expect(baseline.server).toBe(3000);
   expect(readFileSync(summary, 'utf8')).toContain('### Size budgets');
   expect(run(dir).out).toContain('±0 B');
 });

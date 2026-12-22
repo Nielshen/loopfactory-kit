@@ -4,9 +4,9 @@
  *
  * | Level | What | Command |
  * |---|---|---|
- * | 1–4 | domain, contract, routes, seam and manifest: native Rust | `cargo nextest run --locked` |
+ * | 1–4 | domain, contract, routes, server, NATS and seam: native Rust | `cargo nextest run --locked` |
  * | 5 | the web's units, components and a11y | `bun run --cwd web test` |
- * | 6 | the component under `wash dev` with the fake capabilities: sign-in, session, projects, chat, faults; the browser journeys (e2e/) on the same stack; then validate, no fake in the build, size budgets, WIT snapshot | `test/smoke.sh --journeys` |
+ * | 6 | the release server on a local nats-server with the fake capabilities: health, sign-in, session, projects, chat, faults; the browser journeys (e2e/) on the same stack; then the stop on SIGTERM, no fake in the build, size budgets, the NATS tests on a real server | `test/smoke.sh --journeys` |
  *
  * The summary names each acceptance criterion a journey proves (`AC-7: …`)
  * with pass or fail, and every journey with its project, time and what the
@@ -14,8 +14,8 @@
  *
  *   bun run verify [--levels 1-4,5,6]
  *
- * Needs on PATH what each level needs: cargo-nextest; bun; wash,
- * nats-server, wasm-tools and openssl for level 6, and a Chromium
+ * Needs on PATH what each level needs: cargo-nextest; bun;
+ * nats-server, openssl and curl for level 6, and a Chromium
  * headless shell (CHROMIUM_PATH, or `bun x playwright install --only-shell
  * chromium` once). A missing tool fails its level, and the others still
  * run.
@@ -35,11 +35,11 @@ interface Level {
 }
 
 const LEVELS: readonly Level[] = [
-  { level: '1-4', name: 'native Rust: domain, contract, routes, seam', command: ['cargo', 'nextest', 'run', '--locked'], cwd: root },
+  { level: '1-4', name: 'native Rust: domain, contract, routes, server, NATS, seam', command: ['cargo', 'nextest', 'run', '--locked'], cwd: root },
   { level: '5', name: 'web units, components, a11y', command: ['bun', 'run', 'test'], cwd: join(root, 'web') },
   {
     level: '6',
-    name: 'the component under wash dev with the fake capabilities, and the browser journeys',
+    name: 'the release server with the fake capabilities, and the browser journeys',
     command: ['test/smoke.sh', '--journeys'],
     cwd: root,
   },

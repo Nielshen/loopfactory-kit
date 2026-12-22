@@ -63,8 +63,16 @@ function make<T, S = T>(read: Read, optional = false): Schema<T, S> {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
-const INT4 = 2_147_483_647;
+const TIME = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/;
+
+/** Undefined for a day such as 31 February, which `Date` would turn into 3 March. */
+function parseTime(text: string): Date | undefined {
+  const [, year, month, day] = TIME.exec(text) ?? [];
+  if (year === undefined || year === "0000") return undefined;
+  if (new Date(`${year}-${month}-${day}T00:00:00Z`).getUTCDate() !== Number(day)) return undefined;
+  return new Date(text);
+}
+const INT4 = { min: -2_147_483_648, max: 2_147_483_647 };
 
 /** Text without NUL, which Postgres cannot store; up to 1000 characters unless `max` says more. */
 const string = ({ min = 0, max = 1000, pattern }: { min?: number; max?: number; pattern?: RegExp } = {}) =>
@@ -73,7 +81,7 @@ const string = ({ min = 0, max = 1000, pattern }: { min?: number; max?: number; 
     if (mode === "output") return value;
     if (value.length < min) return fail(min === 1 ? "must not be empty" : `must have at least ${min} characters`);
     if (value.length > max) return fail(`must have at most ${max} characters`);
-    if (value.includes("\0") || (pattern && !pattern.test(value))) return fail("has a form that is not allowed");
+    if (value.includes("\0") || (pattern && value.search(pattern) === -1)) return fail("has a form that is not allowed");
     return value;
   });
 
@@ -88,7 +96,7 @@ const numeric = (whole: boolean, min: number, max: number) =>
   });
 
 /** A Postgres `integer`. */
-const int = ({ min = -INT4, max = INT4 }: { min?: number; max?: number } = {}) => numeric(true, min, max);
+const int = ({ min = INT4.min, max = INT4.max }: { min?: number; max?: number } = {}) => numeric(true, min, max);
 const number = ({ min = -Number.MAX_VALUE, max = Number.MAX_VALUE }: { min?: number; max?: number } = {}) => numeric(false, min, max);
 
 const boolean = () =>
@@ -108,15 +116,17 @@ const uuid = () =>
 /** A moment as ISO 8601 with its zone; always UTC afterwards. A handler may return a `Date`. */
 const dateTime = () =>
   make<string, string | Date>((value, _mode, fail) => {
-    const time = value instanceof Date ? value : typeof value === "string" && TIME.test(value) ? new Date(value) : undefined;
-    if (time === undefined || Number.isNaN(time.getTime()) || time.getTime() < 0 - 62_135_596_800_000) {
+    const time = value instanceof Date ? value : typeof value === "string" ? parseTime(value) : undefined;
+    if (time === undefined || Number.isNaN(time.getTime())) {
       return fail("must be a time such as 2026-01-31T12:00:00Z");
     }
     return time.toISOString();
   });
 
 const array = <T, S>(item: Schema<T, S>, { min = 0, max = 100 }: { min?: number; max?: number } = {}) =>
-  make<T[], readonly S[]>((value, mode, fail, field, issues) => {
+  make<T[], readonly S[]>((given, mode, fail, field, issues) => {
+    // `?tag=a` is a list of one, `?tag=a&tag=b` of two.
+    const value = mode === "query" && typeof given === "string" ? [given] : given;
     if (!Array.isArray(value)) return fail("must be a list");
     if (mode !== "output" && (value.length < min || value.length > max)) return fail(`must have ${min} to ${max} entries`);
     return value.map((entry, index) => item.read(entry, mode, `${field}[${index}]`, issues));

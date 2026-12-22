@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { ApiError, createClient } from "./client.ts";
+import { createClient } from "./client.ts";
 import { DatabaseUnavailable } from "./db.ts";
 import { createHandler, endpoints, HttpError } from "./endpoint.ts";
 import { OutboundError } from "./http.ts";
-import { s } from "./schema.ts";
+import { type AnySchema, type Issue, s } from "./schema.ts";
 
 const endpoint = endpoints<{ user: string }>();
 const fail = (error: () => unknown) =>
@@ -23,11 +23,14 @@ const routes = {
     async ({ body }) => body.name,
   ),
   "DELETE /things/:id": endpoint({ params: { id: s.int() } }, async () => {}),
+  "GET /things/latest": endpoint({ query: { tags: s.array(s.string(), { max: 2 }) }, output: s.array(s.string()) }, async ({ query }) => query.tags),
+  "POST /gone": fail(() => new DatabaseUnavailable("cut", { outcomeUnknown: true })),
+  "PUT /gone": fail(() => new DatabaseUnavailable("refused")),
   "GET /wrong": endpoint({ output: s.object({ id: s.uuid() }) }, async () => ({ id: "7" })),
   "GET /crash": fail(() => new Error("password=hunter2")),
   "GET /taken": fail(() => postgresError("23505")),
   "GET /syntax": fail(() => postgresError("42601")),
-  "GET /gone": fail(() => new DatabaseUnavailable("10.0.0.7 refused")),
+  "GET /gone": fail(() => new DatabaseUnavailable("10.0.0.7 refused", { cause: new Error("the reason below") })),
   "GET /partner": fail(() => new OutboundError("timeout", "api.example.com gave no answer")),
 };
 
@@ -51,7 +54,7 @@ test("only the fields of `output` leave the server", async () => {
   // @ts-expect-error: the client's types come from the server's `output`.
   void thing.password_hash;
   // @ts-expect-error: and a path parameter cannot be forgotten.
-  await expect(api("GET /things/:id", {})).rejects.toBeInstanceOf(ApiError);
+  await expect(api("GET /things/:id", {})).rejects.toThrow("`id` cannot be");
 });
 
 test("every answer carries the security headers and a request id", async () => {
@@ -130,6 +133,55 @@ test.each([
   // The log has the reason under the id of the answer, but no values of a row.
   if (status >= 500) expect(log).toContain(response.headers.get("x-request-id") ?? "(missing)");
   expect(log).not.toContain("a@example.com");
+});
+
+test("only a read says try again; a write says when nobody knows whether it happened", async () => {
+  const gone = async (method: string) => {
+    const response = await send("/gone", { method });
+    return [response.status, ((await response.json()) as { error: string }).error, response.headers.get("retry-after")];
+  };
+  expect(await gone("GET")).toEqual([503, "unavailable", "2"]);
+  expect(await gone("PUT")).toEqual([503, "unavailable", null]);
+  expect(await gone("POST")).toEqual([503, "outcome_unknown", null]);
+});
+
+test("the log holds the cause below an error", async () => {
+  logged.length = 0;
+  await send("/gone");
+  expect(JSON.stringify(logged)).toContain("the reason below");
+});
+
+test("a fixed path wins over a parameter, and a query may hold a list", async () => {
+  expect(await api("GET /things/latest", { query: { tags: ["a", "b,c"] } })).toEqual(["a", "b,c"]);
+  expect((await send("/things/latest?tags=a&tags=b&tags=c")).status).toBe(400);
+  expect((await send("/things/7?big=true&big=false")).status).toBe(400);
+});
+
+test("a request without a usable address is refused", async () => {
+  for (const url of ["", "/things/7", "http://"]) {
+    const response = await handler({ url, method: "GET", headers: new Headers() } as Request);
+    expect([response.status, await response.json()]).toEqual([400, { error: "bad_request" }]);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  }
+});
+
+test("the client sends no parameter that would change the path", async () => {
+  for (const id of ["..", ".", "", undefined]) {
+    const params = { id } as unknown as { id: number };
+    await expect(api("DELETE /things/:id", { params })).rejects.toThrow("DELETE /things/:id: `id`");
+  }
+});
+
+test("a time that does not exist is refused, a pattern has no memory", () => {
+  const read = (schema: AnySchema, value: unknown) => {
+    const issues: Issue[] = [];
+    schema.read(value, "input", "x", issues);
+    return issues.length === 0;
+  };
+  for (const time of ["2026-02-31T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-01T00:00:00+99:99", "0000-01-01T00:00:00Z"]) expect(read(s.dateTime(), time)).toBe(false);
+  for (const time of ["2028-02-29T23:59:59Z", "2026-01-01T00:00:00.123456+14:00"]) expect(read(s.dateTime(), time)).toBe(true);
+  const global = s.string({ pattern: /^a$/g });
+  expect([1, 2, 3].map(() => read(global, "a"))).toEqual([true, true, true]);
 });
 
 test("a path parameter without a schema stops the start", () => {

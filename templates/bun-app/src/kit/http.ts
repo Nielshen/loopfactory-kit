@@ -18,7 +18,7 @@ export class OutboundError extends Error {
   }
 }
 
-export interface HttpInit extends Omit<RequestInit, "redirect"> {
+export interface HttpInit extends Pick<RequestInit, "method" | "headers" | "body" | "signal"> {
   /** For the whole exchange, the body included; default 10 s. */
   readonly timeoutMs?: number;
   /** Of the body, decompressed; default 1 MiB. */
@@ -53,7 +53,9 @@ export function createHttp(outbound: readonly string[]): Http {
     }
   };
 
-  return async (target, { timeoutMs = DEFAULTS.timeoutMs, maxBytes = DEFAULTS.maxBytes, signal, ...init } = {}) => {
+  return async (target, { timeoutMs = DEFAULTS.timeoutMs, maxBytes = DEFAULTS.maxBytes, signal, method = "GET", headers, body } = {}) => {
+    // Field by field: Bun's `proxy`, `unix` and `tls` would lead past the host list.
+    const init = { method, ...(headers === undefined ? {} : { headers }), ...(body === undefined ? {} : { body }) };
     let url = new URL(target);
     const limit = AbortSignal.timeout(timeoutMs);
     const signals = signal ? AbortSignal.any([limit, signal]) : limit;
@@ -67,8 +69,7 @@ export function createHttp(outbound: readonly string[]): Http {
         }
         await response.body?.cancel();
         const next = new URL(location, url);
-        const method = (init.method ?? "GET").toUpperCase();
-        if (next.origin !== url.origin || (method !== "GET" && method !== "HEAD") || hops === MAX_REDIRECTS) {
+        if (next.origin !== url.origin || !/^(get|head)$/i.test(method) || hops === MAX_REDIRECTS) {
           throw new OutboundError("redirect", `${method} ${url.origin} answered with a redirect to ${next.origin}, which is not followed`);
         }
         url = next;

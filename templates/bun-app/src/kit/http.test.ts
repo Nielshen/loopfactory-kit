@@ -65,6 +65,11 @@ test("a request and its answer pass unchanged", async () => {
   expect(await response.json()).toEqual({ method: "POST", body: "hello" });
 });
 
+test("an option that would lead past the host list is left out", async () => {
+  const past = { proxy: `http://127.0.0.1:${other.port}`, unix: "/tmp/none.sock" } as object;
+  expect((await http(`${base}/echo`, past)).status).toBe(201);
+});
+
 test("redirects are followed on the same origin only", async () => {
   expect((await http(`${base}/here`)).status).toBe(201);
   for (const [path, init] of [["/away", {}], ["/loop", {}], ["/here", { method: "POST", body: "secret" }]] as const) {

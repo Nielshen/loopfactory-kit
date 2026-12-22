@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { connect } from "node:net";
 import { startTestApp, type TestApp } from "./test-app.ts";
 
 let app: TestApp;
@@ -51,3 +52,24 @@ test("input that does not fit is refused by field, and is only ever data", async
   expect((await app.api("POST /api/items", { body: { name } })).name).toBe(name);
   expect((await app.api("GET /api/items")).items[0]?.name).toBe(name);
 });
+
+test("a request with a broken Host gets our answer, not a page about errors", async () => {
+  for (const host of ["", "[::bad", "a b"]) {
+    const answer = await raw(`GET /api/items HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    expect(answer).toStartWith("HTTP/1.1 400");
+    expect(answer).not.toContain("<html");
+  }
+});
+
+/** One request as bytes, which `fetch` would refuse to send. */
+function raw(request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let answer = "";
+    const socket = connect(Number(new URL(app.url).port), "127.0.0.1", () => socket.write(request));
+    socket.on("data", (data) => {
+      answer += data;
+    });
+    socket.on("close", () => resolve(answer));
+    socket.on("error", reject);
+  });
+}

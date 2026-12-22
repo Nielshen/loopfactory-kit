@@ -100,16 +100,23 @@ export function createHandler<Context extends object>(
   context: (request: Request) => Context | Promise<Context>,
   log: (entry: Record<string, unknown>) => void = (entry) => console.error(JSON.stringify(entry)),
 ): (request: Request) => Promise<Response> {
-  const table = Object.entries(routes).map(([route, endpoint]) => compile(route, endpoint as Compiled<Context>["endpoint"]));
+  // A fixed part of a path before a parameter, whatever the order in the file.
+  const table = Object.entries(routes)
+    .map(([route, endpoint]) => compile(route, endpoint as Compiled<Context>["endpoint"]))
+    .toSorted((a, b) => (rank(a) < rank(b) ? -1 : 1));
 
   return async (request) => {
-    const { pathname, searchParams } = new URL(request.url);
     const head = request.method === "HEAD";
     const method = head ? "GET" : request.method;
     const id = crypto.randomUUID();
-    let route = "";
+    let route = "(none)";
     let response: Response;
     try {
+      // A broken Host leaves no absolute URL.
+      const url = URL.parse(request.url);
+      if (url === null) throw new HttpError(400, "bad_request");
+      const { pathname, searchParams } = url;
+      route = pathname;
       if (pathname === "/healthz" && method === "GET") {
         response = new Response("ok", { headers: { "content-type": "text/plain; charset=utf-8" } });
       } else {
@@ -126,8 +133,8 @@ export function createHandler<Context extends object>(
         response = await answer(match, path, searchParams, request, context);
       }
     } catch (error) {
-      const shown = toHttpError(error);
-      if (shown.status >= 500) log({ level: "error", request: id, route: route || pathname, ...describe(error) });
+      const shown = toHttpError(error, method === "GET");
+      if (shown.status >= 500) log({ level: "error", request: id, route, ...describe(error) });
       response = Response.json(
         {
           error: shown.code,
@@ -153,6 +160,8 @@ function compile<Context>(route: string, endpoint: Compiled<Context>["endpoint"]
   }
   return { route, method, segments: parts, endpoint };
 }
+
+const rank = ({ segments: parts }: { segments: readonly string[] }) => parts.map((part) => (part.startsWith(":") ? "1" : "0")).join("");
 
 /** The decoded parts of a path; none of them fits a path that is not valid. */
 function segments(pathname: string): string[] {
@@ -186,7 +195,7 @@ async function answer<Context extends object>(
   if (issues.length > 0) throw new HttpError(404, "not_found");
   // Who asks comes before what they ask for.
   const own = await context(request);
-  const query = s.object(spec.query ?? {}).read(Object.fromEntries(search), "query", "query", issues);
+  const query = s.object(spec.query ?? {}).read(repeated(search), "query", "query", issues);
   const body = spec.body === undefined ? {} : s.object(spec.body).read(await json(request, spec.maxBytes ?? MAX_BYTES), "input", "body", issues);
   if (issues.length > 0) throw new HttpError(400, "invalid_input", undefined, issues);
 
@@ -199,6 +208,10 @@ async function answer<Context extends object>(
   }
   return Response.json(output, { status: spec.status ?? 200 });
 }
+
+/** A name that comes more than once has a list, which only `s.array` accepts. */
+const repeated = (search: URLSearchParams) =>
+  Object.fromEntries([...new Set(search.keys())].map((name) => [name, search.getAll(name).length > 1 ? search.getAll(name) : search.get(name)]));
 
 async function json(request: Request, maxBytes: number): Promise<unknown> {
   // Only this type makes a browser ask first when the page is of another site.
@@ -221,20 +234,21 @@ async function json(request: Request, maxBytes: number): Promise<unknown> {
   }
 }
 
-/** What the caller may know. The rest goes to the log, under the same `x-request-id`. */
-function toHttpError(error: unknown): HttpError {
+/**
+ * What the caller may know. The rest goes to the log, under the same
+ * `x-request-id`. Only a read may simply be sent again: a write may have saved
+ * something before it failed.
+ */
+function toHttpError(error: unknown, read: boolean): HttpError {
   if (error instanceof HttpError) return error;
-  if (error instanceof DatabaseUnavailable) {
-    return new HttpError(503, "unavailable", undefined, undefined, { "retry-after": "2" });
-  }
+  const unavailable = new HttpError(503, "unavailable", undefined, undefined, read ? { "retry-after": "2" } : {});
+  if (error instanceof DatabaseUnavailable) return !read && error.outcomeUnknown ? new HttpError(503, "outcome_unknown") : unavailable;
   if (error instanceof OutboundError) return new HttpError(502, "upstream_failed");
   const state = sqlState(error);
   // Taken already, or still in use by (or pointing at) another row.
   if (state === "23505" || state === "23503") return new HttpError(409, "conflict");
   // Two transactions in each other's way: the same request may work now.
-  if (state === "40001" || state === "40P01") {
-    return new HttpError(503, "unavailable", undefined, undefined, { "retry-after": "1" });
-  }
+  if (state === "40001" || state === "40P01") return unavailable;
   return new HttpError(500, "internal");
 }
 
@@ -242,5 +256,10 @@ function toHttpError(error: unknown): HttpError {
 function describe(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) return { error: String(error) };
   const state = sqlState(error);
-  return { error: `${error.name}: ${error.message}`, ...(state === undefined ? {} : { sqlstate: state }), stack: error.stack };
+  return {
+    error: `${error.name}: ${error.message}`,
+    ...(state === undefined ? {} : { sqlstate: state }),
+    ...(error.cause === undefined ? {} : { cause: describe(error.cause)["error"] }),
+    stack: error.stack,
+  };
 }

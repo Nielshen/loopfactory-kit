@@ -47,9 +47,16 @@ export function createClient<Api>(base = "", send: (url: string, init: RequestIn
   const call = async (route: string, input: Options & { params?: object; query?: object; body?: object } = {}) => {
     const [method = "GET", pattern = "/"] = route.split(" ");
     const params = new Map(Object.entries(input.params ?? {}));
-    const path = pattern.replace(/:(\w+)/g, (_, name: string) => encodeURIComponent(String(params.get(name))));
+    const path = pattern.replace(/:(\w+)/g, (_, name: string) => {
+      const value = String(params.get(name) ?? "");
+      // They would name another path, or none.
+      if (["", ".", ".."].includes(value)) throw new TypeError(`${route}: \`${name}\` cannot be ${JSON.stringify(value)}`);
+      return encodeURIComponent(value);
+    });
     const search = new URLSearchParams();
-    for (const [name, value] of Object.entries(input.query ?? {})) if (value !== undefined) search.set(name, String(value));
+    for (const [name, value] of Object.entries(input.query ?? {})) {
+      for (const each of Array.isArray(value) ? value : [value]) if (each !== undefined) search.append(name, String(each));
+    }
     const response = await send(`${base}${path}${search.size > 0 ? `?${search}` : ""}`, {
       method,
       headers: { ...input.headers, ...(input.body === undefined ? {} : { "content-type": "application/json" }) },

@@ -46,6 +46,8 @@ export function createServer(handler: (request: Request) => Promise<Response>, o
     fetch: handler,
     // Above the limits of a query and an outgoing request, so they answer first.
     idleTimeout: 30,
+    // Never Bun's page with the source of an error, also without NODE_ENV=production.
+    development: false,
     // Each endpoint has its own, smaller limit.
     maxRequestBodySize: 16 * 1024 * 1024,
   });

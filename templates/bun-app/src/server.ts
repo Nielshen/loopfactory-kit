@@ -1,3 +1,9 @@
+import { connect, type Database } from "./kit/db.ts";
+import { createHandler } from "./kit/endpoint.ts";
+import { createHttp, type Http, outboundHosts } from "./kit/http.ts";
+import { migrate } from "./kit/migrate.ts";
+import { routes } from "./routes.ts";
+
 export const DEFAULT_PORT = 8080;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -17,11 +23,6 @@ export interface ShutdownOptions {
   onExit?: (code: number) => void;
 }
 
-const SECURITY_HEADERS: Record<string, string> = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-};
-
 /** Parses `PORT` from the environment, falling back to `8080`. */
 export function parsePort(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === "") return DEFAULT_PORT;
@@ -35,64 +36,26 @@ export function parsePort(raw: string | undefined): number {
   return port;
 }
 
-/** Handles an incoming HTTP request without external framework dependencies. */
-export function handleRequest(request: Request): Response {
-  const { pathname } = new URL(request.url);
-  const method = request.method.toUpperCase();
-
-  if (method !== "GET" && method !== "HEAD") {
-    return Response.json(
-      { error: "method_not_allowed" },
-      { status: 405, headers: { ...SECURITY_HEADERS, allow: "GET, HEAD" } },
-    );
-  }
-
-  if (pathname === "/healthz") {
-    return new Response(method === "HEAD" ? null : "ok", {
-      status: 200,
-      headers: {
-        ...SECURITY_HEADERS,
-        "content-type": "text/plain; charset=utf-8",
-        "cache-control": "no-store",
-      },
-    });
-  }
-
-  if (pathname === "/") {
-    if (method === "HEAD") {
-      return new Response(null, {
-        status: 200,
-        headers: { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" },
-      });
-    }
-    return Response.json(
-      { status: "ok", service: "bun-app" },
-      { status: 200, headers: SECURITY_HEADERS },
-    );
-  }
-
-  if (method === "HEAD") {
-    return new Response(null, {
-      status: 404,
-      headers: { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" },
-    });
-  }
-
-  return Response.json(
-    { error: "not_found" },
-    { status: 404, headers: SECURITY_HEADERS },
-  );
-}
-
-/** Starts the native Bun HTTP server. */
-export function createServer(options: ServerOptions = {}): Bun.Server<undefined> {
+/** Starts the HTTP server. */
+export function createServer(handler: (request: Request) => Promise<Response>, options: ServerOptions = {}): Bun.Server<undefined> {
   const port = options.port ?? parsePort(process.env["PORT"]);
   const hostname = options.hostname ?? "0.0.0.0";
   return Bun.serve({
     port,
     hostname,
-    fetch: handleRequest,
+    fetch: handler,
+    // Above the limits of a query and an outgoing request, so they answer first.
+    idleTimeout: 30,
+    // Each endpoint has its own, smaller limit.
+    maxRequestBodySize: 16 * 1024 * 1024,
   });
+}
+
+/** The app: every endpoint, with what each handler gets. */
+export function createApp({ sql, transaction }: Database, http: Http): (request: Request) => Promise<Response> {
+  // Find out here who asks: read the session of the request, add the user to
+  // Context, and throw HttpError(401, "unauthenticated") without one.
+  return createHandler(routes, () => ({ sql, transaction, http }));
 }
 
 /** Drains in-flight requests cleanly on SIGINT / SIGTERM; a second signal or timeout force-stops. */
@@ -152,8 +115,29 @@ export function registerShutdown(server: Stoppable, options: ShutdownOptions = {
   };
 }
 
-if (import.meta.main) {
-  const server = createServer();
-  registerShutdown(server);
+async function main(): Promise<void> {
+  const port = parsePort(process.env["PORT"]);
+  const db = connect(process.env);
+  let server: Bun.Server<undefined> | undefined;
+  // Before the first wait: a stop during the start ends the process at once.
+  registerShutdown({
+    async stop(force) {
+      await server?.stop(force);
+      await db.close();
+    },
+  });
+  // After a wake from zero the database may take a moment, too.
+  await db.ready(20_000);
+  const ran = await migrate(db);
+  if (ran.length > 0) console.log(`migrations: ran ${ran.join(", ")}`);
+  const http = createHttp(outboundHosts(await Bun.file(new URL("../app.toml", import.meta.url)).text()));
+  server = createServer(createApp(db, http), { port });
   console.log(`bun-app listening on http://${server.hostname}:${server.port}`);
+}
+
+if (import.meta.main) {
+  main().catch((error: unknown) => {
+    console.error(`bun-app: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
 }

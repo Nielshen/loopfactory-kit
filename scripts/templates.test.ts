@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { HtmlValidate } from 'html-validate';
 import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
+import { outboundHosts } from '../templates/bun-app/src/kit/http.ts';
 import { staticDir } from '../templates/static-site/scripts/build.ts';
 
 const allTemplates = ['wasm-app', 'portal', 'bun-app', 'static-site'] as const;
@@ -178,10 +179,11 @@ test("the protocol package's browser entry does not reach the fake", async () =>
   }
 });
 
-test('the bun-app template is a zero-dependency Bun service with scale-to-zero and a hardened Containerfile', async () => {
+test('the bun-app template is a zero-dependency Bun service with Postgres, scale-to-zero and a hardened Containerfile', async () => {
   const { manifest: app } = await manifest('bun-app');
   expect(app.kind).toBe('service');
   expect(app.scaling).toEqual({ scale_to_zero: true, idle_seconds: 300, min_replicas: 0 });
+  expect(app.capabilities).toEqual({ postgres: true });
 
   const pkg = JSON.parse(await read('bun-app', 'package.json')) as {
     dependencies?: Record<string, string>;
@@ -194,16 +196,38 @@ test('the bun-app template is a zero-dependency Bun service with scale-to-zero a
   const containerfile = await read('bun-app', 'Containerfile');
   expect(containerfile).toMatch(/^FROM oven\/bun:[0-9]+\.[0-9]+\.[0-9]+-slim@sha256:[0-9a-f]{64}$/m);
   expect(containerfile).not.toContain(':latest');
-  expect(containerfile).toContain('COPY --chown=0:0 --chmod=0444 package.json ./package.json');
-  expect(containerfile).toContain('COPY --chown=0:0 --chmod=0444 src/server.ts ./src/server.ts');
+  const copies = containerfile.split('\n').filter((line) => line.startsWith('COPY '));
+  expect(copies).toEqual([
+    'COPY --chown=0:0 --chmod=0444 package.json app.toml ./',
+    'COPY --chown=0:0 migrations ./migrations',
+    'COPY --chown=0:0 src ./src',
+  ]);
   expect(containerfile).not.toContain('server.test.ts');
   expect(containerfile).toContain('USER 1000:1000');
   expect(containerfile).toContain('TMPDIR=/tmp');
 
-  const dockerignore = await read('bun-app', '.dockerignore');
-  expect(dockerignore).toContain('.git');
-  expect(dockerignore).toContain('node_modules');
-  expect(dockerignore).toContain('*.test.ts');
+  // What `COPY src` must not bring along; app.toml must come, for the allowed hosts.
+  const dockerignore = (await read('bun-app', '.dockerignore')).split('\n');
+  const tests = ['**/*.test.ts', 'src/test-app.ts', 'src/kit/testing.ts', 'src/kit/dev.ts'];
+  for (const entry of ['.git', '.env*', 'node_modules', ...tests]) expect(dockerignore).toContain(entry);
+  expect(dockerignore).not.toContain('app.toml');
+
+  // Everything the server reaches is in the image and comes from Bun itself.
+  const root = new URL('../templates/bun-app/', import.meta.url).pathname;
+  const built = await Bun.build({ entrypoints: [`${root}src/server.ts`], target: 'bun', metafile: true });
+  const inputs = Object.entries(built.metafile?.inputs ?? {});
+  expect(inputs.length).toBeGreaterThan(5);
+  for (const [path] of inputs) {
+    expect(path).not.toContain('node_modules');
+    expect(path).not.toMatch(/testing\.ts$|test-app\.ts$|dev\.ts$/);
+  }
+});
+
+test("bun-app's outgoing client reads the hosts the manifest parser accepts", async () => {
+  const toml = 'schema = 1\n[network]\noutbound = ["api.example.com", "*.example.org", "files.example.net:8443"]\n';
+  const parsed = parseAppManifest(toml);
+  if ('errors' in parsed) throw new Error('invalid app.toml');
+  expect(outboundHosts(toml)).toEqual([...(parsed.manifest.network?.outbound ?? [])]);
 });
 
 test('the static-site template declares kind = static, asks for no SPA fallback and has valid HTML', async () => {

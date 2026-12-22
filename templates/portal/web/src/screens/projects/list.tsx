@@ -1,5 +1,5 @@
 import type { BallItem, Channel, Project, Session } from '@/api/gen';
-import { HealthMark, shortVersion } from '@/components/env-tile';
+import { HealthMark, hostOf, shortVersion } from '@/components/env-tile';
 import { Icon } from '@/components/icons';
 import { Monogram } from '@/components/people';
 import { Degraded } from '@/components/state/degraded';
@@ -11,6 +11,7 @@ import { Stale } from '@/components/state/stale';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { concerns } from '@/lib/open';
+import { projectRest } from '@/lib/rest';
 import { byStage } from '@/lib/stages';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProjects, useRetry } from '@/resources';
@@ -19,14 +20,16 @@ import { t } from '@/text';
 
 type Tone = 'neutral' | 'ok' | 'warn' | 'bad';
 
-/** How far prod is from dev, as the list shows it. */
+/** How far prod is from dev, as the list shows it; for a static website also what it serves. */
 export function prodState(project: Project): { text: string; tone: Tone } {
   const prod = project.environments.find((e) => e.kind === 'prod');
   if (prod === undefined) return { text: t('projects.prod.none'), tone: 'neutral' };
   if (prod.health === 'bad') return { text: t('projects.prod.bad'), tone: 'bad' };
-  const behind = prod.behindDev ?? 0;
-  if (behind > 0) return { text: t('projects.prod.behind', behind), tone: 'warn' };
-  return { text: t('projects.upToDate'), tone: 'ok' };
+  const behind = prod.behindDev;
+  // Absent is unknown, not 0: what runs there, then.
+  if (behind === undefined) return { text: shortVersion(prod), tone: 'neutral' };
+  const distance = behind > 0 ? t('projects.prod.behind', behind) : t('projects.upToDate');
+  return { text: prod.site === undefined ? distance : `${shortVersion(prod)} · ${distance}`, tone: behind > 0 ? 'warn' : 'ok' };
 }
 
 /** What waits on me in the project. */
@@ -97,7 +100,7 @@ function Title({ project }: { project: Project }) {
           {project.name}
         </a>
       </h3>
-      <HealthMark health={project.health} />
+      <HealthMark health={project.health} rest={projectRest(project)} />
     </>
   );
 }
@@ -133,6 +136,9 @@ function AppCard({ project, open, channel }: { project: Project; open: number; c
   const prod = prodState(project);
   const dev = project.environments.find((e) => e.kind === 'dev');
   const sandboxes = project.environments.filter((e) => e.kind === 'sandbox').length;
+  // A website is its address: on the card, unless a link of the project names it.
+  const address = project.environments.find((e) => e.kind === 'prod' && e.site !== undefined)?.url;
+  const links = address === undefined || project.links.some((l) => l.url === address) ? project.links : [{ label: hostOf(address), url: address }, ...project.links];
   return (
     <Card className="flex flex-col gap-3.5 px-[18px] py-4" aria-labelledby={`project-${project.id}`}>
       <div className="flex items-center gap-2.5">
@@ -157,7 +163,7 @@ function AppCard({ project, open, channel }: { project: Project; open: number; c
       </dl>
       <div className="flex flex-wrap items-center gap-1.5">
         {channel && <JumpLink label={`# ${channel.name}`} url={to(`chat/${channel.id}`)} title={t('projects.projectChannel')} />}
-        {project.links.map((link) => (
+        {links.map((link) => (
           <JumpLink key={link.label} {...link} />
         ))}
       </div>

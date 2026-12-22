@@ -129,6 +129,32 @@ fn every_route_answers_its_golden_fixture_in_scenario_default() {
     }
 }
 
+/// An app that sleeps, one that wakes, one switched off and a static
+/// website reach the browser as the capability said them.
+#[test]
+fn the_states_of_scenario_asleep_pass_through_whole() {
+    let host = ScenarioHost::new("asleep");
+    let said =
+        common::scenario::resolve("asleep", &DELIVERY_PROJECTS)["exchanges"][0]["reply"]["value"]["items"].clone();
+    let res = owner_get(&host, "/api/v1/projects");
+    assert_eq!(res.status, 200, "{}", res.text());
+    for (project, said) in res.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(said.as_array().unwrap())
+    {
+        assert_json_eq(&project["environments"], &said["environments"], "project");
+    }
+    // The glance counts the sleeping app and the website as healthy.
+    let glance = owner_get(&host, "/api/v1/glance");
+    assert_json_eq(
+        &glance.json()["health"],
+        &json!({"ok": 2, "warn": 0, "bad": 0, "off": 1, "unknown": 1}),
+        "glance",
+    );
+}
+
 #[test]
 fn every_route_is_in_the_golden_table_and_the_router() {
     assert_eq!(READ_ROUTES.len(), GOLDEN.len());

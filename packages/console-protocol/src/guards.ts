@@ -242,6 +242,8 @@ const version = reply({
   optional: { commit, title: text(500), ref: text(255) },
 });
 
+const site = reply({ required: { commit }, optional: { title: text(500), ref: text(255) } });
+
 const environment = reply({
   required: {
     name: envName,
@@ -249,7 +251,7 @@ const environment = reply({
     health,
     status: reply({ required: { ready: bool }, optional: { reason: kebab } }),
   },
-  optional: { version, deployedAt: timestamp, behindDev: uint(), url: https, expiresAt: timestamp },
+  optional: { version, site, deployedAt: timestamp, behindDev: uint(), url: https, expiresAt: timestamp },
 });
 
 const project = reply({

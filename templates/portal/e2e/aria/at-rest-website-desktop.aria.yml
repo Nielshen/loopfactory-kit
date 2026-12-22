@@ -1,0 +1,57 @@
+- main:
+  - status
+  - link "Zurück zu Projekte":
+    - /url: /projekte
+  - heading "Website" [level=1]
+  - text: gesund
+  - link "# website ↗":
+    - /url: /chat/c-website
+  - navigation "Projekt":
+    - link "Überblick":
+      - /url: /projekte/website
+    - link "Monitoring":
+      - /url: /projekte/website/monitoring
+  - region "Umgebungen":
+    - heading "Umgebungen" [level=2]
+    - text: Sandboxen → dev → prod
+    - list "Umgebungen von links nach rechts":
+      - listitem:
+        - 'article "dev: Seite Karriere"':
+          - strong: dev
+          - text: gesund
+          - time: vor 1 Std.
+          - text: ""
+          - term: Commit
+          - definition:
+            - code: 8a5b201
+            - button "Commit 8a5b201 kopieren"
+          - term: Art
+          - definition: statische Website
+          - text: main
+          - link "dev.website.nordwerk.test ↗":
+            - /url: https://dev.website.nordwerk.test
+          - text: auf Stand
+      - listitem:
+        - 'article "prod: Neue Startseite"':
+          - strong: prod
+          - text: gesund
+          - time: /vor \d+ Std\./
+          - text: ""
+          - term: Commit
+          - definition:
+            - code: 0766f05
+            - button "Commit 0766f05 kopieren"
+          - term: Art
+          - definition: statische Website
+          - text: v7
+          - link "website.nordwerk.test ↗":
+            - /url: https://website.nordwerk.test
+          - text: 2 Commits hinter dev
+  - region "Letzte Deploys":
+    - heading "Letzte Deploys" [level=2]
+    - status
+    - paragraph: Kein Verlauf
+    - paragraph: Eine statische Website zeigt je Umgebung ihren Stand, aber noch keine früheren Deploys.
+  - region "Offen bei mir in Website":
+    - heading "Offen bei mir in Website" [level=2]
+    - paragraph: Nichts offen.

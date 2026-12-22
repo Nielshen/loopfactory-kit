@@ -1,6 +1,6 @@
 {
   "name": "@loopfactory/console-protocol",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The console's capability protocol v1: wire types, NATS subjects and headers, error codes, the op list, the permission table, guards and the scenario catalogue shared by the component, the web and the platform's capability servers.",
   "license": "FSL-1.1-ALv2",
   "repository": {

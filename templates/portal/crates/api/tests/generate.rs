@@ -57,7 +57,7 @@ macro_rules! export_all {
             OffenActionRequest, OffenActionAccepted,
             ChannelList, Channel, ChannelKind, MessagesQuery, MessagePage, Message, MessageBody,
             SendMessageRequest, ReadCursorRequest, ReadCursor, ChatExportQuery, ChatExportLine,
-            ProjectList, Project, ProjectKind, Environment, EnvironmentKind, Version, WorkloadStatus,
+            ProjectList, Project, ProjectKind, Environment, EnvironmentKind, Version, Site, WorkloadStatus,
             MonitoringQuery, MonitoringRange, Monitoring, Panel, PanelName, PanelUnit,
             Alert, AlertSeverity, AlertState,
             DeploymentsQuery, DeploymentPage, Deployment, DeploymentOutcome,

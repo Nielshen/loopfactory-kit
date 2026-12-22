@@ -17,6 +17,7 @@ import { Forbidden } from '@/components/state/forbidden';
 import { Loading, SkeletonRows } from '@/components/state/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { concerns } from '@/lib/open';
+import { projectRest } from '@/lib/rest';
 import { byStage } from '@/lib/stages';
 import { at } from '@/lib/time';
 import { cn } from '@/lib/utils';
@@ -79,6 +80,8 @@ function DeploysCard({ project }: { project: Project }) {
   const retry = useRetry();
   const { fragment } = usePlace();
   const all = deployments.data?.items;
+  // The history names images, so a static website has none in it.
+  const site = project.environments.some((e) => e.site !== undefined);
   // A link to an older deploy (from an alert) shows the list down to it.
   const named = all?.findIndex((d) => deployAnchor(d.id) === fragment) ?? -1;
   const items = all?.slice(0, Math.max(SHOWN, named + 1));
@@ -98,8 +101,8 @@ function DeploysCard({ project }: { project: Project }) {
           {items !== undefined && (
             <Degraded snapshot={deployments} section="delivery" source={t('projects.sources.delivery')}>
               {items.length === 0 ? (
-                <Empty kind="unused" title={t('projects.noDeploys')}>
-                  {t('projects.noDeploysText')}
+                <Empty kind="unused" title={site ? t('projects.noSiteDeploys') : t('projects.noDeploys')}>
+                  {site ? t('projects.noSiteDeploysText') : t('projects.noDeploysText')}
                 </Empty>
               ) : (
                 <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -181,7 +184,7 @@ function PlatformApps() {
           <a key={p.id} href={to(`projekte/${p.id}`)} className="flex min-h-9 items-center gap-2 text-sm font-semibold no-underline">
             <Monogram name={p.name} size="xs" />
             <span className="flex-1">{p.name}</span>
-            <HealthMark health={p.health} />
+            <HealthMark health={p.health} rest={projectRest(p)} />
           </a>
         ))}
     </section>

@@ -1,0 +1,74 @@
+- main:
+  - status
+  - link "Zurück zu Projekte":
+    - /url: /projekte
+  - heading "Katalog" [level=1]
+  - text: schläft
+  - link "# katalog ↗":
+    - /url: /chat/c-katalog
+  - navigation "Projekt":
+    - link "Überblick":
+      - /url: /projekte/katalog
+    - link "Monitoring":
+      - /url: /projekte/katalog/monitoring
+  - region "Umgebungen":
+    - heading "Umgebungen" [level=2]
+    - text: Sandboxen → dev → prod
+    - list "Umgebungen von links nach rechts":
+      - listitem:
+        - 'article "dev: Suche nach Artikelnummer"':
+          - strong: dev
+          - text: schläft
+          - time: vorgestern
+          - text: ""
+          - term: Commit
+          - definition:
+            - code: ad4e526
+            - button "Commit ad4e526 kopieren"
+          - term: Digest
+          - definition:
+            - code: sha256:189504e2657d
+            - button "Digest sha256:189504e2657d kopieren"
+          - text: main
+          - link "dev.katalog.nordwerk.test ↗":
+            - /url: https://dev.katalog.nordwerk.test
+          - text: Startet beim nächsten Aufruf von selbst. auf Stand
+      - listitem:
+        - 'article "prod: Preisliste als PDF"':
+          - strong: prod
+          - text: schläft
+          - time: vor 9 Tagen
+          - text: ""
+          - term: Commit
+          - definition:
+            - code: a69bc9b
+            - button "Commit a69bc9b kopieren"
+          - term: Digest
+          - definition:
+            - code: sha256:49d378c71903
+            - button "Digest sha256:49d378c71903 kopieren"
+          - text: v1.3
+          - link "katalog.nordwerk.test ↗":
+            - /url: https://katalog.nordwerk.test
+          - text: Startet beim nächsten Aufruf von selbst. 1 Commit hinter dev
+  - region "Letzte Deploys":
+    - heading "Letzte Deploys" [level=2]
+    - status
+    - list:
+      - listitem:
+        - text: dev Suche nach Artikelnummer
+        - code: ad4e526
+        - button "Commit ad4e526 kopieren"
+        - text: Mara Lindqvist
+        - time: /\d+\.\d+\./
+        - text: erfolgreich
+      - listitem:
+        - text: prod Preisliste als PDF
+        - code: a69bc9b
+        - button "Commit a69bc9b kopieren"
+        - text: Mara Lindqvist
+        - time: /\d+\.\d+\./
+        - text: erfolgreich
+  - region "Offen bei mir in Katalog":
+    - heading "Offen bei mir in Katalog" [level=2]
+    - paragraph: Nichts offen.

@@ -200,10 +200,30 @@ export interface Version {
   ref?: string;
 }
 
+/**
+ * What a static website serves: the files of one release. It has no image,
+ * no workload and no replicas.
+ */
+export interface Site {
+  /** The commit the release was built from; it names the release. */
+  commit: string;
+  /** The change's title. */
+  title?: string;
+  /** Branch, or a release tag. */
+  ref?: string;
+}
+
 /** The workload's state, masked: never the cluster's own message text. */
 export interface WorkloadStatus {
+  /** It answers a request now, or, `asleep`, after a short start. */
   ready: boolean;
-  /** A kebab-case reason code, such as `progressing` or `image-pull`. */
+  /**
+   * A kebab-case reason code, such as `progressing` or `image-pull`. The
+   * list is open: a reader shows a code it does not know by `ready` and
+   * `health` alone. `asleep` (with `ready: true`, `health: "ok"`): no
+   * replicas because nobody asks for the app; the next request wakes it.
+   * `waking`: that request came. `stopped`: switched off.
+   */
   reason?: string;
 }
 
@@ -214,6 +234,8 @@ export interface Environment {
   health: Health;
   status: WorkloadStatus;
   version?: Version;
+  /** Present exactly when the environment is a static website; `version` is then absent. */
+  site?: Site;
   deployedAt?: Timestamp;
   /** Commits on dev that this environment does not run yet. */
   behindDev?: number;

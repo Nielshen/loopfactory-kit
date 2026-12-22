@@ -1,0 +1,48 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-asleep-health-1",
+        "value": {
+          "items": [
+            {
+              "project": "katalog",
+              "env": "prod",
+              "health": "ok"
+            },
+            {
+              "project": "katalog",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "kasse",
+              "env": "prod",
+              "health": "unknown"
+            },
+            {
+              "project": "kasse",
+              "env": "dev",
+              "health": "ok"
+            },
+            {
+              "project": "archiv",
+              "env": "prod",
+              "health": "off"
+            },
+            {
+              "project": "website",
+              "env": "prod",
+              "health": "ok"
+            },
+            {
+              "project": "website",
+              "env": "dev",
+              "health": "ok"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

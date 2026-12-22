@@ -1,0 +1,195 @@
+{
+  "exchanges": [
+    {
+      "request": {
+        "project": "katalog"
+      },
+      "reply": {
+        "rev": "fx-asleep-deploys-katalog-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-z-04",
+              "project": "katalog",
+              "env": "dev",
+              "at": "2026-02-27T15:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:189504e2657d0ef3d7ecc14904262101ad28ef61a387ffb97d1c22f0dd65ec4d",
+                "commit": "ad4e5265d9cdc61cf8b0f2811b74c5659f37bb8b",
+                "title": "Suche nach Artikelnummer",
+                "ref": "main"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            },
+            {
+              "id": "fx-z-01",
+              "project": "katalog",
+              "env": "prod",
+              "at": "2026-02-20T10:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:49d378c71903a1b1f053396b2274606e7fe60f88eff7082e0af793dcbf8b9f9a",
+                "commit": "a69bc9bd0ae4240020ee87abaf68a0f079f55fbe",
+                "title": "Preisliste als PDF",
+                "ref": "v1.3"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "kasse"
+      },
+      "reply": {
+        "rev": "fx-asleep-deploys-kasse-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-z-03",
+              "project": "kasse",
+              "env": "prod",
+              "at": "2026-02-26T09:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:b5aaad74f7999aad8cd70cfaf7aff81e56fec449fd7606bc21a5d8618862bb4a",
+                "commit": "fe2f833ca3b2f1b9bf223b9852e92f1956097718",
+                "title": "Bon per E-Mail",
+                "ref": "v0.4"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            },
+            {
+              "id": "fx-z-02",
+              "project": "kasse",
+              "env": "dev",
+              "at": "2026-02-25T09:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:b5f3b51ac2c707bebbd745967b26594a5df9aa74ca4c7515cc8e1769afbfb6d6",
+                "commit": "54365565e061efe543ad238f53cc93b119bdf4b7",
+                "title": "Bon per E-Mail",
+                "ref": "main"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "archiv"
+      },
+      "reply": {
+        "rev": "fx-asleep-deploys-archiv-1",
+        "value": {
+          "items": []
+        }
+      }
+    },
+    {
+      "request": {
+        "project": "website"
+      },
+      "reply": {
+        "rev": "fx-asleep-deploys-website-1",
+        "value": {
+          "items": []
+        }
+      }
+    },
+    {
+      "reply": {
+        "rev": "fx-asleep-deploys-1",
+        "value": {
+          "items": [
+            {
+              "id": "fx-z-04",
+              "project": "katalog",
+              "env": "dev",
+              "at": "2026-02-27T15:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:189504e2657d0ef3d7ecc14904262101ad28ef61a387ffb97d1c22f0dd65ec4d",
+                "commit": "ad4e5265d9cdc61cf8b0f2811b74c5659f37bb8b",
+                "title": "Suche nach Artikelnummer",
+                "ref": "main"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            },
+            {
+              "id": "fx-z-03",
+              "project": "kasse",
+              "env": "prod",
+              "at": "2026-02-26T09:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:b5aaad74f7999aad8cd70cfaf7aff81e56fec449fd7606bc21a5d8618862bb4a",
+                "commit": "fe2f833ca3b2f1b9bf223b9852e92f1956097718",
+                "title": "Bon per E-Mail",
+                "ref": "v0.4"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            },
+            {
+              "id": "fx-z-02",
+              "project": "kasse",
+              "env": "dev",
+              "at": "2026-02-25T09:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:b5f3b51ac2c707bebbd745967b26594a5df9aa74ca4c7515cc8e1769afbfb6d6",
+                "commit": "54365565e061efe543ad238f53cc93b119bdf4b7",
+                "title": "Bon per E-Mail",
+                "ref": "main"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            },
+            {
+              "id": "fx-z-01",
+              "project": "katalog",
+              "env": "prod",
+              "at": "2026-02-20T10:00:00Z",
+              "outcome": "succeeded",
+              "version": {
+                "digest": "sha256:49d378c71903a1b1f053396b2274606e7fe60f88eff7082e0af793dcbf8b9f9a",
+                "commit": "a69bc9bd0ae4240020ee87abaf68a0f079f55fbe",
+                "title": "Preisliste als PDF",
+                "ref": "v1.3"
+              },
+              "by": {
+                "id": "u-mara",
+                "name": "Mara Lindqvist"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

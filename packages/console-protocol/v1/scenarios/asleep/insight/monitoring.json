@@ -1,0 +1,13 @@
+{
+  "exchanges": [
+    {
+      "reply": {
+        "rev": "fx-asleep-monitoring-1",
+        "value": {
+          "panels": [],
+          "alerts": []
+        }
+      }
+    }
+  ]
+}

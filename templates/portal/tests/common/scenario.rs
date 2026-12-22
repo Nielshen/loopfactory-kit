@@ -349,6 +349,7 @@ pub(crate) struct ScenarioHost {
     next_byte: Mutex<u8>,
     lines: Mutex<Vec<String>>,
     kv_yields: Arc<AtomicBool>,
+    kv_hang: Arc<Hang>,
 }
 
 impl ScenarioHost {
@@ -368,6 +369,7 @@ impl ScenarioHost {
             next_byte: Mutex::new(0),
             lines: Mutex::default(),
             kv_yields: Arc::new(AtomicBool::new(false)),
+            kv_hang: Arc::default(),
         })
     }
 
@@ -394,6 +396,16 @@ impl ScenarioHost {
     /// Every key-value call yields once before it runs, from now on.
     pub(crate) fn kv_yields(&self) {
         self.kv_yields.store(true, Ordering::SeqCst);
+    }
+
+    /// Key-value calls never answer while `hangs` is the last word.
+    pub(crate) fn kv_hangs(&self, hangs: bool) {
+        self.kv_hang.on.store(hangs, Ordering::SeqCst);
+    }
+
+    /// How many key-value calls never answered.
+    pub(crate) fn kv_hung(&self) -> usize {
+        self.kv_hang.calls.load(Ordering::SeqCst)
     }
 
     /// The kit's fake: its bucket and stream, and their calls.
@@ -451,6 +463,7 @@ impl Host for ScenarioHost {
         ScenarioKv {
             inner: Host::kv(&self.kit, name),
             yields: Arc::clone(&self.kv_yields),
+            hang: Arc::clone(&self.kv_hang),
         }
     }
 
@@ -459,16 +472,28 @@ impl Host for ScenarioHost {
     }
 }
 
+/// Whether key-value calls hang, and how many did.
+#[derive(Debug, Default)]
+struct Hang {
+    on: AtomicBool,
+    calls: AtomicUsize,
+}
+
 /// The kit's fake bucket, yielding once before each call when the host
-/// says so.
+/// says so, or never answering.
 #[derive(Debug, Clone)]
 pub(crate) struct ScenarioKv {
     inner: FakeKv,
     yields: Arc<AtomicBool>,
+    hang: Arc<Hang>,
 }
 
 impl ScenarioKv {
     async fn turn(&self) {
+        if self.hang.on.load(Ordering::SeqCst) {
+            self.hang.calls.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
         if !self.yields.load(Ordering::SeqCst) {
             return;
         }

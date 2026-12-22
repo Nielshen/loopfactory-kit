@@ -361,24 +361,24 @@ impl<H: Host + Ambient> App<H> {
 
     /// The handler's answer. On a task of its own: a panic ends the task
     /// and not the server, and a client that hangs up does not stop a write
-    /// halfway.
+    /// halfway. The time limit is the task's own: this future is dropped with
+    /// the connection, and what the handler holds must be free in time even
+    /// then.
     async fn run(&self, mut request: Request<Body>) -> Result<Response<Body>, Unserved> {
         let permit = Arc::clone(&self.running)
             .try_acquire_owned()
             .map_err(|_full| Unserved::Overloaded)?;
         request.extensions_mut().insert(self.exports.clone());
         let (host, assets) = (Arc::clone(&self.host), self.assets);
-        let mut handler = tokio::spawn(async move {
+        let within = self.limits.handler;
+        let handler = tokio::spawn(async move {
             let _running = permit;
-            crate::http::handle(host, assets, request).await
+            timeout(within, crate::http::handle(host, assets, request)).await
         });
-        match timeout(self.limits.handler, &mut handler).await {
+        match handler.await {
             Ok(Ok(response)) => Ok(response),
-            Ok(Err(_panicked)) => Err(Unserved::Panicked),
-            Err(_elapsed) => {
-                handler.abort();
-                Err(Unserved::Expired)
-            }
+            Ok(Err(_elapsed)) => Err(Unserved::Expired),
+            Err(_panicked) => Err(Unserved::Panicked),
         }
     }
 

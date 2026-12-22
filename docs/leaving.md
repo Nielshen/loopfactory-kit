@@ -18,6 +18,40 @@ bun packages/manifest/src/cli.ts standalone path/to/your/app \
 stdout. Read `leaving/NOTES.md` next: it lists the steps, the Secrets to
 make and what needs your attention.
 
+## The likeliest first failure: the NetworkPolicy
+
+The policy closes everything it does not name, and it knows a common
+cluster only. Two things differ often. In both the pod is `Ready`, since the
+node's own probes pass.
+
+| You see | Cause | Change in `app.yaml` |
+|---|---|---|
+| the domain answers 502, 503 or 504, or times out | the requests come from no pod: Cilium's own Gateway or Ingress, a proxy on the host network, or a cloud load balancer that sends straight to pod addresses | without Cilium: add `- ipBlock: { cidr: <subnet of the nodes or the load balancer> }` to `ingress[0].from`. With Cilium: the policy below |
+| the app's log says that names do not resolve | DNS is not the pods `k8s-app: kube-dns` in `kube-system`, or the nodes run NodeLocal DNSCache | the labels in `egress[0].to`; for NodeLocal DNSCache add `- ipBlock: { cidr: 169.254.20.10/32 }` there |
+
+To be sure it is the policy, delete it for a moment, try again, and apply
+`app.yaml` again. With Cilium, a plain `NetworkPolicy` cannot name its
+Gateway, so add this one beside it (for a proxy on the host network with
+`[host, remote-node]`):
+
+```yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: shop-from-gateway
+  namespace: shop
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: shop
+  ingress:
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+```
+
 ## What you get
 
 | File | Holds |
@@ -44,9 +78,9 @@ things differ:
 - **A cluster** with Kubernetes 1.30 or later, a network plugin that
   enforces `NetworkPolicy`, and a Gateway or an ingress controller with
   certificates for your domains.
-- **The image** in a registry of your own. It must be a container image: a
-  WebAssembly component (`templates/wasm-app`) needs a host for components,
-  and this YAML is none.
+- **The image** in a registry of your own. It must be a container image. For
+  a WebAssembly component (`templates/wasm-app`) the command writes no
+  `Deployment`: it needs a host for components, or a build as a container.
 - **The services your app uses**, each as a Secret in the app's namespace:
 
 | `app.toml` | Secret | Keys | The app reads |
@@ -59,9 +93,13 @@ things differ:
 Good to know:
 
 - Any Postgres, any NATS with JetStream, any OIDC issuer and any
-  S3-compatible store will do. The policy opens Postgres (5432) and NATS
-  (4222) inside the cluster; a server outside it needs `--allow-egress`.
-- Create the NATS buckets and streams yourself: `NOTES.md` names them.
+  S3-compatible store will do. The policy opens Postgres (5432, else
+  `--postgres-port`) and NATS (4222, else `--nats-port`) inside the cluster,
+  by the pods' ports; a server outside it needs `--allow-egress`. So does an
+  S3 store or an issuer on another port than 443 or at a private address.
+- Create the NATS buckets, streams and user yourself: `NOTES.md` names them,
+  with the user's rights. The app must take its inbox from
+  `NATS_INBOX_PREFIX`.
 - Other variables your code reads go in with `--env NAME=value`, in clear
   text, so never a secret. `@loopfactory/files` needs
   `FILES_TENANT_QUOTA_BYTES`; the console template takes `ORIGIN`.

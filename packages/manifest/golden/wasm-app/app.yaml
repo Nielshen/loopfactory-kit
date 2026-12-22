@@ -1,0 +1,78 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notes
+  namespace: notes
+  labels:
+    app.kubernetes.io/name: notes
+    app.kubernetes.io/managed-by: lf-manifest
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: notes
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: edge
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 4222
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notes
+  namespace: notes
+  labels:
+    app.kubernetes.io/name: notes
+    app.kubernetes.io/managed-by: lf-manifest
+spec:
+  selector:
+    app.kubernetes.io/name: notes
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: notes
+  namespace: notes
+  labels:
+    app.kubernetes.io/name: notes
+    app.kubernetes.io/managed-by: lf-manifest
+spec:
+  parentRefs:
+    - name: public
+      namespace: edge
+      sectionName: https
+  hostnames:
+    - notes.example.com
+  rules:
+    - backendRefs:
+        - name: notes
+          port: 80

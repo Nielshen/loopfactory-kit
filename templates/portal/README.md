@@ -179,6 +179,7 @@ value. A change needs a restart. The two files are the exception: what
 | `NATS_CA` | path of a PEM file with the CA of the NATS servers. No other CA is trusted, not even the system's | required with `tls://` |
 | `NATS_CREDS` | path of the creds file of the app's NATS user | required with `tls://`, or the next two |
 | `NATS_JWT`, `NATS_NKEY_SEED` | the same user as two values; a new user then needs a restart | |
+| `NATS_INBOX_PREFIX` | where replies come to; the platform sets `_INBOX_<app>`, the one inbox the app's user may subscribe to | `_INBOX_portal` |
 | `ORIGIN` | the console's public origin, `https://host[:port]` in lower case, without a slash at the end. Needed only for browsers without Fetch Metadata | none |
 | `PORT` | the port to listen on | `8080` |
 | `HEALTH_PORT` | the port of the health check, another than `PORT` | `8081` |
@@ -209,9 +210,10 @@ this:
 | publish | `chat.>`, `$JS.API.DIRECT.GET.chat` |
 | subscribe | `_INBOX_portal.>` |
 
-`_INBOX_portal` is the app's own prefix for replies (`INBOX_PREFIX` in
-`src/nats.rs`: `_INBOX_` and the crate's name, so a copy of the template
-has its own). With the
+`_INBOX_portal` is the app's own prefix for replies: `NATS_INBOX_PREFIX`,
+which the platform sets to `_INBOX_` and the app's name, so the grant
+follows the name the app runs under. Without the variable it is `_INBOX_`
+and the crate's name (`DEFAULT_INBOX_PREFIX` in `src/env.rs`). With the
 clients' default `_INBOX`, every other user of the account that may
 subscribe to `_INBOX.>` could read the answers, sessions among them.
 Without the grant no answer arrives: each call is a timeout, and the log

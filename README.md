@@ -30,7 +30,7 @@ customer can do.
 | `packages/constructs` | typed capability resources for cdk8s (placeholder) |
 | `packages/tokens` | design tokens (Loop-Teal) as CSS, JSON and TS |
 | `packages/files` | customer files on any S3-compatible store: presigned uploads and downloads, tenant-scoped keys, quotas, metadata in Postgres |
-| `packages/manifest` | schema, parser and `lf-manifest check` for an app's `app.toml`: what it asks the platform for, denied by default |
+| `packages/manifest` | schema, parser and `lf-manifest check` for an app's `app.toml`: what it asks the platform for, denied by default; `lf-manifest standalone` renders it for any Kubernetes ([Leaving: run your app anywhere](docs/leaving.md)) |
 | `packages/console-protocol` | the console's capability protocol v1: wire types, subjects, error codes, the op list, the permission table, guards and the scenario catalogue |
 | `templates/` | templates and examples to copy |
 | `curated/` | the [curated list](curated/README.md): the only crates and npm packages a tenant app may depend on |

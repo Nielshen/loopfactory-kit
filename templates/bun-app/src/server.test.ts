@@ -177,3 +177,65 @@ describe("registerShutdown", () => {
     }
   });
 });
+
+/** Runs `bun <args>`; `next()` returns the next piece of its output. */
+function start(args: string[], env: Record<string, string> = {}) {
+  const child = Bun.spawn([process.execPath, ...args], {
+    cwd: `${import.meta.dir}/..`,
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const reader = child.stdout.getReader();
+  return { child, next: async () => new TextDecoder().decode((await reader.read()).value).trim() };
+}
+
+describe("a real SIGTERM", () => {
+  test("finishes the open request, refuses new ones and exits 0", async () => {
+    // The handler answers only after the signal: the request is open when it arrives.
+    const { child, next } = start([
+      "-e",
+      `import { registerShutdown } from "./src/server.ts";
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch() {
+          const signal = new Promise((resolve) => process.once("SIGTERM", resolve));
+          console.log("open");
+          await signal;
+          await Bun.sleep(500);
+          return new Response("done");
+        },
+      });
+      registerShutdown(server);
+      console.log(server.port);`,
+    ]);
+    try {
+      const url = `http://127.0.0.1:${await next()}/`;
+      const open = fetch(url).then((response) => response.text());
+      expect(await next()).toBe("open");
+      child.kill("SIGTERM");
+      await Bun.sleep(200);
+      await expect(fetch(url)).rejects.toThrow();
+      expect(await open).toBe("done");
+      expect(await child.exited).toBe(0);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+
+  test("ends the app itself with exit code 0", async () => {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = String(probe.port);
+    await probe.stop(true);
+    const { child, next } = start(["src/server.ts"], { PORT: port });
+    try {
+      expect(await next()).toContain(`:${port}`);
+      expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(0);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+});

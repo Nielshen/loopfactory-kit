@@ -185,8 +185,8 @@ value. A change needs a restart. The two files are the exception: what
 `LF_BUILD`, the build's id in the header `Lf-Build`, is read when the
 server is built, not when it runs.
 
-**Rotating the NATS user:** mount the creds file as a volume (not with
-`subPath`, which never updates) and replace it before the old user
+**Rotating the NATS user:** mount the creds file as a volume (see below)
+and replace it before the old user
 expires. The server signs in with the new one at its next connection,
 which NATS forces when the old user expires or is revoked. While the file
 is missing or half written, it logs `nats.credentials-refused` and tries
@@ -221,10 +221,39 @@ connection to any address the pod can reach. Clippy and
 `tests/seam.rs` keep that out of the source, but not out of a dependency
 or an exploit. Allow DNS and the NATS servers, and nothing else.
 
-**The Gateway must limit the connections of one client.** The server
-counts connections (1024) but not whose they are: behind the Gateway every
-one has the Gateway's address. Without a limit there, one client can take
-them all, and the others wait.
+**The Gateway must limit what one client takes.** Behind it every
+connection has the Gateway's address, so the server counts all clients
+together: one could take all 1024 connections, all 128 requests, or, with
+a session, the room for large answers and the two places for exports.
+Limit per client:
+
+- the connections, and the requests running at once;
+- the time for a whole upload and a whole download, not only the time
+  without a byte. The server's own limits (15 s for a body, 60 s for an
+  answer) see the Gateway's pace, not the client's, once it buffers.
+
+**HTTP/1.1 from the Gateway to the pod.** The server speaks nothing else:
+no HTTP/2, no upgrade.
+
+**Ingress to 8080 from the Gateway alone.** The limits above, TLS and HSTS
+are the Gateway's, and another pod would pass them by.
+
+**At least 256 MB of memory.** The process takes about 8 MB when nothing
+happens, and what clients can make it hold adds up: 16 MiB each for the
+small and the large answers, two exports of 4 MiB with what they are made
+from, and 64 KiB of a body on each of 1024 connections, with buffers and
+the allocator's share. Measured: 1000 clients with such a body, in chunks
+of one byte, take the process to 135 MB; answers and exports come on top.
+With less memory, slow clients could end the process.
+
+**An open-file limit well above 1100:** 1024 connections, 64 for probes,
+NATS, the listeners and the runtime's own. 4096 is enough. At the limit the
+server logs `server.accept-failed` and takes no one, the probes neither.
+
+**The creds and the CA file must be readable by user 1000,** as which the
+image runs: a Secret volume with `fsGroup: 1000` and mode `0440`, for
+instance. Mount the volume, not a file with `subPath`: that one never
+changes when the Secret does.
 
 **Probes** go to `HEALTH_PORT`, which only the kubelet needs to reach; no
 route leads there.
@@ -246,9 +275,10 @@ the Gateway in front allows:
 | a request's body | 64 KiB, 15 s | `413`, `408` |
 | a handler | 12 s, above the 8 s of its calls together | `504` |
 | requests at once; one counts from when it is there whole | 128 | `503` with `Retry-After` |
-| answers no client has read yet, together; the files do not count, since all clients share them | 32 MiB | `503` with `Retry-After` |
+| answers no client has read yet, together; the files do not count, since all clients share them | 16 MiB for those up to 64 KiB, 16 MiB for the larger ones | `503` with `Retry-After` |
+| chat exports at once, from the first message read to the last byte sent; about 4 MiB each, and not in the row above | 2 | `503` with `Retry-After` |
 | connections at once | 1024 | the next one waits |
-| an answer the client does not read | 30 s without a byte | the connection closes |
+| an answer the client does not read | 30 s without a byte, 60 s for all of it | the connection closes |
 | running requests after SIGTERM | 15 s | they are cut, exit code 1 |
 
 - **Health:** `GET /healthz` on `HEALTH_PORT` answers `200 ok` as long as

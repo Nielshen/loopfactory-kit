@@ -90,16 +90,18 @@ describe("queries", () => {
         if (careless) await again.catch(() => {});
         return "saved";
       });
-      const error = await saved.catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(Error);
-      if (careless) expect(sqlState(error)).toBe("23505");
+      expect(sqlState(await saved.catch((e: unknown) => e))).toBe("23505");
       expect(await db.sql`select * from t where id = 20`).toEqual([]);
     }
   });
 
-  test("the server has a limit too, a little below the client's", async () => {
-    const [row] = await db.sql`select current_setting('statement_timeout') as statement`;
-    expect(row).toEqual({ statement: "9s" });
+  test("the server has a limit for the statement and one for the whole transaction", async () => {
+    // The name `testing.ts` gives the second one.
+    const [row] = await db.sql<{ statement: number; whole: number }>`
+      select extract(epoch from current_setting('statement_timeout')::interval)::float8 as statement,
+        extract(epoch from current_setting('transaction.timeout')::interval)::float8 as whole`;
+    expect(row?.statement).toBeWithin(8, 9.001);
+    expect(row?.whole).toBeWithin(9.001, 10.001);
   });
 
   test("an object is JSON whatever its keys", async () => {
@@ -165,7 +167,7 @@ describe("a database that is gone", () => {
       }),
     ).rejects.toThrow(DatabaseUnavailable);
     postgres.silent = false;
-    await Bun.sleep(2_200);
+    await db.ready(5_000);
     expect(await db.sql`select * from t`).toEqual([]);
     expect(ran).toBe(false);
     await db.close();
@@ -177,7 +179,7 @@ describe("a database that is gone", () => {
     const db = connect({ DATABASE_URL: postgres.url }, { queryMs: 300 });
     await db.sql`create table t (id int)`;
     // Longer than the limit and `cancel_timeout`; before that the true result would still be told.
-    postgres.before = (request) => (request.includes("insert into t") ? Bun.sleep(3_000) : undefined);
+    postgres.before = (request) => (request.includes("insert into t") ? Bun.sleep(1_000) : undefined);
     const error = await db.sql`insert into t values (1)`.catch((e: unknown) => e);
     expect(error).toMatchObject({ name: "DatabaseUnavailable", outcomeUnknown: false });
     await Bun.sleep(1_000);
@@ -202,14 +204,27 @@ describe("a database that is gone", () => {
     await postgres.close();
   });
 
+  test("a query that finds no free connection ends after the limit", async () => {
+    const postgres = await startPostgres();
+    const db = connect({ DATABASE_URL: postgres.url }, { max: 1, queryMs: 300 });
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const holding = db.transaction(() => released);
+    await expect(db.sql`select 1`).rejects.toMatchObject({ name: "DatabaseUnavailable", outcomeUnknown: false });
+    release();
+    await holding;
+    expect(await db.sql`select 1 as a`).toEqual([{ a: 1 }]);
+    await db.close();
+    await postgres.close();
+  });
+
   test("stuck connections stay few", async () => {
     const postgres = await startPostgres();
     const db = connect({ DATABASE_URL: postgres.url }, { max: 2, queryMs: 300 });
     await db.sql`select 1`;
-    postgres.before = (request) => (request.includes("stuck") ? Bun.sleep(6_000) : undefined);
+    postgres.before = (request) => (request.includes("stuck") ? Bun.sleep(3_000) : undefined);
     for (let round = 0; round < 2; round += 1) {
       await Promise.all([1, 2, 3].map(() => db.sql`select 'stuck'`.catch(() => {})));
-      await Bun.sleep(2_100);
+      await Bun.sleep(400);
       expect(postgres.open).toBeLessThanOrEqual(4);
     }
     await db.close(100);
@@ -218,15 +233,15 @@ describe("a database that is gone", () => {
 
   test("a stuck query does not end the others", async () => {
     const postgres = await startPostgres();
-    const slow = connect({ DATABASE_URL: postgres.url }, { max: 2, queryMs: 2_500 });
+    const slow = connect({ DATABASE_URL: postgres.url }, { max: 2, queryMs: 1_000 });
     // Stuck before it begins: in PGlite's one session it would hold up the other.
     let begun = 0;
     postgres.before = (request) => {
-      if (request.includes("begin") && ++begun === 1) return Bun.sleep(8_000);
-      return request.includes("slow") ? Bun.sleep(2_200) : undefined;
+      if (request.includes("begin") && ++begun === 1) return Bun.sleep(3_000);
+      return request.includes("slow") ? Bun.sleep(800) : undefined;
     };
     const stuck = slow.sql`select 1`.catch((e: unknown) => e);
-    await Bun.sleep(2_400);
+    await Bun.sleep(900);
     expect(await slow.sql`select 'slow' as a`).toEqual([{ a: "slow" }]);
     expect(await stuck).toBeInstanceOf(DatabaseUnavailable);
     await slow.close(100);
@@ -244,6 +259,35 @@ describe("a database that is gone", () => {
     expect(performance.now() - before).toBeLessThan(1_000);
     await postgres.close();
   });
+});
+
+// What PGlite cannot show. For a database of its own on this machine:
+//   TEST_POSTGRES_URL=postgres://postgres:...@127.0.0.1:5432/postgres bun test src/kit/db.test.ts
+const REAL = process.env["TEST_POSTGRES_URL"];
+describe.skipIf(!REAL)("a real Postgres, 17 or later", () => {
+  test("ends a transaction over its limit, whatever holds it up, and the pool goes on", async () => {
+    const db = connect({ DATABASE_URL: REAL }, { max: 2, queryMs: 1_000 });
+    await db.sql`drop table if exists bun_app_limits`;
+    await db.sql`create table bun_app_limits (id int)`;
+    const over = { name: "DatabaseUnavailable", outcomeUnknown: false };
+    const many = db.transaction(async ({ sql }) => {
+      await sql`insert into bun_app_limits values (1)`;
+      for (let i = 0; i < 4; i += 1) await sql`select pg_sleep(0.4)`;
+    });
+    await expect(many).rejects.toMatchObject(over);
+    const hanging = [1, 2].map(() =>
+      db.transaction(async ({ sql }) => {
+        await sql`insert into bun_app_limits values (2)`;
+        await new Promise(() => {});
+      }),
+    );
+    const ended = Promise.allSettled(hanging);
+    await Bun.sleep(100);
+    expect(await db.sql`select * from bun_app_limits`).toEqual([]);
+    for (const result of await ended) expect(result).toMatchObject({ status: "rejected", reason: over });
+    await db.sql`drop table bun_app_limits`;
+    await db.close();
+  }, 10_000);
 });
 
 // Certificates are made here, so no key is in the repository. CI has openssl.

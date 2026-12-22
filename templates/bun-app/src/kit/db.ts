@@ -63,7 +63,12 @@ export function sqlState(error: unknown): string | undefined {
 export interface DatabaseOptions {
   /** Connections of this process. The pooler has a few per app, shared by its copies. */
   readonly max?: number;
-  /** The longest a query may take, waiting for a connection included. */
+  /**
+   * The longest a query or a whole transaction may take, waiting for a
+   * connection included; only a server that says nothing at all can take up to
+   * twice as long and 2 s. From Postgres 17 on. An older one limits each
+   * statement and each pause between two, not their sum.
+   */
   readonly queryMs?: number;
 }
 
@@ -110,10 +115,7 @@ export function clientOptions(env: Env): Settings {
     fetch_types: false,
     transform: { undefined: null },
     onnotice: false,
-    connect_timeout: 5,
     idle_timeout: 30,
-    // How long a server that is asked to stop a query may stay silent before the connection is closed.
-    cancel_timeout: 2,
   };
 }
 
@@ -132,22 +134,35 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
 type Settings = postgres.Options<Record<string, never>>;
 
 function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions>): Database {
-  const open = (size: number, limitMs: number) => postgres({ ...settings, max: size, query_timeout: limitMs / 1000 });
+  const open = (size: number, limitMs: number) => {
+    const limit = limitMs / 1000;
+    // `cancel_timeout`: how long a server that is asked to stop a query may stay silent before the connection is closed.
+    return postgres({ ...settings, max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit) });
+  };
   const pool = open(max, queryMs);
 
   /**
    * Every query runs in a transaction, a single one too. So whatever ends
    * before the commit is sent, a time limit or a lost connection, has changed
    * nothing for certain. The client fails the transaction once a statement in
-   * it failed, and closes a connection that stays silent.
+   * it failed, and closes a connection that stays silent. The server ends one
+   * that takes too long, also when it is this app that does not go on.
    */
   const transact = async <T>(client: postgres.Sql, limitMs: number, run: (tx: Transaction) => Promise<T>): Promise<T> => {
+    const from = performance.now();
     let committing = false;
     try {
       const { value } = await client.begin(async (tx) => {
-        // Below the client's limit, for this transaction only; sent together with the first statement.
-        tx`select set_config('statement_timeout', ${`${Math.floor(limitMs * 0.9)}ms`}, true)`.catch(() => {});
-        const result = await run(statements(tx));
+        const left = Math.max(1, limitMs - (performance.now() - from));
+        const ms = (part: number) => `${Math.ceil(left * part)}ms`;
+        const sent: Promise<unknown>[] = [];
+        // For this transaction only: through a pooler nothing else holds. Sent together with the first statement.
+        tx`select set_config('statement_timeout', ${ms(0.9)}, true), set_config(
+          case when current_setting('server_version_num')::int >= 170000
+          then 'transaction_timeout' else 'idle_in_transaction_session_timeout' end, ${ms(1)}, true)`.catch(() => {});
+        const result = await run(statements(tx, sent));
+        // Also those nobody awaited, so that a failure comes out with its own error.
+        await Promise.all(sent);
         committing = true;
         // In an object, because the client would await the queries in a returned array.
         return { value: result };
@@ -187,14 +202,18 @@ function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions
   };
 }
 
-const statements = (client: postgres.TransactionSql): Transaction => ({
-  sql: tag((text, values) => started(client(text, ...(values as postgres.ParameterOrFragment<never>[])))),
-  query: async <Row>(text: string, values: unknown[] = []) => ({ rows: (await started(client.unsafe(text, values as never[]))) as Row[] }),
-});
-
-/** The client sends a query only once it is awaited; a forgotten `await` must not lose a write. */
-async function started(query: PromiseLike<Iterable<unknown>>): Promise<unknown[]> {
-  return [...(await query)];
+function statements(client: postgres.TransactionSql, sent: Promise<unknown>[]): Transaction {
+  /** The client sends a query only once it is awaited; a forgotten `await` must not lose a write. */
+  const send = (query: PromiseLike<Iterable<unknown>>): Promise<unknown[]> => {
+    const rows = (async () => [...(await query)])();
+    rows.catch(() => {});
+    sent.push(rows);
+    return rows;
+  };
+  return {
+    sql: tag((text, values) => send(client(text, ...(values as postgres.ParameterOrFragment<never>[])))),
+    query: async <Row>(text: string, values: unknown[] = []) => ({ rows: (await send(client.unsafe(text, values as never[]))) as Row[] }),
+  };
 }
 
 /** The template tag. A text built by hand never gets past it. */
@@ -212,8 +231,8 @@ function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<un
   }) as Sql;
 }
 
-/** Connection lost, resources gone, shutting down, or the sign-in refused while a password changes. */
-const GONE = /^(08|53|57)|^28/;
+/** Connection lost, resources gone, shutting down, over a time limit, or the sign-in refused while a password changes. */
+const GONE = /^(08|53|57|28|25P0[34])/;
 /** The client's own codes, the system's and those of TLS. */
 const LOST = /^(CONNECT|QUERY_TIMEOUT|QUEUE_TIMEOUT|E[A-Z]+$|ERR_TLS|.*CERT|UNABLE_TO|SSL|SERVER_)/;
 

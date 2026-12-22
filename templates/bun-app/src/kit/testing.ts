@@ -4,7 +4,9 @@
  * so the app runs its real client against it. Never part of the image.
  *
  * PGlite is one session. A transaction therefore holds the whole database
- * until it ends; other connections wait, as they would for a lock.
+ * until it ends; other connections wait, as they would for a lock. It also
+ * hangs for good once `transaction_timeout` runs out, so here that limit is
+ * only noted and never ends anything.
  */
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { TLSSocket } from "node:tls";
@@ -96,7 +98,9 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
       await server.before?.(request.toString("latin1"));
       if (socket.destroyed) return;
       release ??= await session();
-      const answer = Buffer.from(await pglite.execProtocolRaw(request));
+      // As long as before, and a name without a meaning: the lengths in the message stay right.
+      const text = request.toString("latin1").replace("then 'transaction_timeout' else", "then 'transaction.timeout' else");
+      const answer = Buffer.from(await pglite.execProtocolRaw(Buffer.from(text, "latin1")));
       if (!socket.destroyed) socket.write(answer);
       // ReadyForQuery (Z, length 5) at the end: I is idle, T and E are in a transaction.
       if (answer.subarray(-6).equals(READY_IDLE)) {

@@ -175,7 +175,7 @@ describe('Rückgängig through the fixture responder', () => {
     await waitFor(() => expect(screen.getByRole('link', { name: /^Offen/ }).textContent).toBe('Offen5'));
   });
 
-  test('a Rückgängig the component refuses takes the item out again and says so', async () => {
+  test('a Rückgängig the server refuses takes the item out again and says so', async () => {
     const user = userEvent.setup();
     const refuse =
       (fetch: FetchLike): FetchLike =>

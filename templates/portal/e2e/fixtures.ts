@@ -37,7 +37,7 @@ export const test = guarded.extend<{ fresh: void }>({
 
 /**
  * Every journey starts with no one's Offen settled and no send counted:
- * the component keeps each user's Offen actions under `offen.<org>.<user>`
+ * the server keeps each user's Offen actions under `offen.<org>.<user>`
  * and their read cursors and sends of the last minute under
  * `cursor.<org>.<user>`, in the bucket `chat-state` (src/chat/mod.rs). A
  * journey that failed before its Rückgängig must not leave its action to

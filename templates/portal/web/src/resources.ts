@@ -101,7 +101,7 @@ export function useOffenAction(): (item: A.BallItem, action: A.OffenAction, choi
   );
 }
 
-/** Mine first, then others', each oldest first, then by id: the component's order. */
+/** Mine first, then others', each oldest first, then by id: the server's order. */
 function offenOrder(a: A.BallItem, b: A.BallItem): number {
   if (a.mine !== b.mine) return a.mine ? -1 : 1;
   // As instants: RFC 3339 texts of one instant can differ ("…:00Z", "…:00.000Z").
@@ -121,7 +121,7 @@ function useVisible(): boolean {
 }
 
 /**
- * Rückgängig on an action the component accepted: the item is back at
+ * Rückgängig on an action the server accepted: the item is back at
  * once, in its place, and leaves again when the write fails.
  */
 export function useOffenUndo(): (item: A.BallItem, actionId: string) => Promise<Result<A.OffenActionAccepted>> {
@@ -175,7 +175,7 @@ export function useSend(): (channel: string, request: A.SendMessageRequest, key?
     async (channel, request, idempotencyKey = actionKey()) => {
       const result = await client.request('chat.send', { params: { id: channel }, body: request, key: idempotencyKey });
       const key = keyOf('chat.messages', { params: { id: channel } });
-      // Sent, or no answer: the component may have stored it all the same.
+      // Sent, or no answer: the server may have stored it all the same.
       if (key !== null && (result.ok || result.status === 0)) cache.invalidate(key.url);
       return result;
     },

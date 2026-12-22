@@ -129,6 +129,8 @@ fn head_has_the_headers_without_the_body() {
         assert!(res.header("cache-control").is_some(), "{path}");
         assert!(res.header("content-security-policy").is_some(), "{path}");
         assert!(res.body.is_empty(), "{path}");
+        let whole = get(path).body.len().to_string();
+        assert_eq!(res.header("content-length"), Some(whole.as_str()), "{path}");
     }
     assert_eq!(send(request(Method::HEAD, "/")).status, 200);
 }

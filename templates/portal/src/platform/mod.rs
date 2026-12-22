@@ -61,7 +61,7 @@ use self::wire::{
 };
 use crate::kit::{Bus, Host, KitError};
 
-/// The capabilities this component calls, in the order `app.toml` names
+/// The capabilities this server calls, in the order `app.toml` names
 /// them under `[capabilities] platform`; a test holds the two equal.
 pub const CAPABILITIES: [Capability; 3] = Capability::ALL;
 
@@ -74,7 +74,7 @@ pub const HANDLER_BUDGET: Duration = Duration::from_secs(8);
 /// A call with less time than this left is not sent.
 pub const MIN_CALL: Duration = Duration::from_millis(100);
 
-/// A monotonic clock, for the budget. The component's `Ambient` is one.
+/// A monotonic clock, for the budget. The server's `Ambient` is one.
 pub trait Clock: Send + Sync + 'static {
     /// A monotonic instant in nanoseconds.
     fn monotonic_ns(&self) -> u64;
@@ -149,7 +149,7 @@ pub enum PlatformError {
     /// Nobody serves the subject, or the connection is down.
     Unavailable(String),
     /// The host refused the subject or a header: `app.toml`, the grant
-    /// or the component is wrong.
+    /// or the server is wrong.
     Denied(String),
     /// A reply that breaks the protocol.
     Malformed(String),

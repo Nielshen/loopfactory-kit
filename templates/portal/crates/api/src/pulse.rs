@@ -10,7 +10,7 @@ use crate::validate;
 
 /// The pulse's query.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PulseQuery {
     /// The `cursor` of the previous pulse; none on the first.
@@ -21,12 +21,12 @@ pub struct PulseQuery {
 
 /// Counts and revisions for one organisation and user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Pulse {
     /// For the next pulse.
     pub cursor: Cursor,
-    /// The component's build; a change offers a reload.
+    /// The server's build; a change offers a reload.
     pub build: String,
     pub offen: OffenCounts,
     /// The channels the user can read, with their last sequence.
@@ -39,7 +39,7 @@ pub struct Pulse {
 
 /// How many items are open, and the projection's revision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct OffenCounts {
     /// With me.
@@ -51,7 +51,7 @@ pub struct OffenCounts {
 
 /// One channel in the pulse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelPulse {
     pub id: ChannelId,
@@ -67,7 +67,7 @@ pub struct ChannelPulse {
 /// The revisions of the resources the pulse watches. A resource whose
 /// source is down has none, and its section says why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct PulseRevs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,7 +78,7 @@ pub struct PulseRevs {
 
 /// The state of each source the console reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Sections {
     pub chat: SectionState,
@@ -89,7 +89,7 @@ pub struct Sections {
 /// `stale`: the last answer is older than its refresh interval.
 /// `unavailable`: the source did not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum SectionState {
     Ok,

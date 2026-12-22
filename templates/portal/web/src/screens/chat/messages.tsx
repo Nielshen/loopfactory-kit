@@ -144,7 +144,7 @@ export function MessageItem({
 /**
  * A message of mine on its way: greyed while it is sent, with the reason
  * and Erneut senden when it was not. It has the id it will have, so the
- * row stays where it is when the component confirms it.
+ * row stays where it is when the server confirms it.
  */
 export function OutgoingItem({
   entry,

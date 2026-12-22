@@ -12,7 +12,7 @@ export type MessagePage = { items: Array<Message>,
  * The sequence to pass on to go on in the same direction.
  *
  * A page read with `after`, or the newest page, always carries it: the
- * sequence of the newest message the component included, or the
+ * sequence of the newest message the server included, or the
  * `after` it was given when there is nothing new. A client that drops
  * a message of a later build still moves its cursor and its read mark
  * past it. A page read with `before` (history) carries the sequence to

@@ -4,12 +4,12 @@
 //! Each file is embedded once. A text file the frontend build compressed
 //! (`web/scripts/compress.ts` writes `<file>.gz` beside it) is embedded as
 //! its gzip only, under the original's path and content type; the static
-//! files inflate it for the rare client that does not accept gzip. Source
+//! files inflate it, once, for the rare client that does not accept gzip. Source
 //! maps are never embedded.
 
-use std::borrow::Cow;
 use std::io::Read as _;
 
+use axum::body::Bytes;
 use flate2::bufread::GzDecoder;
 
 /// How an embedded body is encoded.
@@ -32,7 +32,7 @@ impl Encoding {
 }
 
 /// One embedded file.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct Asset {
     /// The URL path, starting with `/`.
     pub path: &'static str,
@@ -43,6 +43,26 @@ pub struct Asset {
     pub body: &'static [u8],
     /// How `body` is encoded.
     pub encoding: Encoding,
+    /// The file's own bytes once a client needed them.
+    pub inflated: Inflated,
+}
+
+/// A place for a file's own bytes, empty until the first client that needs
+/// them; from then on every such client gets the same memory. Otherwise a
+/// thousand clients that read slowly would hold a thousand copies.
+#[derive(Debug, Default)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "a server lives between requests, and this value never changes once it is there"
+)]
+pub struct Inflated(std::sync::OnceLock<Result<Bytes, InflateError>>);
+
+#[expect(clippy::disallowed_types, reason = "as above")]
+impl Inflated {
+    /// The empty place.
+    pub const fn new() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
 }
 
 /// A stored gzip body that does not inflate: a broken build.
@@ -52,10 +72,13 @@ pub struct InflateError;
 impl Asset {
     /// The file's own bytes: the body as it is, or inflated when it is
     /// gzip.
-    pub fn decoded(&self) -> Result<Cow<'static, [u8]>, InflateError> {
+    pub fn decoded(&self) -> Result<Bytes, InflateError> {
         match self.encoding {
-            Encoding::Identity => Ok(Cow::Borrowed(self.body)),
-            Encoding::Gzip => inflate(self.body).map(Cow::Owned),
+            Encoding::Identity => Ok(Bytes::from_static(self.body)),
+            Encoding::Gzip => {
+                let inflated = || inflate(self.body).map(Bytes::from);
+                self.inflated.0.get_or_init(inflated).clone()
+            }
         }
     }
 }

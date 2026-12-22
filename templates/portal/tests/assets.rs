@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, Request};
 use common::{Answer, FIRST_NONCE, assert_error, host};
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use portal::assets::{ASSETS, Asset, Encoding, InflateError};
+use portal::assets::{ASSETS, Asset, Encoding, InflateError, Inflated};
 use portal::http::static_files::{CACHE_IMMUTABLE, CACHE_NO_STORE, CACHE_REVALIDATE, accepts_gzip};
 use portal::kit::fake::block_on;
 
@@ -47,30 +47,35 @@ fn assets() -> &'static [Asset] {
             content_type: "text/html; charset=utf-8",
             body: leak(gzip(INDEX)),
             encoding: Encoding::Gzip,
+            inflated: Inflated::new(),
         },
         Asset {
             path: "/assets/app-abc123.js",
             content_type: "text/javascript; charset=utf-8",
             body: stored,
             encoding: Encoding::Gzip,
+            inflated: Inflated::new(),
         },
         Asset {
             path: "/assets/app-abc123.css",
             content_type: "text/css; charset=utf-8",
             body: b"body{}",
             encoding: Encoding::Identity,
+            inflated: Inflated::new(),
         },
         Asset {
             path: "/theme.js",
             content_type: "text/javascript; charset=utf-8",
             body: stored,
             encoding: Encoding::Gzip,
+            inflated: Inflated::new(),
         },
         Asset {
             path: "/assets/broken-abc123.js",
             content_type: "text/javascript; charset=utf-8",
             body: leak(broken),
             encoding: Encoding::Gzip,
+            inflated: Inflated::new(),
         },
     ]))
 }
@@ -103,10 +108,11 @@ fn inflate(bytes: &[u8]) -> Vec<u8> {
         content_type: "application/octet-stream",
         body: leak(bytes.to_vec()),
         encoding: Encoding::Gzip,
+        inflated: Inflated::new(),
     }
     .decoded()
     .unwrap()
-    .into_owned()
+    .to_vec()
 }
 
 #[test]
@@ -185,6 +191,16 @@ fn head_names_the_encoding_without_a_body() {
     assert!(res.body.is_empty(), "{:?}", res.body);
 }
 
+/// A thousand slow clients without gzip hold one copy, not a thousand.
+#[test]
+fn every_client_gets_the_same_inflated_bytes() {
+    for asset in assets() {
+        if let (Ok(first), Ok(second)) = (asset.decoded(), asset.decoded()) {
+            assert_eq!(first.as_ptr(), second.as_ptr(), "{}", asset.path);
+        }
+    }
+}
+
 #[test]
 fn a_stored_body_that_does_not_inflate_is_a_500() {
     let res = get("/assets/broken-abc123.js", None);
@@ -213,6 +229,7 @@ fn decoded_refuses_truncated_corrupt_and_trailing_bytes() {
             content_type: "text/javascript; charset=utf-8",
             body: leak(body),
             encoding: Encoding::Gzip,
+            inflated: Inflated::new(),
         };
         assert_eq!(asset.decoded().err(), Some(InflateError), "{name}");
     }
@@ -221,6 +238,7 @@ fn decoded_refuses_truncated_corrupt_and_trailing_bytes() {
         content_type: "text/javascript; charset=utf-8",
         body: b"hello",
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     };
     assert_eq!(asset.decoded().unwrap().as_ref(), b"hello");
 }

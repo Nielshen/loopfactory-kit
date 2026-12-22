@@ -17,7 +17,7 @@ use crate::validate::{self, MAX_LIMIT};
 
 /// The query of `GET /api/v1/offen`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OffenQuery {
     /// The `nextCursor` of the previous page.
@@ -32,7 +32,7 @@ pub struct OffenQuery {
 
 /// A page of items: mine first, then others', each by time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct OffenPage {
     pub items: Vec<BallItem>,
@@ -44,7 +44,7 @@ pub struct OffenPage {
 /// Something that needs a person: what it is, why it is with them, who
 /// holds it, what ✓ does, and where it lives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct BallItem {
     pub id: ItemId,
@@ -80,7 +80,7 @@ pub struct BallItem {
 
 /// Where an item comes from, with what the row needs of its source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
@@ -110,7 +110,7 @@ pub enum ItemSource {
 
 /// The kinds of owner task `insight` reports, with its names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 #[expect(
     clippy::enum_variant_names,
@@ -124,7 +124,7 @@ pub enum TaskKind {
 
 /// Why an item is with its holder. The client words each in German.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
     /// The alert fires and nobody holds it.
@@ -142,7 +142,7 @@ pub enum Reason {
 
 /// A quick answer offered in the row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Choice {
     pub id: ChoiceId,
@@ -153,7 +153,7 @@ pub struct Choice {
 
 /// What the holder can do with an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum OffenAction {
     /// ✓: hides the item for me; the source's state still decides.
@@ -166,7 +166,7 @@ pub enum OffenAction {
 
 /// The body of `POST /api/v1/offen/{id}/actions`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OffenActionRequest {
     #[garde(skip)]
@@ -190,7 +190,7 @@ fn choice_matches(action: OffenAction) -> impl FnOnce(&Option<ChoiceId>, &()) ->
 
 /// The answer to an action: its id, for Rückgängig.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct OffenActionAccepted {
     pub action_id: ActionId,

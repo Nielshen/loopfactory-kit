@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Builds the component and runs it under `wash dev`, then runs
-# test/smoke.ts, validates the component (wasm-tools validate), checks the
-# size budgets (scripts/size.ts), proves the component and web/dist hold
-# none of the fake capabilities (test/no-fake.ts), and compares its real
-# imports and exports with test/component.wit.snapshot.
-# No cluster, no credentials: a local nats-server stands in for the
+# Builds the server for release and runs it against a local nats-server,
+# then runs test/smoke.ts, stops it as Kubernetes does, checks the size
+# budgets (scripts/size.ts), proves the server and web/dist hold none of
+# the fake capabilities (test/no-fake.ts), and runs the tests that need a
+# real nats-server (tests/nats.rs).
+# No cluster, no credentials: the local nats-server stands in for the
 # platform's, and test/smoke.ts starts the fake capabilities on it. Needs
-# on PATH: wash, nats-server, wasm-tools, openssl, bun, cargo (rustup
-# reads rust-toolchain.toml).
-# Uses 127.0.0.1:4222 and :8000; the fake login page takes a free port.
-# The logs stay in artifacts/smoke/.
+# on PATH: nats-server, openssl, curl, bun, cargo (rustup reads
+# rust-toolchain.toml).
+# Uses 127.0.0.1:4222, :8000 and :8081 (health); the fake login page and the tests take
+# free ports. The logs stay in artifacts/smoke/.
 #
 #   test/smoke.sh [--journeys]
 #
 # With --journeys, the browser journeys (e2e/) run against the same
-# component and NATS after the smoke test; their report goes to
+# server and NATS after the smoke test; their report goes to
 # artifacts/verify/. They need a Chromium headless shell: CHROMIUM_PATH,
 # or `bun x playwright install --only-shell chromium` once.
 set -euo pipefail
@@ -28,7 +28,12 @@ for arg in "$@"; do
   esac
 done
 
-component=target/wasm32-wasip2/release/portal.wasm
+for tool in nats-server openssl curl bun cargo; do
+  command -v "$tool" >/dev/null || { echo "smoke: $tool is not on PATH" >&2; exit 1; }
+done
+
+server=target/release/portal
+app=http://127.0.0.1:8000
 
 work="$(mktemp -d)"
 logs=artifacts/smoke
@@ -42,48 +47,58 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# With JetStream, as the chat's grant in .wash/config.yaml expects.
+bun run --cwd web build
+cargo build --release --locked
+
+# The server starts before NATS is there and serves the UI; the calls to
+# NATS work as soon as it is (test/smoke.ts waits for its own connection).
+NATS_URL=nats://127.0.0.1:4222 BIND=127.0.0.1 PORT=8000 "$server" >"$logs/server.log" 2>&1 &
+server_pid=$!
+pids+=("$server_pid")
+if ! curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8081/healthz >/dev/null; then
+  cat "$logs/server.log" >&2
+  exit 1
+fi
+echo "smoke: healthy without NATS"
+
+# With JetStream, for the chat's stream and bucket.
 nats-server -js -sd "$work/jetstream" -a 127.0.0.1 -p 4222 >"$logs/nats.log" 2>&1 &
 pids+=("$!")
 
-wash dev --non-interactive >"$logs/wash.log" 2>&1 &
-pids+=("$!")
-
-if ! bun test/smoke.ts http://127.0.0.1:8000 127.0.0.1:4222 2>&1 | tee "$logs/smoke.log"; then
-  echo "--- wash dev log (last 40 lines)" >&2
-  tail -n 40 "$logs/wash.log" >&2
+if ! bun test/smoke.ts "$app" 127.0.0.1:4222 2>&1 | tee "$logs/smoke.log"; then
+  echo "--- the server's log (last 40 lines)" >&2
+  tail -n 40 "$logs/server.log" >&2
   exit 1
 fi
 
-# The browser journeys, on the same component and NATS; e2e/platform.setup.ts
+# The browser journeys, on the same server and NATS; e2e/platform.setup.ts
 # starts the fake capabilities again. A red journey fails the run after the
 # checks below.
 journeys_failed=false
 if [ "$journeys" = true ]; then
   rm -rf artifacts/verify/test-results
-  if ! APP_URL=http://127.0.0.1:8000 NATS_ADDRESS=127.0.0.1:4222 bun x --bun playwright test -c e2e/playwright.config.ts; then
+  if ! APP_URL="$app" NATS_ADDRESS=127.0.0.1:4222 bun x --bun playwright test -c e2e/playwright.config.ts; then
     journeys_failed=true
   fi
 fi
 
-# The release component is valid WebAssembly and a valid component.
-wasm-tools validate "$component"
-echo "smoke: the component validates"
+# SIGTERM ends it in order, with exit code 0.
+kill -TERM "$server_pid"
+if ! wait "$server_pid"; then
+  echo "smoke: the server did not stop in order; see $logs/server.log" >&2
+  exit 1
+fi
+echo "smoke: the server stopped in order"
 
-# Neither the component nor the UI it embeds carries the fake.
-bun test/no-fake.ts "$component" web/dist
+# Neither the server nor the UI it embeds carries the fake.
+bun test/no-fake.ts "$server" web/dist
 
-# The size budgets: the component, scripts, CSS and fonts, each with its
+# The size budgets: the server, scripts, CSS and fonts, each with its
 # change against scripts/size.json; fails over a hard limit.
 bun scripts/size.ts
 
-# A new import is reviewed like a new grant: update the snapshot with
-#   wash inspect target/wasm32-wasip2/release/portal.wasm > test/component.wit.snapshot
-if ! wash inspect "$component" 2>/dev/null | diff -u test/component.wit.snapshot -; then
-  echo "the component's imports or exports changed: review and update test/component.wit.snapshot" >&2
-  exit 1
-fi
-echo "smoke: the component's WIT matches the snapshot"
+# What each NATS error means, permissions and TLS, on servers of its own.
+cargo test --locked --test nats -- --ignored
 
 if [ "$journeys_failed" = true ]; then
   echo "smoke: a browser journey failed; see artifacts/verify/playwright.json" >&2

@@ -3,7 +3,7 @@ import { startPlatform } from '../scripts/platform.ts';
 /**
  * Playwright's global setup: the platform's part (scripts/platform.ts), the
  * chat's stream and bucket and the fake capabilities with their login page,
- * on the nats-server that `wash dev` uses. With the fixtures' own times
+ * on the nats-server that the server uses. With the fixtures' own times
  * (`clock: 'fixture'`): every page runs its clock from `FIXTURE_NOW`
  * (fixtures.ts), so what the screens show does not depend on the day.
  *

@@ -1,39 +1,48 @@
-//! The host seam (ADR 0014): app and kit code reach the host only through
-//! `wasi:*` interfaces and the kit traits. Everything host-specific lives
-//! in `src/host.rs`, and the component imports nothing else.
+//! The host seam (ADR 0014): app and kit code reach the outside only
+//! through the kit's traits and `Ambient`. What touches the outside itself
+//! (sockets, NATS, the environment, the operating system) lives in one
+//! file each, and nowhere else.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Host interfaces the platform offers beside built-in WASI. A world may
-/// import these, and only `src/host.rs` may bind them.
-const HOST_INTERFACES: &[&str] = &["wasmcloud:nats/", "wasmcloud:postgres/"];
-
-/// What marks host bindings, or code pulled in from elsewhere, in Rust
-/// code. Matched against the code without comments and without
-/// whitespace, so `generate! (` and `# [path` count too. A macro is
-/// matched by its name and `!` alone: any of `(`, `[` or `{` may follow.
-/// In dense code `include!` is no part of `include_str!` or
-/// `include_bytes!`.
+/// What reaches the outside, and the only file that may name it. Matched
+/// against the code without comments and without whitespace, so a line
+/// break in a path hides nothing.
 ///
-/// A lexical check cannot see what a macro expands to (a `macro_rules!`
-/// that builds `#[path]`, say). The backstop for that is the import
-/// snapshot below: whatever the code binds, the component's real imports
-/// must match `test/component.wit.snapshot`.
-const BINDING_MARKERS: &[&str] = &[
-    "wasmcloud::",
-    "wasmcloud:",
-    "generate!",
-    "wit_bindgen",
+/// A lexical check cannot see what a macro expands to, nor every way to
+/// write an import. The backstop is `clippy.toml`, which refuses the items
+/// of the standard library and tokio's sockets by their type.
+const SEAMS: &[(&str, &str)] = &[
+    ("async_nats", "src/nats.rs"),
+    ("nkeys", "src/nats.rs"),
+    ("hyper::", "src/server.rs"),
+    ("hyper_util", "src/server.rs"),
+    ("tokio::net", "src/server.rs"),
+    ("std::env::", "src/main.rs"),
+    ("tokio::signal", "src/main.rs"),
+    ("SystemTime", "src/host.rs"),
+    ("getrandom", "src/host.rs"),
+    ("stdout()", "src/host.rs"),
+];
+
+/// Code from elsewhere, which this check would not see, and imports that
+/// split a path or rename a crate, so that no marker matches. In dense code
+/// `include!` is no part of `include_str!` or `include_bytes!`.
+const HIDDEN_CODE: &[&str] = &[
     "include!",
     "#[path",
+    "tokio::{",
+    "tokioas",
+    "hyperas",
+    "std::{env",
 ];
 
 /// What marks a `#[path]` hidden in a `cfg_attr`.
 const CFG_ATTR_PATH: &str = "cfg_attr(…path=";
 
-/// The one `include!` outside `src/host.rs`: the file list `build.rs`
-/// writes, which the test below checks too.
+/// The one `include!`: the file list `build.rs` writes, which the test
+/// below checks too.
 const ASSETS_INCLUDE: (&str, &str) = (
     "src/assets.rs",
     r#"include!(concat!(env!("OUT_DIR"),"/assets.rs"));"#,
@@ -203,9 +212,10 @@ fn raw_string_end(chars: &[char], start: usize) -> Option<usize> {
 /// The markers in `code`, ignoring whitespace.
 fn markers_in(code: &str) -> Vec<&'static str> {
     let dense: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut found: Vec<&'static str> = BINDING_MARKERS
+    let mut found: Vec<&'static str> = SEAMS
         .iter()
-        .copied()
+        .map(|(marker, _)| *marker)
+        .chain(HIDDEN_CODE.iter().copied())
         .filter(|marker| dense.contains(marker))
         .collect();
     let path_in_cfg_attr = dense.match_indices("cfg_attr(").any(|(at, open)| {
@@ -253,39 +263,51 @@ fn outside_strings_until_close(rest: &str) -> String {
 }
 
 #[test]
-fn no_host_binding_outside_host_rs() {
+fn the_outside_is_reached_only_from_its_seam() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
     rust_files(&root.join("crates"), &mut files);
-    files.push(root.join("build.rs"));
     assert!(files.len() > 10, "found only {files:?}");
 
-    let host = root.join("src/host.rs");
-    assert!(files.contains(&host), "src/host.rs is missing");
     let mut offenders = Vec::new();
-    for file in files.iter().filter(|f| **f != host) {
+    let mut used = Vec::new();
+    for file in &files {
         let mut code = code_of(&fs::read_to_string(file).unwrap());
         if file.ends_with(ASSETS_INCLUDE.0) {
             let dense: String = code.chars().filter(|c| !c.is_whitespace()).collect();
             assert_eq!(dense.matches(ASSETS_INCLUDE.1).count(), 1, "{dense}");
             code = dense.replace(ASSETS_INCLUDE.1, "");
         }
+        // Tests and the crate that generates TypeScript run on a developer's
+        // machine, not in the server.
+        if file.components().any(|part| part.as_os_str() == "tests") {
+            continue;
+        }
         for marker in markers_in(&code) {
-            offenders.push(format!("{}: {marker}", file.display()));
+            let seam = SEAMS.iter().find(|(name, _)| *name == marker);
+            if seam.is_some_and(|(_, home)| **file == root.join(home)) {
+                used.push(marker);
+            } else {
+                offenders.push(format!("{}: {marker}", file.display()));
+            }
         }
     }
     assert_eq!(offenders, Vec::<String>::new());
 
-    // And host.rs is where they are.
-    let host = code_of(&fs::read_to_string(host).unwrap());
-    assert!(host.contains("generate!"));
+    // And each seam is still where the list says, or the list is stale.
+    let missing: Vec<&str> = SEAMS
+        .iter()
+        .map(|(marker, _)| *marker)
+        .filter(|marker| !used.contains(marker))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
 }
 
 /// What `build.rs` writes for `src/assets.rs` to include: only the file
-/// list, with `include_bytes!` of the files, no binding and no other code.
+/// list, with `include_bytes!` of the files, and no other code.
 #[test]
-fn the_included_file_list_holds_no_binding() {
+fn the_included_file_list_reaches_nothing() {
     let generated = Path::new(env!("OUT_DIR")).join("assets.rs");
     let code = code_of(&fs::read_to_string(generated).unwrap());
     assert!(code.contains("pub static ASSETS: &[Asset]"), "{code}");
@@ -294,24 +316,21 @@ fn the_included_file_list_holds_no_binding() {
 
 #[test]
 fn the_comment_filter_keeps_code() {
-    assert_eq!(code_of("let a = 1; // wasmcloud::x"), "let a = 1; ");
-    assert_eq!(code_of("/// wit_bindgen\nuse x;"), "\nuse x;");
+    assert_eq!(code_of("let a = 1; // async_nats::x"), "let a = 1; ");
+    assert_eq!(code_of("/// async_nats\nuse x;"), "\nuse x;");
     assert_eq!(code_of("a /* x /* y */ z */ b"), "a   b");
 }
 
 #[test]
 fn a_comment_marker_in_a_literal_hides_nothing() {
     for line in [
-        r#"let u = "https://x"; wit_bindgen::generate!({});"#,
-        r##"let u = r#"a "// b"#; wit_bindgen::x();"##,
-        r#"let c = '"'; let s = "//"; wit_bindgen::x();"#,
-        r"let q = '\''; fn f<'a>(x: &'a str) {} wit_bindgen::x();",
-        "let s = \"a\\\"//\"; wit_bindgen::x();",
+        r#"let u = "https://x"; async_nats::connect("");"#,
+        r##"let u = r#"a "// b"#; async_nats::x();"##,
+        r#"let c = '"'; let s = "//"; async_nats::x();"#,
+        r"let q = '\''; fn f<'a>(x: &'a str) {} async_nats::x();",
+        "let s = \"a\\\"//\"; async_nats::x();",
     ] {
-        assert!(
-            markers_in(&code_of(line)).contains(&"wit_bindgen"),
-            "{line}"
-        );
+        assert!(markers_in(&code_of(line)).contains(&"async_nats"), "{line}");
     }
 }
 
@@ -323,14 +342,9 @@ fn includes_and_path_attributes_are_markers() {
         (r#"include!{"elsewhere.rs"}"#, "include!"),
         (r#"include!["elsewhere.rs"];"#, "include!"),
         (r#"include ! { "elsewhere.rs" }"#, "include!"),
-        ("wb::generate!{ world: \"app\" }", "generate!"),
-        ("wb::generate![world]", "generate!"),
         ("#[path = \"x.rs\"] mod a;", "#[path"),
         ("# [ path = \"x.rs\" ] mod a;", "#[path"),
-        (
-            "#[cfg_attr(target_arch = \"wasm32\", path = \"x.rs\")] mod a;",
-            CFG_ATTR_PATH,
-        ),
+        ("#[cfg_attr(unix, path = \"x.rs\")] mod a;", CFG_ATTR_PATH),
         (
             "#[cfg_attr(all(), doc = \"]\", path = \"x.rs\")] mod a;",
             CFG_ATTR_PATH,
@@ -343,7 +357,10 @@ fn includes_and_path_attributes_are_markers() {
             "#[cfg_attr(a, cfg_attr(b, path = \"x.rs\"))] mod a;",
             CFG_ATTR_PATH,
         ),
-        ("wit_bindgen :: generate ! ({})", "generate!"),
+        ("tokio :: net :: TcpStream", "tokio::net"),
+        ("use tokio::{net::TcpStream, time};", "tokio::{"),
+        ("use tokio as t;", "tokioas"),
+        ("use hyper as h;", "hyperas"),
     ] {
         assert!(markers_in(&code_of(line)).contains(&marker), "{line}");
     }
@@ -362,7 +379,7 @@ fn includes_and_path_attributes_are_markers() {
 /// dev-dependency on the crate itself with `test-support`. Only resolver 2
 /// or 3 keeps that feature out of normal builds; resolver 1, the default of
 /// a virtual workspace without the key, would build the fake into the
-/// component. So the workspace this crate belongs to, here or in a product
+/// server. So the workspace this crate belongs to, here or in a product
 /// repo, sets it.
 #[test]
 fn the_workspace_resolver_keeps_the_test_host_out_of_builds() {
@@ -386,65 +403,4 @@ fn the_workspace_resolver_keeps_the_test_host_out_of_builds() {
         resolver == ["\"3\""] || resolver == ["\"2\""],
         "the workspace must set resolver = \"3\" (or \"2\"), found {resolver:?}"
     );
-}
-
-/// The package of every `import` line in WIT text.
-fn imports(wit: &str) -> Vec<String> {
-    wit.lines()
-        .filter_map(|line| line.trim().strip_prefix("import "))
-        .map(|rest| rest.trim_end_matches(';').trim().to_owned())
-        .collect()
-}
-
-fn allowed(import: &str) -> bool {
-    import.starts_with("wasi:") || HOST_INTERFACES.iter().any(|h| import.starts_with(h))
-}
-
-#[test]
-fn the_world_imports_only_wasi_and_listed_host_interfaces() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let world = fs::read_to_string(root.join("wit/world.wit")).unwrap();
-    let imports = imports(&world);
-    assert!(!imports.is_empty(), "no import found");
-    let refused: Vec<&String> = imports.iter().filter(|i| !allowed(i)).collect();
-    assert!(refused.is_empty(), "{refused:?}");
-}
-
-/// Imports of the world that no code calls yet. The linker drops an
-/// import nothing calls, so the built component, and with it the
-/// snapshot, does not have it. Each entry names the code that will call
-/// it, and leaves this list in the pull request that does: the test below
-/// fails as soon as the snapshot has it.
-const NOT_CALLED_YET: &[(&str, &str)] = &[];
-
-/// `test/component.wit.snapshot` is what the built component really
-/// imports (`wash inspect`; `test/smoke.sh` fails when it differs). The
-/// same rule holds for it, and every explicit import of the world is in
-/// it, unless it is listed in `NOT_CALLED_YET`.
-#[test]
-fn the_committed_import_snapshot_holds_the_same_rule() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let snapshot = fs::read_to_string(root.join("test/component.wit.snapshot")).unwrap();
-    let real = imports(&snapshot);
-    let refused: Vec<&String> = real.iter().filter(|i| !allowed(i)).collect();
-    assert!(refused.is_empty(), "{refused:?}");
-    assert!(snapshot.contains("export wasi:http/handler@0.3.2;"));
-
-    let world = imports(&fs::read_to_string(root.join("wit/world.wit")).unwrap());
-    for import in &world {
-        if NOT_CALLED_YET.iter().any(|(name, _)| name == import) {
-            assert!(
-                !real.contains(import),
-                "{import} is called now: remove it from NOT_CALLED_YET"
-            );
-        } else {
-            assert!(real.contains(import), "{import} is not in the snapshot");
-        }
-    }
-    for (name, _) in NOT_CALLED_YET {
-        assert!(
-            world.iter().any(|i| i == name),
-            "{name} is not in the world"
-        );
-    }
 }

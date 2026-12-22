@@ -4,7 +4,7 @@
  * model; this is the part of it the console needs.
  *
  * - A resource's key is its full URL, path parameters and query included
- *   (`keyOf`), because the component's `ETag` names the build and the user,
+ *   (`keyOf`), because the server's `ETag` names the build and the user,
  *   not the path.
  * - Stale-while-revalidate: a screen gets the last value at once; a watched
  *   resource reloads when it is missing, failed, invalidated or older than
@@ -18,7 +18,7 @@
  * - `mutate` patches optimistically, rolls back when the write fails, and
  *   keeps the patch after success until a load that started later lands.
  * - `mutate` also reloads after a write that got no answer (status 0): the
- *   component may have applied it.
+ *   server may have applied it.
  * - `clear` drops everything: on `session-expired` (`connect`), on logout
  *   (`logout`), and when a `session` answer names another user than the
  *   last one (a sign-in as someone else in another tab); after that switch
@@ -52,7 +52,7 @@ export type State = 'loading' | 'ready' | 'stale' | 'error' | 'forbidden';
 export interface Snapshot<T> {
   readonly data: T | undefined;
   readonly state: State;
-  /** When the value was last confirmed by the component (the clock's ms). */
+  /** When the value was last confirmed by the server (the clock's ms). */
   readonly at: number | null;
   /** Why the last load failed; `null` after a success. */
   readonly error: ApiError | null;
@@ -161,7 +161,7 @@ class Entry<T> implements Handle {
     this.recompute();
   }
 
-  /** The value shown: the component's, under the pending patches. */
+  /** The value shown: the server's, under the pending patches. */
   recompute(): void {
     let view = this.base;
     if (view !== undefined) for (const patch of this.patches) view = patch.update(view);
@@ -432,7 +432,7 @@ export function createCache(clock: Pick<Clock, 'now'> = systemClock): Cache {
     } else {
       e.patches = e.patches.filter((pending) => pending !== patch);
       e.recompute();
-      // No answer: the component may have applied the write all the same.
+      // No answer: the server may have applied the write all the same.
       if (result.status === 0) {
         e.mark(loads);
         e.reload();
@@ -486,7 +486,7 @@ export function refreshOnFocus(cache: Pick<Cache, 'invalidate'>, target: Pick<Ev
   return () => target.removeEventListener('focus', refresh);
 }
 
-/** Signs out: the cache is cleared whatever the component answers. */
+/** Signs out: the cache is cleared whatever the server answers. */
 export async function logout(client: Pick<Client, 'request'>, cache: Cache): Promise<Result<LogoutAnswer>> {
   try {
     return await client.request('auth.logout');

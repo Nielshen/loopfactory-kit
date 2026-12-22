@@ -3,7 +3,7 @@ import type { Role, Session } from '@/api/gen';
 /**
  * The roles in plain words, as the account menu shows them. What a role may
  * see and do comes from the session (`features`, `permissions`), which the
- * component reads from the platform; this file only names the roles.
+ * server reads from the platform; this file only names the roles.
  */
 export const ROLES: Readonly<Record<Role, { label: string; says: string }>> = {
   owner: { label: 'Owner', says: 'Alles, auch Abo, Rechnungen und wer Owner ist.' },

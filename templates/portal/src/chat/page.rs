@@ -35,7 +35,7 @@ pub struct StoredMessage {
     pub channel: ChannelId,
     /// Who sent it.
     pub author: Actor,
-    /// When the component took it.
+    /// When the server took it.
     pub at: Timestamp,
     /// The message it replies to, in a thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]

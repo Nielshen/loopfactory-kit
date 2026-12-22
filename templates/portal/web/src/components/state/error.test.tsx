@@ -23,7 +23,7 @@ describe('ErrorState', () => {
     expect(await a11yViolations()).toEqual([]);
   });
 
-  test('offers the request id to copy when the component answered', async () => {
+  test('offers the request id to copy when the server answered', async () => {
     const user = userEvent.setup();
     const copied: string[] = [];
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });

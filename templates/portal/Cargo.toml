@@ -5,15 +5,12 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
 # Its own workspace: the template is copied out of the kit on its own. In a
 # product repo it becomes `apps/<name>`: drop this table and move the pins
 # and the lints to the repo's workspace. That workspace must set
 # `resolver = "3"` (or "2"): a virtual workspace without it falls back to
 # resolver 1, which merges the dev-dependency's `test-support` into normal
-# builds, and the test host would be compiled into the component.
+# builds, and the test host would be compiled into the server.
 # `tests/seam.rs` checks it.
 [workspace]
 resolver = "3"
@@ -26,19 +23,32 @@ default-members = [".", "crates/domain", "crates/api"]
 # A version beside the path: cargo-deny counts a path without one as a wildcard.
 portal-api = { path = "crates/api", version = "=0.1.0" }
 portal-domain = { path = "crates/domain", version = "=0.1.0" }
-# No default features: they pull in hyper and tokio. `matched-path` names
-# the route template in the log line.
+# The NATS client, for `src/nats.rs` only: core request and reply, JetStream and
+# key-value, TLS through rustls with ring. No websockets, no object store.
+async-nats = { version = "=0.53.0", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10", "server_2_11", "server_2_12"] }
+# No default features: the server is `src/server.rs` on hyper itself, since
+# `axum::serve` sets no timeouts. `matched-path` names the route template in
+# the log line.
 axum = { version = "=0.8.9", default-features = false, features = ["matched-path"] }
 # Inflates a gzip asset for a client that does not accept gzip. Default
 # features: the pure-Rust backend (miniz_oxide), no C zlib.
 flate2 = "=1.1.11"
 # Validation of the API's inputs; `derive` only (no regex, url or email).
 garde = { version = "=0.23.0", default-features = false, features = ["derive"] }
+# Secure randomness from the operating system.
+getrandom = "=0.4.4"
+# The HTTP server, for `src/server.rs` only: HTTP/1.1, as the Gateway speaks it.
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
+# The runtime: two or more worker threads, so a busy request cannot keep the
+# health check from its answer.
+tokio = { version = "=1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The trait the request frame calls the Router through; axum implements it.
 tower-service = "=0.3.3"
-# TypeScript from the API types, for native builds only: never in the component.
+# TypeScript from the API types, for tests only: never in the server.
 ts-rs = "=12.0.1"
 # Snapshot tests, native tests only. Snapshots live in `snapshots/` beside
 # the test and are committed; under `CI=true` a changed one fails and
@@ -48,32 +58,45 @@ insta = { version = "=1.49.0", default-features = false }
 # Property tests, native tests only. Without default features: no `fork`
 # (a child process per case) and no `timeout`.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-wit-bindgen = { version = "=0.60.0", features = ["async-spawn"] }
+
+# The key of the app's NATS user, for `src/nats.rs` only: it signs in with the
+# creds file as it is at each connection. At the version `async-nats` brings.
+nkeys = "=0.4.5"
+# Tests only, at the version `async-nats` brings: the server side of TLS.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 [dependencies]
 portal-api.workspace = true
 portal-domain.workspace = true
+async-nats.workspace = true
 axum.workspace = true
 flate2.workspace = true
 garde.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+nkeys.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 tower-service.workspace = true
 
 # The crate's own tests see `ambient::fake` (the test host) through this
-# feature; the component and a native consumer never do, as long as the
+# feature; the server never does, as long as the
 # workspace's resolver is 2 or 3 (see `[workspace]`).
 [dev-dependencies]
 portal = { path = ".", features = ["test-support"] }
 insta.workspace = true
 proptest.workspace = true
+# The tests of `src/server.rs` speak HTTP over a plain socket, those of
+# `src/nats.rs` run a small NATS server of their own (`tests/common/nats.rs`),
+# with TLS and the check of a user key's signature.
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true
 
 [features]
 test-support = []
-
-# The WIT bindings, for the component only: native tests need none.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wit-bindgen.workspace = true
 
 # The lint set of the harness's shape `rust-wasm` (its Cargo.toml.tmpl and
 # docs/guides/rust.md), equal outside the lines marked `kit:`. Warnings
@@ -195,10 +218,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
+# `panic = "unwind"`: the server answers a request whose handler panics with
+# 500 and lives on (`src/server.rs`). With "abort" one bad request would end
+# the process.
 [profile.release]
 opt-level = "s"
 lto = true
 strip = true
 codegen-units = 1
-panic = "abort"
+panic = "unwind"
 overflow-checks = true

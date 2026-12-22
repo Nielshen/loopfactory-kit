@@ -5,7 +5,7 @@
  * login page in place of Zitadel. Used by `bun run dev`, `bun run verify`
  * and test/smoke.ts.
  *
- * Development and tests only: nothing here is part of the component or
+ * Development and tests only: nothing here is part of the server or
  * the web build.
  */
 import { join } from 'node:path';

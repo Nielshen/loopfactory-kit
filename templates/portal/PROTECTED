@@ -15,11 +15,15 @@ src/http/session.rs
 src/http/security.rs
 src/http/csrf.rs
 
-# The capability clients and the component's only host seam
+# The capability clients and the seams: what reaches the network, the
+# environment and the operating system
 src/platform/
+src/env.rs
 src/host.rs
+src/nats.rs
+src/server.rs
 
-# The kit traits and their fakes, the same in every component template
+# The kit traits and their fakes, the same in every template with a Rust server
 src/kit/
 
 # The fetch client, the cache and the poller

@@ -5,7 +5,7 @@
 
 use super::PROTOCOL;
 
-/// The platform's capabilities a component may ask for, in the order of
+/// The platform's capabilities an app may ask for, in the order of
 /// `ops.v1.json` and of `[capabilities] platform` in `app.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
@@ -49,7 +49,7 @@ impl OpKind {
 }
 
 /// `stable`: served. `reserved`: named so nobody takes the name; not
-/// served, and this component never calls it.
+/// served, and this server never calls it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpStatus {
     Stable,
@@ -91,9 +91,9 @@ impl OpSpec {
         format!("{}.{}", self.cap.as_str(), self.op)
     }
 
-    /// The subject the component publishes: `lf.cap.<cap>.v1.<op>`. The
+    /// The subject the server publishes: `lf.cap.<cap>.v1.<op>`. The
     /// platform's import puts `<ns>.<app>` in front of `<op>`; the
-    /// component never names its own namespace.
+    /// server never names its own namespace.
     pub fn subject(&self) -> String {
         format!("lf.cap.{}.{PROTOCOL}.{}", self.cap.as_str(), self.op)
     }

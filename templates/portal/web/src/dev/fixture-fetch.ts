@@ -2,7 +2,7 @@
  * The fixture responder: a `fetch` that answers `/api/v1` and `/auth/logout`
  * from the BFF fixtures of one scenario, `fixtures/api/v1/<scenario>/`, so
  * `dev:ui` and the demo build run the console on its one data path (client,
- * cache, `useResource`) without the component.
+ * cache, `useResource`) without the server.
  *
  * Never in the product bundle: `main.tsx` imports `dev/` only in the `demo`
  * mode, and `scripts/bundle-check.ts` fails `build` when `FIXTURE_MARK` is
@@ -14,7 +14,7 @@
  *   `monitoring` keeps the alerts of the project. Nothing found is `404`.
  * - Every answer carries an `ETag` of its body and the session's build as
  *   `Lf-Build`; `If-None-Match` on an unchanged body is `304`.
- * - Writes change the responder's own copy, as the component would:
+ * - Writes change the responder's own copy, as the server would:
  *   - an Offen action takes the item out of `offen`; a key used before
  *     answers its action again, for another item or verb it is `409`; an
  *     item of someone else is `403`, an action it does not offer `400`;
@@ -22,7 +22,7 @@
  *     also a second time; an action the responder did not take is `404`;
  *   - a message is appended to its channel (once per `Idempotency-Key`);
  *   - a read mark moves the channel's `readSeq`;
- *   - each moves the `pulse` as the component's pulse record would: the
+ *   - each moves the `pulse` as the server's pulse record would: the
  *     Offen counts and `rev`, the channel's `lastSeq` and `unread`. So a
  *     second runtime over the same responder is another tab.
  * - The query is ignored, except `after` on `chat.messages`.
@@ -188,7 +188,7 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
     return whole === undefined ? notFound(route) : { status: 200, body: whole };
   }
 
-  /** Moves the pulse record as a write in the component does. */
+  /** Moves the pulse record as a write in the server does. */
   function pulse(change: (record: Record<string, unknown>) => Record<string, unknown>): void {
     const record = state.get('pulse');
     if (isRecord(record)) state.set('pulse', change(record));

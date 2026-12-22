@@ -91,7 +91,7 @@ const count: Decoder<number> = (v) =>
 /** A count of at least 1, such as a step. */
 const positive: Decoder<number> = (v, ctx) => (v === 0 ? INVALID : count(v, ctx));
 
-/** The shortest interval a poller accepts from the component. */
+/** The shortest interval a poller accepts from the server. */
 export const MIN_INTERVAL_MS = 1000;
 
 /** An interval in milliseconds: a count, raised to `MIN_INTERVAL_MS` so that no poller spins. */

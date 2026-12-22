@@ -12,8 +12,11 @@
 #                     (Cargo.toml and Cargo.lock) and, on the platform, in
 #                     its registry, which holds only the listed versions
 #   needs-wasi-sdk    true for a crate with C code
-#   use               "dev" where only a dev-dependency may name it; without
-#                     this key, any kind of dependency
+#   use               "dev" where only a dev-dependency may name it,
+#                     "server" where only a native server may, in the
+#                     modules that implement the kit traits and accept
+#                     connections; without this key, any kind of dependency
+#   server-features   further features a native server may switch on
 #   note              a limit on how it may be used
 #
 # Transitive dependencies come with a listed crate at the versions of the
@@ -74,9 +77,58 @@ purpose = "protobuf for RPC"
 
 [[crate]]
 name = "tokio"
-purpose = "async helpers"
+purpose = "async helpers; the runtime of a native server"
 default-features = false
 features = ["rt", "sync", "time", "macros", "io-util"]
+server-features = ["net", "rt-multi-thread", "signal"]
+
+[[crate]]
+name = "hyper"
+purpose = "the HTTP server of a native server"
+version = "=1.13.1"
+features = ["http1", "server"]
+use = "server"
+note = "added 2026-12-22 with the console as a native server; hyper itself and not axum::serve, which sets no timeouts"
+
+[[crate]]
+name = "hyper-util"
+purpose = "hyper on tokio: the timer and the I/O adapter"
+version = "=0.1.22"
+features = ["tokio"]
+use = "server"
+note = "added 2026-12-22 with hyper"
+
+[[crate]]
+name = "http-body-util"
+purpose = "reading a request body up to a limit"
+version = "=0.1.5"
+use = "server"
+note = "added 2026-12-22 with hyper; already a dependency of axum"
+
+[[crate]]
+name = "async-nats"
+purpose = "the NATS client under kit::bus, kit::kv and kit::stream in a native server"
+version = "=0.53.0"
+default-features = false
+features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10", "server_2_11", "server_2_12"]
+use = "server"
+note = "added 2026-12-22 with the console as a native server; one module names it (templates/portal/src/nats.rs), app code uses the kit traits"
+
+[[crate]]
+name = "nkeys"
+purpose = "signing in to NATS with the creds file as it is at each connection"
+version = "=0.4.5"
+use = "server"
+note = "added 2026-12-22; already a dependency of async-nats, whose own reader keeps the file's first contents"
+
+[[crate]]
+name = "tokio-rustls"
+purpose = "the server side of a TLS connection, for the test of the NATS client's TLS"
+version = "=0.26.6"
+default-features = false
+features = ["ring", "tls12"]
+use = "dev"
+note = "added 2026-12-22; already a dependency of async-nats"
 
 [[crate]]
 name = "serde"
@@ -103,7 +155,7 @@ note = "garde first"
 [[crate]]
 name = "ts-rs"
 purpose = "TypeScript types from Rust types"
-note = "native only: a target dependency for not(wasm32) and a derive behind cfg_attr, so no component compiles it; the generated files are committed"
+note = "tests only: a derive behind cfg_attr (a feature, or not(wasm32)), so nothing that ships compiles it; the generated files are committed"
 
 [[crate]]
 name = "utoipa"
@@ -340,10 +392,6 @@ name = "tokio-postgres"
 instead = "kit::db"
 
 [[refused]]
-name = "async-nats"
-instead = "kit::bus, kit::kv"
-
-[[refused]]
 name = "tokio-tungstenite"
 instead = "kit::bus; NATS over WebSocket in the browser"
 
@@ -364,9 +412,14 @@ instead = "axum with default-features = false and only matched-path"
 [[refused]]
 name = "axum"
 features = ["http1", "http2", "ws", "tokio"]
-instead = "the component's request frame, which calls the Router through tower-service; hyper and tokio's network do not run in a component"
+instead = "the request frame, which calls the Router through tower-service; hyper and tokio's network do not run in a component, and a native server uses hyper itself"
 
 [[refused]]
 name = "tokio"
-features = ["fs", "net", "process", "signal", "rt-multi-thread"]
+features = ["fs", "process"]
 instead = "the host's interfaces through the kit traits"
+
+[[refused]]
+name = "tokio"
+features = ["net", "signal", "rt-multi-thread"]
+instead = "the host's interfaces through the kit traits, in a component; a native server may use them (server-features)"

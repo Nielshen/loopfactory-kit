@@ -1,7 +1,8 @@
-//! The one log function: a JSON line per request on the host's log, with
-//! allow-listed fields only.
+//! The one place that builds log lines: a JSON line per request on the
+//! host's log, with allow-listed fields only, and one per event of the
+//! server itself ([`event`]).
 //!
-//! A line holds `ts`, `level`, `event`, `requestId`, `method`, `route` (the
+//! A request's line holds `ts`, `level`, `event`, `requestId`, `method`, `route` (the
 //! template, never the raw path), `status`, `durationMs`, for an error its
 //! `code`, `cause` and, when a capability call failed, its `op`, and
 //! `inboundRequestId` when the request came with an `X-Request-Id` in UUID
@@ -11,7 +12,8 @@
 //! carry one, `cause` is a `&'static str`, and `op` is made of the op
 //! table's own names.
 
-use std::fmt;
+use std::sync::Arc;
+use std::{fmt, panic};
 
 use axum::http::Method;
 use portal_api::ErrorCode;
@@ -93,6 +95,66 @@ struct Line<'a> {
     cause: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     op: Option<Op>,
+}
+
+/// How much an event matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// Worth knowing.
+    Info,
+    /// Something is wrong.
+    Error,
+}
+
+/// Writes the line of something that happened outside a request, such as
+/// `nats.disconnected`: its time, its level and its fixed name.
+pub fn event<H: Ambient + ?Sized>(host: &H, level: Level, event: &'static str) {
+    write_event(host, level, event, None);
+}
+
+/// The same with a detail the server itself wrote, such as the name of a
+/// missing variable. Never a value, a host's text or a client's.
+pub fn event_with<H: Ambient + ?Sized>(host: &H, level: Level, event: &'static str, detail: &str) {
+    write_event(host, level, event, Some(detail));
+}
+
+/// From now on logs where a panic happened, on any thread, as a line like
+/// every other. Not its message: that can hold a value.
+pub fn panics<H: Ambient>(host: Arc<H>) {
+    panic::set_hook(Box::new(move |info| {
+        let place = info.location().map_or_else(
+            || "unknown".to_owned(),
+            |place| format!("{}:{}", place.file(), place.line()),
+        );
+        event_with(&*host, Level::Error, "server.panic", &place);
+    }));
+}
+
+#[derive(Serialize)]
+struct EventLine<'a> {
+    ts: String,
+    level: Level,
+    event: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<&'a str>,
+}
+
+fn write_event<H: Ambient + ?Sized>(
+    host: &H,
+    level: Level,
+    event: &'static str,
+    detail: Option<&str>,
+) {
+    let line = EventLine {
+        ts: rfc3339_ms(host.now_unix_ms()),
+        level,
+        event,
+        detail,
+    };
+    if let Ok(line) = serde_json::to_string(&line) {
+        host.log(&line);
+    }
 }
 
 /// Writes the line of one request: `error` for a 5xx, else `info`.

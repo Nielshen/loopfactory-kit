@@ -3,7 +3,7 @@
  * `/chat/offen`, `/chat/<channel>`, `/chat/<channel>/<message>`,
  * `/projekte`, `/projekte/<id>`, `/projekte/<id>/<tab>`,
  * `/verwaltung/<page>` and `/<entry>` for a module or an extension on top.
- * The component answers every path without a file extension with
+ * The server answers every path without a file extension with
  * `index.html`, so a deep link works on a reload and through the login.
  * Whether a route is shown is the shell's decision (the session's
  * features); this table only says what a path means.
@@ -62,7 +62,7 @@ export function parsePath(pathname: string): Route {
 const seg = (value: string) => encodeURIComponent(value);
 
 /**
- * A path from segments. The component takes a last segment with a dot for
+ * A path from segments. The server takes a last segment with a dot for
  * a file and answers 404 when it has none, so a path whose last id holds a
  * dot (`/projekte/shop.de`) ends in `/`, which it serves `index.html` for.
  */
@@ -163,10 +163,10 @@ export function usePlace(): Place {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-/** Whether a path is one the console renders, not one the component serves itself. */
+/** Whether a path is one the console renders, not one the server serves itself. */
 export function isConsolePath(pathname: string): boolean {
   if (/^\/(?:auth|api)(?:\/|$)/.test(pathname)) return false;
-  // The component's rule (`static_files.rs`): a last segment with a dot is a file.
+  // The server's rule (`static_files.rs`): a last segment with a dot is a file.
   return !(pathname.split('/').at(-1) ?? '').includes('.');
 }
 
@@ -236,8 +236,8 @@ const BASE = 'http://console.invalid';
 
 /**
  * A `return_to` for the login: a relative path that starts with exactly
- * one `/`, as the component accepts it (section 5.1). Anything else, and
- * a path the component serves itself, becomes `/`.
+ * one `/`, as the server accepts it (section 5.1). Anything else, and
+ * a path the server serves itself, becomes `/`.
  */
 export function safeReturnTo(target: string): string {
   if (!target.startsWith('/') || target.startsWith('//')) return '/';

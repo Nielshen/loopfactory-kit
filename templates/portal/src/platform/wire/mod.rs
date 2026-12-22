@@ -10,14 +10,14 @@
 //! kebab-case, times RFC 3339 strings in UTC, ids, revisions and cursors
 //! strings, no integer above 2^32 - 1, optional fields absent rather than
 //! `null`. A reply's unknown fields are ignored, so the platform can add a
-//! field within v1; the component's own requests are typed, and their
+//! field within v1; the server's own requests are typed, and their
 //! types refuse unknown fields when read back in tests.
 //!
 //! A reply is parsed in two steps: serde checks the shape, then
-//! [`Check`] the few rules serde cannot express and that the component
+//! [`Check`] the few rules serde cannot express and that the server
 //! acts on (a URL it redirects to, a handle it puts in a cookie, a `rev`
 //! that becomes an `ETag`). The guards of the protocol package check
-//! everything; this is the component's own floor, not a copy of them.
+//! everything; this is the server's own floor, not a copy of them.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -55,7 +55,7 @@ pub use self::ops::{
 };
 
 /// The closed list of the protocol's error codes, with the HTTP status a
-/// component answers for each. A client branches on the code, never on
+/// server answers for each. A client branches on the code, never on
 /// the message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -169,7 +169,7 @@ pub enum Reply<T> {
 pub enum Read<T> {
     /// The value at revision `rev`.
     Fresh { rev: String, value: T },
-    /// The caller's `ifRev` is still current: the component answers `304`.
+    /// The caller's `ifRev` is still current: the server answers `304`.
     NotModified { rev: String },
 }
 
@@ -257,7 +257,7 @@ fn read_rev(rev: Option<String>) -> Result<String, Problem> {
 }
 
 /// The rules of a reply value that serde cannot express and that the
-/// component relies on. `Err` names the path of the first offence.
+/// server relies on. `Err` names the path of the first offence.
 pub trait Check {
     fn check(&self) -> Result<(), Problem>;
 }
@@ -287,7 +287,7 @@ pub fn is_token(s: &str, max: usize) -> bool {
 }
 
 /// An absolute `https` URL without credentials, printable ASCII only. A
-/// floor for what the component links or redirects to; stricter than a
+/// floor for what the server links or redirects to; stricter than a
 /// URL parser (no upper-case scheme, no international host), which the
 /// protocol's fixtures never need.
 pub fn is_https(s: &str) -> bool {

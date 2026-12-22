@@ -1,14 +1,14 @@
 /**
- * End-to-end smoke test of the built component under `wash dev`, against a
- * local `nats-server -js`. Run it through `test/smoke.sh`, which starts
- * both; or by hand once they run:
+ * End-to-end smoke test of the built server, against a local
+ * `nats-server -js`. Run it through `test/smoke.sh`, which starts both; or
+ * by hand once they run:
  *
  *   bun test/smoke.ts [app-url] [nats-host:port]
  *
  * It starts the platform's part itself (scripts/platform.ts): the chat's
  * stream and bucket, and the fake capabilities with their login page. So
- * the component's `wasmcloud:nats` calls get real answers: sign-in through
- * the fake login page, the session, the projects, a chat message sent and
+ * the server's calls over NATS get real answers: sign-in through the fake
+ * login page, the session, the projects, a chat message sent and
  * polled, and injected faults per session.
  */
 import { join } from 'node:path';
@@ -24,7 +24,7 @@ function check(name: string, ok: boolean, detail = ''): void {
   if (!ok) failures++;
 }
 
-/** `wash dev` builds the component first; until then it answers 404. */
+/** The page, once the server answers. */
 async function waitForApp(): Promise<void> {
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
@@ -53,7 +53,20 @@ const platform = await startPlatform({
 });
 const { fake } = platform;
 
+/** The server connects to NATS in the background; until then a call is 503. */
+async function waitForNats(): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const login = await fetch(`${appUrl}/auth/login`, { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } });
+    await login.body?.cancel();
+    if (login.status === 303) return;
+    await Bun.sleep(200);
+  }
+  throw new Error(`the portal at ${appUrl} did not reach NATS at ${natsAddress}`);
+}
+
 await waitForApp();
+await waitForNats();
 
 const nonceOf = (csp: string) => csp.match(/'nonce-([0-9a-f]{32})'/)?.[1];
 
@@ -171,8 +184,8 @@ check(
   `${anonymous.status} ${JSON.stringify(anonymousBody)}`,
 );
 
-// With a well-formed handle the route calls identity over the host's
-// wasmcloud:nats; the fake capabilities know no such session.
+// With a well-formed handle the route calls identity over NATS; the fake
+// capabilities know no such session.
 const stranger = await fetch(`${appUrl}/api/v1/projects`, {
   headers: { 'sec-fetch-site': 'same-origin', cookie: '__Host-lf_session=fx-smoke-nobody-0001' },
 });
@@ -198,7 +211,7 @@ check(
 
 /**
  * The same body streamed, without `Content-Length` (Bun sends it chunked):
- * the component stops reading at the cap and answers 413 all the same.
+ * the server stops reading at the cap and answers 413 all the same.
  */
 function streamedBody(bytes: number): ReadableStream<Uint8Array> {
   const chunk = new Uint8Array(8 * 1024).fill(0x78);
@@ -329,25 +342,23 @@ const get = (path: string, cookie: string) => fetch(`${appUrl}${path}`, { header
 const owner = await signIn('default', undefined, true);
 const ownerCookie = owner?.cookie ?? '';
 
-// The first `wasmcloud:nats` call that gets an answer, under axum.
+// The first call of a signed-in session over NATS.
 const session = await get('/api/v1/session', ownerCookie);
 const sessionBody = (await session.json().catch(() => null)) as { user?: { name?: string }; permissions?: string[] } | null;
 check(
-  'GET /api/v1/session: identity.session.get answered over wasmcloud:nats',
+  'GET /api/v1/session: identity.session.get answered over NATS',
   session.status === 200 && sessionBody?.user?.name === 'Mara Lindqvist' && (sessionBody.permissions ?? []).includes('console.chat.send'),
   `${session.status} ${JSON.stringify(sessionBody)}`,
 );
 const seen = fake.calls.findLast((c) => c.id === 'identity.session.get');
 check(
-  'under wash dev the call arrives on its local subject, with the session and the request id',
+  'the call arrives on its local subject, with the session and the request id',
   seen?.subject === 'lf.cap.identity.v1.session.get' &&
     seen.headers['Lf-Session'] !== undefined &&
     `__Host-lf_session=${seen.headers['Lf-Session']}` === ownerCookie &&
     seen.headers['Lf-Request-Id'] === session.headers.get('lf-request-id'),
   JSON.stringify(seen),
 );
-// For the README's "wash dev and the host group": what the host adds.
-console.log(`info: a capability call under wash dev carries the headers ${Object.keys(seen?.headers ?? {}).sort().join(', ')}`);
 
 const projects = await get('/api/v1/projects', ownerCookie);
 const projectsText = await projects.text();
@@ -382,7 +393,7 @@ const sendOnce = () =>
 const sent = await sendOnce();
 const sentBody = (await sent.json().catch(() => null)) as { id?: string; seq?: string; channel?: string } | null;
 check(
-  'POST a chat message: 201, through wasmcloud:nats/jetstream and kv',
+  'POST a chat message: 201, through the stream and the bucket',
   sent.status === 201 && sentBody?.channel === 'plattform' && typeof sentBody.seq === 'string',
   `${sent.status} ${JSON.stringify(sentBody)}`,
 );

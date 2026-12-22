@@ -186,7 +186,7 @@ const LIST_SKELETON = (
 /**
  * Projekte: the platform pinned on top, then the apps. The list is the
  * monitoring overview. The platform's project comes only to those who run
- * it: the component leaves it out for everyone else.
+ * it: the server leaves it out for everyone else.
  */
 export function Projects({ session }: { session: Session }) {
   const projects = useProjects();

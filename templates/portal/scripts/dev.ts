@@ -6,8 +6,8 @@
  * | `nats-server -js` | 127.0.0.1:4222 | the platform's NATS, with the chat's stream and bucket |
  * | the fake capabilities | on that NATS | `identity`, `delivery` and `insight` from a scenario |
  * | the fake login page | https://127.0.0.1:8001 | in place of Zitadel; self-signed, trust it once |
- * | `wash dev` | http://127.0.0.1:8000 | the component; restarted, so rebuilt, on a change under `src/`, `crates/` or `Cargo.toml` |
- * | Vite | http://localhost:5173 | the UI, sending `/api` and `/auth` to the component |
+ * | `cargo run` | http://127.0.0.1:8000 | the server; built and started again on a change under `src/`, `crates/` or `Cargo.toml` |
+ * | Vite | http://localhost:5173 | the UI, sending `/api` and `/auth` to the server |
  *
  *   bun run dev [--scenario <name>] [--clock now|fixture]
  *
@@ -15,12 +15,10 @@
  * or add `?scenario=` and `?fault=<capability>:<timeout|none|malformed|slow>`
  * to its address. Every sign-in is one session in one scenario.
  *
- * `wash dev` 2.14 builds once when it starts and does not rebuild on a
- * change (README, "wash dev and the host group"), so this script restarts
- * it. Sessions survive a restart: they live in the fake, not the
- * component. A UI change needs nothing: Vite serves it.
+ * Sessions survive a restart of the server: they live in the fake. A UI
+ * change needs nothing: Vite serves it.
  *
- * Needs on PATH: nats-server, wash, openssl, cargo (rustup reads
+ * Needs on PATH: nats-server, openssl, cargo (rustup reads
  * rust-toolchain.toml). Logs of nats-server and the fake go to
  * target/lf-dev/. Ctrl-C stops everything this script started, and
  * nothing else.
@@ -62,7 +60,7 @@ async function taken(port: number): Promise<boolean> {
 
 for (const [port, what] of [
   [4222, 'nats-server'],
-  [8000, 'wash dev'],
+  [8000, 'the server'],
   [8001, 'the fake login page'],
   [5173, 'Vite'],
 ] as const) {
@@ -94,12 +92,17 @@ const restarting = new Set<Subprocess>();
 
 /**
  * Starts a child; when one ends, everything ends, except a child that
- * `waitsForChange` (wash dev after a failed build): it starts again on the
+ * `waitsForChange` (the server after a failed build): it starts again on the
  * next change, and the sessions in the fake live on.
  */
-function start(name: string, command: string[], options: { cwd?: string; log?: string; waitsForChange?: boolean } = {}): Subprocess {
+function start(
+  name: string,
+  command: string[],
+  options: { cwd?: string; log?: string; waitsForChange?: boolean; env?: Record<string, string> } = {},
+): Subprocess {
   const child = Bun.spawn(command, {
     cwd: options.cwd ?? root,
+    env: { ...process.env, ...options.env },
     stdin: 'ignore',
     stdout: options.log === undefined ? 'inherit' : Bun.file(options.log),
     stderr: options.log === undefined ? 'inherit' : Bun.file(options.log),
@@ -137,32 +140,37 @@ try {
     // when it ends, everything ends.
     onError: (line) => console.error(`dev: nats-server answered ${line}; restart bun run dev if the console stops answering`),
   });
-  const startWash = () => start('wash dev', ['wash', 'dev', '--non-interactive'], { waitsForChange: true });
-  let wash = startWash();
+  // `cargo run` becomes the server itself, so a signal to the child reaches it.
+  const startServer = () =>
+    start('the server', ['cargo', 'run', '--quiet'], {
+      waitsForChange: true,
+      env: { NATS_URL: `nats://${NATS}`, BIND: '127.0.0.1', PORT: '8000', ORIGIN: UI },
+    });
+  let server = startServer();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const restartWash = () => {
+  const restartServer = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (stopping) return;
-      console.log('dev: a Rust source changed; restarting wash dev to rebuild the component');
-      const old = wash;
+      console.log('dev: a Rust source changed; building and starting the server again');
+      const old = server;
       restarting.add(old);
       old.kill();
       void old.exited.then(() => {
         if (children.includes(old)) children.splice(children.indexOf(old), 1);
-        if (!stopping) wash = startWash();
+        if (!stopping) server = startServer();
       });
     }, 500);
   };
-  for (const dir of ['src', 'crates']) watch(join(root, dir), { recursive: true }, restartWash);
-  watch(join(root, 'Cargo.toml'), restartWash);
+  for (const dir of ['src', 'crates']) watch(join(root, dir), { recursive: true }, restartServer);
+  watch(join(root, 'Cargo.toml'), restartServer);
   start('Vite', ['bun', 'run', 'dev'], { cwd: join(root, 'web') });
   console.log(
     [
       '',
       `dev: open ${UI}. Sign in on the fake login page ${platform.fake.loginOrigin}`,
       '     (self-signed: trust it once). It offers each scenario\'s accounts and faults,',
-      '     e.g. ?fault=insight:timeout. The first build of the component takes a while.',
+      '     e.g. ?fault=insight:timeout. The first build of the server takes a while.',
       `     Logs of nats-server and the fake: ${work}. Ctrl-C stops everything.`,
       '',
     ].join('\n'),

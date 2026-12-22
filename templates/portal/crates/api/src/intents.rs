@@ -14,10 +14,10 @@ use crate::validate;
 
 /// The body of `POST /api/v1/intents`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IntentCreateRequest {
-    /// A kebab-case action, such as `promote`; the component passes it to
+    /// A kebab-case action, such as `promote`; the server passes it to
     /// the capability that owns it.
     #[garde(custom(validate::kebab))]
     pub action: String,
@@ -31,7 +31,7 @@ pub struct IntentCreateRequest {
 /// A recorded intent: the console navigates the top window to
 /// `confirmUrl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct IntentCreated {
     pub id: IntentId,
@@ -41,7 +41,7 @@ pub struct IntentCreated {
 
 /// Where an intent stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum IntentState {
     Pending,
@@ -52,7 +52,7 @@ pub enum IntentState {
 
 /// The answer of `GET /api/v1/intents/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct IntentStatus {
     pub id: IntentId,

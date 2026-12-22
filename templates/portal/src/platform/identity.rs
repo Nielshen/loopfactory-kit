@@ -1,5 +1,5 @@
 //! `identity`: sign-in, the caller's session and sign-out. The authority
-//! on who the caller is; the component only carries the handle between
+//! on who the caller is; the server only carries the handle between
 //! the cookie and the `Lf-Session` header.
 
 use std::future::Future;

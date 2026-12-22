@@ -111,7 +111,7 @@ fn every_route_answers_its_golden_fixture_in_scenario_default() {
         assert_eq!(res.header("content-type"), Some("application/json"));
         let mut expected = golden(file);
         if route == &SESSION {
-            // The build is the component's, not the fixture's.
+            // The build is the server's, not the fixture's.
             expected["build"] = json!(BUILD);
         }
         assert_json_eq(&res.json(), &expected, path);
@@ -679,7 +679,7 @@ fn snapshot() -> String {
 #[test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "a native test, not the component: ROUTES_GEN is the switch that rewrites the snapshot"
+    reason = "a test, not the server: ROUTES_GEN is the switch that rewrites the snapshot"
 )]
 fn the_route_snapshot_is_the_route_table() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("routes.snapshot.json");

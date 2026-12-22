@@ -65,12 +65,13 @@ jobs:
           bun-version-file: package.json
       - run: bun scripts/upgrade-rehearsal/run.ts
 
-  # The component templates: the Cargo gates of the harness's shape
-  # `rust-wasm` (fmt, Clippy on both targets, nextest and the doc tests,
-  # rustdoc, cargo-machete, cargo-deny), the component build, and a smoke
-  # test of the component under `wash dev` against a local nats-server,
-  # which also validates the component, checks its size budgets and
-  # compares its WIT with the committed snapshot.
+  # The Rust templates: the Cargo gates of the harness's shape `rust-wasm`
+  # (fmt, Clippy, nextest and the doc tests, rustdoc, cargo-machete,
+  # cargo-deny), the build, and a smoke test against a local nats-server.
+  # wasm-app is a component: Clippy also for its WebAssembly target, and
+  # the smoke test runs it under `wash dev`. The portal is a native server:
+  # its smoke test also runs the NATS tests on the real nats-server and
+  # checks the size budgets.
   # `bun run verify` then runs the smoke test and the browser journeys on
   # one pinned Chromium headless shell; for the portal it runs every level
   # of the console's tests and names each acceptance criterion a journey
@@ -125,7 +126,7 @@ jobs:
         with:
           directory: templates/${{ matrix.template }}
           manifest-sha256: ${{ env.RUST_MANIFEST_SHA256 }}
-      - name: cargo-nextest, cargo-deny, cargo-machete and wasm-tools, checksums verified
+      - name: cargo-nextest, cargo-deny and cargo-machete, checksums verified
         working-directory: ${{ runner.temp }}
         run: |
           mkdir -p tools gate-bin
@@ -133,11 +134,9 @@ jobs:
           fetch nextest.tar.gz "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz" "$NEXTEST_SHA256"
           fetch deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" "$DENY_SHA256"
           fetch machete.tar.gz "https://github.com/bnjbvr/cargo-machete/releases/download/v${MACHETE_VERSION}/cargo-machete-v${MACHETE_VERSION}-x86_64-unknown-linux-musl.tar.gz" "$MACHETE_SHA256"
-          fetch wasm-tools.tar.gz "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz" "$WASM_TOOLS_SHA256"
           tar -xzf tools/nextest.tar.gz -C gate-bin cargo-nextest
           tar -xzf tools/deny.tar.gz -C gate-bin --strip-components=1 "cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
           tar -xzf tools/machete.tar.gz -C gate-bin --strip-components=1 "cargo-machete-v${MACHETE_VERSION}-x86_64-unknown-linux-musl/cargo-machete"
-          tar -xzf tools/wasm-tools.tar.gz -C gate-bin --strip-components=1 "wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux/wasm-tools"
           echo "${RUNNER_TEMP}/gate-bin" >> "$GITHUB_PATH"
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -176,16 +175,26 @@ jobs:
       - run: cargo nextest run --locked --profile ci --test assets
         if: matrix.template == 'portal'
       - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
-      - name: wash and nats-server, checksums verified
+        if: matrix.template == 'wasm-app'
+      - name: wash and wasm-tools, checksums verified
+        if: matrix.template == 'wasm-app'
         working-directory: ${{ runner.temp }}
         run: |
           mkdir -p bin
           curl -fsSL -o bin/wash "https://github.com/wasmCloud/wasmCloud/releases/download/v${WASH_VERSION}/wash-x86_64-unknown-linux-gnu"
           echo "${WASH_SHA256}  bin/wash" | sha256sum -c -
+          curl -fsSL -o wasm-tools.tar.gz "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz"
+          echo "${WASM_TOOLS_SHA256}  wasm-tools.tar.gz" | sha256sum -c -
+          tar -xzf wasm-tools.tar.gz -C bin --strip-components=1 "wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux/wasm-tools"
+          chmod +x bin/wash
+      - name: nats-server, checksum verified
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p bin
           curl -fsSL -o nats.tar.gz "https://github.com/nats-io/nats-server/releases/download/v${NATS_VERSION}/nats-server-v${NATS_VERSION}-linux-amd64.tar.gz"
           echo "${NATS_SHA256}  nats.tar.gz" | sha256sum -c -
           tar -xzf nats.tar.gz --strip-components=1 -C bin "nats-server-v${NATS_VERSION}-linux-amd64/nats-server"
-          chmod +x bin/wash bin/nats-server
+          chmod +x bin/nats-server
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
       - name: Chromium headless shell for Playwright, version and checksum pinned
         run: |
@@ -202,8 +211,8 @@ jobs:
       # For the portal, level 6 runs test/smoke.sh with the fake
       # capabilities (@loopfactory/console-protocol/fake) on the local
       # nats-server: sign-in through the fake login page, the session, the
-      # projects, a chat message sent and polled, injected faults; then the
-      # browser journeys (e2e/) on the same stack; then no fake in the
+      # projects, a chat message sent and polled, injected faults, the stop
+      # on SIGTERM; then the browser journeys (e2e/) on the same stack; then no fake in the
       # build. Logs in artifacts/smoke.
       - run: bun run verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -214,8 +223,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       # The release component `bun run verify` built under `wash dev` is
-      # valid WebAssembly and a valid component, as test/smoke.sh checks
-      # the portal's.
+      # valid WebAssembly and a valid component.
       - run: wasm-tools validate target/wasm32-wasip2/release/wasm_app.wasm
         if: matrix.template == 'wasm-app'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -225,6 +233,30 @@ jobs:
           path: templates/${{ matrix.template }}/artifacts/verify
           retention-days: 14
           if-no-files-found: ignore
+
+  # The portal's image: it builds, and starts as the platform runs it: not
+  # root, a read-only root file system, no capabilities. Without a NATS
+  # server it serves the UI and answers the health check; the smoke test
+  # above covers the rest. The image is not pushed.
+  image:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f templates/portal/Containerfile --build-arg LF_BUILD=ci -t portal:ci .
+      - name: The image starts, answers and stops
+        run: |
+          docker run -d --name portal --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory 256m --cpus 0.5 -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -e NATS_URL=nats://127.0.0.1:4222 portal:ci
+          trap 'docker logs portal' EXIT
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/healthz
+          curl -fsS -o /dev/null http://127.0.0.1:8080/
+          test "$(docker inspect -f '{{.Config.User}}' portal)" = 1000:1000
+          docker stop -t 20 portal
+          test "$(docker inspect -f '{{.State.ExitCode}}' portal)" = 0
 
   # The RustSec advisories of both templates' lockfiles, daily and on
   # demand: here a new advisory fails. Pull requests run the same check

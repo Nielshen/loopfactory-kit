@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// `endSessionUrl` next, when there is one, to end the login provider's
 /// session too.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct LogoutAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]

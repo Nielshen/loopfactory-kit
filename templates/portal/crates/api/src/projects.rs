@@ -4,7 +4,7 @@
 //! `/projects/{id}/monitoring?env=&range=`,
 //! `/projects/{id}/deployments?env=&after=&limit=`. The shapes follow the
 //! `delivery` and `insight` replies of the console protocol, so the
-//! component passes them through without inventing anything.
+//! server passes them through without inventing anything.
 
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::validate::{self, MAX_LIMIT};
 
 /// An app of the customer, or the platform itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectKind {
     App,
@@ -24,7 +24,7 @@ pub enum ProjectKind {
 
 /// Sandboxes end by themselves; dev and prod do not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum EnvironmentKind {
     Sandbox,
@@ -34,7 +34,7 @@ pub enum EnvironmentKind {
 
 /// The organisation's projects with their environments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectList {
     pub items: Vec<Project>,
@@ -42,7 +42,7 @@ pub struct ProjectList {
 
 /// One project; also the answer of `/projects/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: ProjectId,
@@ -56,7 +56,7 @@ pub struct Project {
 
 /// One environment of a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Environment {
     /// Unique within its project: `dev`, `prod`, or a sandbox's name.
@@ -80,7 +80,7 @@ pub struct Environment {
 
 /// What runs in an environment: the image and the commit it came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Version {
     /// `sha256:` and 64 hex digits.
@@ -97,7 +97,7 @@ pub struct Version {
 
 /// The workload's state, masked: never the cluster's own message text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkloadStatus {
     pub ready: bool,
@@ -108,7 +108,7 @@ pub struct WorkloadStatus {
 
 /// The ranges monitoring offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum MonitoringRange {
     #[serde(rename = "1h")]
     OneHour,
@@ -120,7 +120,7 @@ pub enum MonitoringRange {
 
 /// The query of `GET …/monitoring`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MonitoringQuery {
     #[garde(custom(validate::env))]
@@ -132,7 +132,7 @@ pub struct MonitoringQuery {
 /// The named panels of one environment over a range, with its open
 /// alerts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Monitoring {
     pub panels: Vec<Panel>,
@@ -142,7 +142,7 @@ pub struct Monitoring {
 /// The named panels; there is no free query. The names are the
 /// protocol's, which are `snake_case`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
     HttpRate,
@@ -154,7 +154,7 @@ pub enum PanelName {
 
 /// `per-second` for rates, `ratio` from 0 to 1, `seconds`, `bytes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum PanelUnit {
     PerSecond,
@@ -165,7 +165,7 @@ pub enum PanelUnit {
 
 /// One panel: a value per step, oldest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Panel {
     pub name: PanelName,
@@ -179,7 +179,7 @@ pub struct Panel {
 
 /// How bad an alert is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum AlertSeverity {
     Info,
@@ -189,7 +189,7 @@ pub enum AlertSeverity {
 
 /// Where an alert stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum AlertState {
     Pending,
@@ -199,7 +199,7 @@ pub enum AlertState {
 
 /// An alert, as `insight` reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Alert {
     pub id: AlertId,
@@ -226,7 +226,7 @@ pub struct Alert {
 
 /// The query of `GET …/deployments`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeploymentsQuery {
     /// One environment; all without it.
@@ -245,7 +245,7 @@ pub struct DeploymentsQuery {
 
 /// Deploy history, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentPage {
     pub items: Vec<Deployment>,
@@ -256,7 +256,7 @@ pub struct DeploymentPage {
 
 /// How a deployment ended, or that it still runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum DeploymentOutcome {
     Succeeded,
@@ -267,7 +267,7 @@ pub enum DeploymentOutcome {
 
 /// One deployment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Deployment {
     pub id: DeploymentId,

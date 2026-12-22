@@ -11,7 +11,7 @@ use garde::Error;
 use crate::ids::{ChoiceId, Cursor, MessageId, Seq, UserId};
 
 /// The page limits, from their one source in `portal-domain`, which the
-/// component's capability clients use too.
+/// server's capability clients use too.
 pub use portal_domain::page::{DEFAULT_LIMIT, MAX_LIMIT};
 
 /// The longest message, in characters.
@@ -21,7 +21,7 @@ pub(crate) const MENTIONS_MAX: usize = 20;
 /// The longest cursor a client may send back: the protocol's cursor
 /// token, so a capability's cursor passes through unchanged.
 const CURSOR_MAX: usize = 512;
-/// The longest id: what the platform and the component create stays well
+/// The longest id: what the platform and the server create stays well
 /// below it.
 const ID_MAX: usize = 128;
 /// The longest environment name: a DNS label.

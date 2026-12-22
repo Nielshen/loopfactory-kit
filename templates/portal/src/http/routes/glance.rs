@@ -19,7 +19,7 @@
 //! `If-None-Match` still gets `304` without a body.
 //!
 //! Overdue is the capability's word (`secret-rotation-overdue`), not the
-//! component's clock, so the answer is a function of the revisions and
+//! server's clock, so the answer is a function of the revisions and
 //! the date alone.
 
 use std::sync::Arc;

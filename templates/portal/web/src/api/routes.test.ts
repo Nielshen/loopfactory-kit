@@ -16,7 +16,7 @@ const snapshot: { routes: SnapshotRoute[] } = JSON.parse(
 /**
  * Routes of the map that `routes.snapshot.json` does not hold yet. A route
  * that lands in the snapshot must leave this list, so the map and the
- * component are compared again; K22 replaces both with `api/gen/routes.ts`.
+ * server are compared again; K22 replaces both with `api/gen/routes.ts`.
  */
 const PENDING: RouteKey[] = [
   'auth.logout',

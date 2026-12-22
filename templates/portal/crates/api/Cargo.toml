@@ -6,18 +6,20 @@ rust-version = "1.100"
 publish = false
 
 # The wire types of `/api/v1`: serde, `garde` on the inputs, and `ts-rs`
-# for the TypeScript beside the UI. `ts-rs` is native only: the derive sits
-# behind `cfg_attr(not(target_arch = "wasm32"))`, so the component never
-# compiles it.
+# for the TypeScript beside the UI. Only the tests need the TypeScript: the
+# derive sits behind `cfg_attr(feature = "ts")`, and this crate's own tests
+# switch the feature on, so the server never compiles it.
+[features]
+ts = ["dep:ts-rs"]
+
 [dependencies]
 garde.workspace = true
 portal-domain.workspace = true
 serde.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ts-rs.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
+portal-api = { path = ".", features = ["ts"] }
 serde_json.workspace = true
 
 [lints]

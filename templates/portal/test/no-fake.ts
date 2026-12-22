@@ -1,12 +1,12 @@
 /**
  * Proves the fake capabilities stay out of the product: the built
- * component and the web build it embeds hold no mark of the fake and no
+ * server and the web build it embeds hold no mark of the fake and no
  * handling of `?fault=` or `?scenario=`.
  *
- *   bun test/no-fake.ts <component.wasm> <web/dist>…
+ *   bun test/no-fake.ts <server> <web/dist>…
  *
  * The marks are first found in the fake's own sources, so a renamed mark
- * fails here instead of passing unseen. The component embeds web/dist
+ * fails here instead of passing unseen. The server embeds web/dist
  * gzip-compressed, so web/dist is scanned as files, uncompressed.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -45,7 +45,7 @@ export function findMarks(paths: readonly string[], marks: readonly (string | Re
 if (import.meta.main) {
   const targets = process.argv.slice(2);
   if (targets.length === 0) {
-    console.error('usage: bun test/no-fake.ts <component.wasm> <web/dist>…');
+    console.error('usage: bun test/no-fake.ts <server> <web/dist>…');
     process.exit(2);
   }
   // The fake's sources: every mark must be there, or the check is blind.

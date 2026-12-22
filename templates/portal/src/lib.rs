@@ -1,12 +1,15 @@
-//! The portal as a wasmCloud 2 component: one `wasi:http` handler that
-//! serves the console UI, embedded from `web/dist`, and the console's API
-//! under `/api`.
+//! The portal as one native server: it serves the console UI, embedded from
+//! `web/dist`, and the console's API under `/api`.
 //!
 //! The layout is ADR 0014's:
 //!
 //! | Module or crate | What |
 //! |---|---|
-//! | `host` (wasm32 only) | the only module with WIT bindings: the P3 export, the conversion to `axum::http`, the [`Ambient`] on WASI |
+//! | `main.rs` | the process: environment, signals, exit code |
+//! | [`env`](mod@env) | the variables the server reads, checked at the start |
+//! | [`server`] | connections, limits, health check, graceful stop; the only module with `hyper` and sockets |
+//! | [`host`] | the kit's host on the running process: the operating system's clocks, randomness and output, and NATS |
+//! | [`nats`] | the kit's `Bus`, `Kv` and `Stream` on one NATS connection; the only module with `async-nats` |
 //! | [`http`] | the request frame, the router, static files, security headers, the error envelope, the request id |
 //! | [`settings`] | the typed settings, parsed at the top of every request |
 //! | [`log`] | the one log function: a JSON line per request |
@@ -20,6 +23,7 @@
 //!
 //! | Route | What |
 //! |---|---|
+//! | `GET`, `HEAD` of `/healthz` | `ok`, from [`server`] itself: the process serves requests; the probes ask on `HEALTH_PORT` |
 //! | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `…/monitoring`, `…/deployments` | the console's read routes on the platform capabilities ([`http::routes`]) |
 //! | `GET /api/v1/offen`, `POST …/offen/{id}/actions`, `DELETE …/offen/{id}/actions/{actionId}` | Offen: the items that need the user, ✓, Ignorieren and Rückgängig ([`http::routes::offen`]) |
 //! | any other `/api`, `/api/*` | a JSON 404 or 405 |
@@ -32,14 +36,15 @@
 pub mod ambient;
 pub mod assets;
 pub mod chat;
+pub mod env;
+pub mod host;
 pub mod http;
 pub mod kit;
 pub mod log;
+pub mod nats;
 pub mod platform;
+pub mod server;
 pub mod settings;
-
-#[cfg(target_arch = "wasm32")]
-mod host;
 
 pub use ambient::Ambient;
 

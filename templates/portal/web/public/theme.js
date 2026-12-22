@@ -5,7 +5,7 @@
 //    key), so a dark choice does not flash light.
 // 2. Hands the response's style nonce to Radix UI. Its scroll lock injects
 //    one <style> element, and react-style-singleton gives it the nonce that
-//    get-nonce finds in `__webpack_nonce__`. The component writes the nonce
+//    get-nonce finds in `__webpack_nonce__`. The server writes the nonce
 //    into <meta name="lf-style-nonce"> and into its CSP header; Vite's dev
 //    server leaves the placeholder, which is no nonce and is ignored.
 (() => {

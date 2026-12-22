@@ -5,7 +5,7 @@ import { everyScreen } from '../journeys/screens.ts';
 
 /**
  * Proves the guard on the console: a deliberately broken build, served by
- * the component as it is but changed on its way to the browser, must turn
+ * the server as it is but changed on its way to the browser, must turn
  * the journey that covers it red with the expected finding.
  *
  * | Plant | Journey | Finding |
@@ -26,7 +26,7 @@ interface Plant {
 const plants: Plant[] = [
   {
     name: 'an inline script in index.html turns AC-3 red',
-    // index.html, which the component serves for every screen's path.
+    // index.html, which the server serves for every screen's path.
     url: (url) => url.origin !== process.env['LOGIN_ORIGIN'] && !/^\/(api|auth)\//.test(url.pathname) && !/\.\w+$/.test(url.pathname),
     plant: (html) => html.replace('</head>', '<script>document.title = "planted";</script></head>'),
     journey: async (page, guard) => {

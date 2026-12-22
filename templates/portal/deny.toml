@@ -2,7 +2,7 @@
 
 [graph]
 targets = [
-  "wasm32-wasip2",
+  "x86_64-unknown-linux-musl",
   "x86_64-unknown-linux-gnu",
   "aarch64-unknown-linux-gnu",
   "aarch64-apple-darwin",
@@ -15,7 +15,15 @@ yanked = "deny"
 unmaintained = "workspace"
 unsound = "all"
 maximum-db-staleness = "P7D"
-ignore = []
+ignore = [
+  # curve25519-dalek 4.1.3, through async-nats, nkeys and ed25519-dalek 2.
+  # The bug is in the AVX-512 backend, which 4.0.0 to 4.1.3 have only when a
+  # nightly compiler builds them. This template and its image build with the
+  # stable release in rust-toolchain.toml: never with a nightly while this is
+  # here. No 4.x has the fix, and ed25519-dalek 2 takes no 5. Goes as soon as
+  # async-nats and nkeys bring curve25519-dalek 5.1.0 or later.
+  { id = "RUSTSEC-2026-0620", reason = "only with a nightly compiler, and this builds with a stable one; until async-nats and nkeys bring curve25519-dalek 5.1.0" },
+]
 
 [licenses]
 allow = [
@@ -35,14 +43,11 @@ private = { ignore = true }
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = false
-# The HTTP frame and the WASI runtime and bindings belong to the component
-# crate (portal). Each crate below is banned with `wrappers`: only the
-# component and the crates that bring it in the component's own tree may
-# depend on it. axum brings axum-core, tower, tower-layer, tower-service,
-# http-body, http-body-util and hyper; getrandom brings wasi, wasip2 and
-# wasip3; wstd brings wasip2 and wasip3; those bring wit-bindgen, which
-# brings wit-bindgen-rt and wit-bindgen-rust-macro. The list names crates; it
-# is not a closed set (the WIT import snapshot is the backstop). A product
+# The HTTP server, the request frame and the NATS client belong to the
+# server's crate (portal). Each crate below is banned with `wrappers`: only
+# the server and the crates that bring it in the server's own tree may
+# depend on it. The WASI entries are the shape's and match nothing here; so
+# are the reasons that say "component crate", which is portal. A product
 # adds the crates it never takes after these entries,
 # { crate = "name", reason = "..." }; the shape's entries stay.
 deny = [
@@ -55,16 +60,22 @@ deny = [
   { crate = "wit-bindgen-rust-macro", wrappers = ["portal", "wit-bindgen"], reason = "the WIT bindings live in the component crate's host.rs only" },
   { crate = "axum", wrappers = ["portal"], reason = "the HTTP frame belongs to the component crate; domain, api and kit stay free of it" },
   { crate = "axum-core", wrappers = ["portal", "axum"], reason = "the HTTP frame belongs to the component crate" },
-  { crate = "hyper", wrappers = ["portal", "axum"], reason = "the HTTP server and client belong to the component crate" },
-  { crate = "http-body", wrappers = ["portal", "axum", "axum-core", "http-body-util", "hyper"], reason = "the request frame belongs to the component crate" },
+  { crate = "hyper", wrappers = ["portal", "axum", "hyper-util"], reason = "the HTTP server and client belong to the component crate" },
+  { crate = "http-body", wrappers = ["portal", "axum", "axum-core", "http-body-util", "hyper", "hyper-util"], reason = "the request frame belongs to the component crate" },
   { crate = "http-body-util", wrappers = ["portal", "axum", "axum-core"], reason = "the request frame belongs to the component crate" },
   { crate = "tower", wrappers = ["portal", "axum"], reason = "the request frame belongs to the component crate" },
   { crate = "tower-layer", wrappers = ["portal", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
   { crate = "tower-service", wrappers = ["portal", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
+  { crate = "hyper-util", wrappers = ["portal"], reason = "the HTTP server is src/server.rs" },
+  { crate = "async-nats", wrappers = ["portal"], reason = "the NATS client is src/nats.rs; everything else goes through the kit traits" },
 ]
 # product: accepted duplicates, { crate = "name@version", reason = "..." }
 skip = [
-  { crate = "syn@2.0.119", reason = "serde_derive 1.0.230 is on syn 3; garde, ts-rs and wit-bindgen's macros are still on syn 2. Proc macros: build time only, never in the component" },
+  { crate = "syn@2.0.119", reason = "serde_derive 1.0.230 is on syn 3; garde, ts-rs and curve25519-dalek's macros are still on syn 2. Proc macros: build time only, never in the server" },
+  { crate = "rand@0.8.8", reason = "async-nats, through nkeys and nuid; proptest is on 0.10, in the tests only" },
+  { crate = "rand_core@0.6.4", reason = "comes with rand 0.8 and signatory, under async-nats" },
+  { crate = "getrandom@0.2.17", reason = "ring and rand_core 0.6 are still on 0.2; the server itself uses 0.4" },
+  { crate = "cpufeatures@0.2.17", reason = "sha2 0.10 and curve25519-dalek 4, under async-nats' nkeys; the 0.3 comes with proptest" },
 ]
 
 [bans.build]
@@ -75,26 +86,46 @@ interpreted = "deny"
 # are not listed here: executables and interpreted cover them.
 # The template's own `build.rs` is a workspace member's and is not listed.
 allow-build-scripts = [
-  { crate = "anyhow" },
   { crate = "cpufeatures" },
   { crate = "crc32fast" },
+  { crate = "curve25519-dalek" },
+  { crate = "generic-array" },
   { crate = "getrandom" },
+  { crate = "httparse" },
+  { crate = "icu_normalizer_data" },
+  { crate = "icu_properties_data" },
   { crate = "libc" },
   { crate = "num-traits" },
-  { crate = "prettyplease" },
+  { crate = "portable-atomic" },
   { crate = "proc-macro2" },
   { crate = "quote" },
+  { crate = "ring" },
   { crate = "rustix" },
+  { crate = "rustls" },
   { crate = "rustversion" },
   { crate = "serde" },
   { crate = "serde_core" },
   { crate = "serde_json" },
   { crate = "thiserror" },
-  { crate = "wit-bindgen" },
-  { crate = "wit-bindgen-rust" },
-  { crate = "wit-bindgen-rust-macro" },
+  { crate = "zerocopy" },
   { crate = "zmij" },
 ]
+
+# Crates that ship scripts which their build script does not run: the Perl
+# generators of ring's assembly (a release has the assembly generated; the
+# build script calls them only in a git checkout) and CI scripts. Each is let through for exactly this `build.rs`; with another one
+# the crate is scanned, and the check fails until someone has read it.
+[[bans.build.bypass]]
+crate = "ring@0.17.14"
+build-script = "9d1928ffb1d8e15766c1c1b9ead73e4b81a21703dd25f7c27b87842a2e6e9cee"
+
+[[bans.build.bypass]]
+crate = "curve25519-dalek@4.1.3"
+build-script = "c479ea95fa9cac8b3374564261c15cfcb110738ddcaa5e0852644b6083bd9189"
+
+[[bans.build.bypass]]
+crate = "zerocopy@0.8.66"
+build-script = "bfad8fb1a042f31388378428f568260ef3060d3f0998f2858fb5a5dfa2c6efaf"
 
 [sources]
 unknown-registry = "deny"

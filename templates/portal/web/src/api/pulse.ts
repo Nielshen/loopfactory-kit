@@ -5,7 +5,7 @@
  *
  * - Cadence: 4 s while the tab is visible and focused, 15 s visible but not
  *   focused, 60 s hidden; the session's poll hints replace these, and the
- *   pulse's `pollMs` is a floor under all three, so the component can slow
+ *   pulse's `pollMs` is a floor under all three, so the server can slow
  *   every tab down without a deploy. Each wait is jittered by ±20 %.
  * - Errors: the interval doubles with every failure in a row, up to 60 s
  *   (or the interval itself, when it is longer), and resets on success. A
@@ -309,13 +309,13 @@ export function compareSeq(a: string, b: string): number {
 
 /**
  * The read mark after showing a page read with `after` (or the newest
- * page): the last sequence the component sent, not the last message shown,
+ * page): the last sequence the server sent, not the last message shown,
  * since this build drops a message of a later build from the page, and a
  * mark before it would leave the channel unread for good. The protocol
  * settles where it is: such a page always carries `nextCursor`, the
- * sequence of the newest message the component included (`MessagePage` in
+ * sequence of the newest message the server included (`MessagePage` in
  * `crates/api/src/chat.rs`). The last message shown is the fallback for a
- * component that breaks that rule.
+ * server that breaks that rule.
  */
 export function readMark(page: MessagePage): string | undefined {
   const shown = page.items.at(-1)?.seq;

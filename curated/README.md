@@ -20,6 +20,8 @@ other.
   at build time, with the build's rights.
 - Network, TLS, database, key-value and messaging come from the host
   through the kit's traits, so an app needs no client library for them.
+  In a native server the kit's own host is part of the program: the
+  crates it needs are listed for that one purpose.
 - What is left is small enough for an agent to write per app, except the
   critical functions below, where a vetted library beats code written per
   app (cryptography above all).
@@ -46,7 +48,9 @@ other.
 ## Rust crates
 
 Checked for `wasm32-wasip2` with `cargo check`, partly run in Wasmtime.
-Where a row offers two crates, an app picks one and stays with it.
+Where a row offers two crates, an app picks one and stays with it. The
+rows marked "native server" are not for `wasm32-wasip2`; they were checked
+by building and running the console.
 
 | Purpose | Crates or kit trait | Notes |
 |---|---|---|
@@ -56,12 +60,15 @@ Where a row offers two crates, an app picks one and stays with it.
 | Outgoing HTTP | `kit::http` on `wasi:http` | instead of `reqwest` |
 | Database | `kit::db`, with `sea-query` and `postgres-types` | instead of `sqlx`, `tokio-postgres` |
 | Key-value | `kit::kv` | on NATS key-value |
-| Messaging and realtime | `kit::bus` | on NATS, and NATS over WebSocket in the browser; instead of `async-nats`, `tokio-tungstenite` |
+| Messaging and realtime | `kit::bus` | on NATS, and NATS over WebSocket in the browser; instead of `tokio-tungstenite` and of `async-nats` in app code |
 | RPC | `connectrpc`, `prost` | instead of the `tonic` transport; the runtime is still open |
-| Async helpers | `tokio` | only `rt`, `sync`, `time`, `macros`, `io-util` |
+| Async helpers | `tokio` | only `rt`, `sync`, `time`, `macros`, `io-util`; a native server also `net`, `rt-multi-thread`, `signal` |
+| HTTP server, native server only | `hyper`, `hyper-util`, `http-body-util` | in the one module that accepts connections (`use = "server"`). See [the amendment](#amendment-2026-12-22-a-native-server) |
+| NATS client, native server only | `async-nats`, `nkeys` | in the one module that implements the kit traits (`use = "server"`); app code uses `kit::bus` and `kit::kv`. See [the amendment](#amendment-2026-12-22-a-native-server) |
+| Tests of the NATS client, tests only | `tokio-rustls` | a dev-dependency only (`use = "dev"`), at the version `async-nats` brings |
 | Serialisation | `serde`, `serde_json` | |
 | Validation | `garde`, `validator` | `garde` first, with its `derive` feature only |
-| TypeScript types, OpenAPI | `ts-rs`, `utoipa` | `ts-rs` native only, never compiled into a component; its output is committed |
+| TypeScript types, OpenAPI | `ts-rs`, `utoipa` | `ts-rs` in tests only, never compiled into what ships; its output is committed |
 | Password hashing | `argon2`, `bcrypt` | `bcrypt` for old hashes only |
 | JWT, JOSE | `jsonwebtoken` | with the RustCrypto backend |
 | Cryptography | `ring`, or RustCrypto: `sha2`, `hmac`, `aes-gcm`, `ed25519-dalek`; `aws-lc-rs` | `aws-lc-rs` only with the WASI SDK |
@@ -97,13 +104,13 @@ system, processes):
 
 - `reqwest`: use `kit::http`.
 - `sqlx`, `tokio-postgres`: use `kit::db`.
-- `async-nats`, `tokio-tungstenite`, `redis`: use `kit::bus` and
-  `kit::kv`.
+- `tokio-tungstenite`, `redis`: use `kit::bus` and `kit::kv`. The same
+  goes for `async-nats` everywhere but in a native server's NATS module.
 - the `tonic` transport: use `connectrpc`.
 - `axum` with default features, and its features `http1`, `http2`,
   `ws` and `tokio`: they pull in `hyper` and `tokio`'s network.
-- `tokio`'s features `fs`, `net`, `process`, `signal`,
-  `rt-multi-thread`.
+- `tokio`'s features `fs` and `process`, and in a component also `net`,
+  `signal` and `rt-multi-thread`.
 
 ### Amendment 2026-12-18: wit-bindgen and futures
 
@@ -184,6 +191,36 @@ Its transitive crates come with it, at the versions of
 `errno` and `linux-raw-sys`. None is a procedural macro; `rustix` has a
 `build.rs`, which runs in the test build only.
 
+### Amendment 2026-12-22: a native server
+
+The console moved from a wasmCloud component to a native Rust server in a
+container. What the wasmCloud host did (accept HTTP, talk to NATS, end
+TLS to it) is now part of the program, in two modules behind the kit's
+traits. Added with the owner's approval (rule 6), with `use = "server"`:
+
+- `hyper` `=1.13.1`, `hyper-util` `=0.1.22`, `http-body-util` `=0.1.5`: the
+  HTTP/1.1 server. Not `axum::serve`: it sets no time limit for a head and
+  does not say when a stop is done.
+- `async-nats` `=0.53.0`, without default features: core, JetStream and
+  key-value, TLS through `rustls` with `ring`. No websockets, no object
+  store.
+- `nkeys` `=0.4.5`, already in the tree of `async-nats`: the server signs in
+  with the creds file as it is at each connection, so a rotated one needs
+  no restart. `async-nats` reads the file once.
+- `tokio`'s features `net`, `rt-multi-thread` and `signal`.
+
+And for its tests, as a dev-dependency: `tokio-rustls` `=0.26.6`, already in
+the tree of `async-nats`.
+
+Their transitive crates come with them, at the versions of
+[`templates/portal/Cargo.lock`](../templates/portal/Cargo.lock). The
+weightiest is `ring`, already listed: it compiles C and assembly, so the
+build needs a C compiler. The build scripts that may run, and the
+duplicates that come with `async-nats`, are named in
+[`templates/portal/deny.toml`](../templates/portal/deny.toml).
+
+A component template keeps the narrower list.
+
 ## npm packages
 
 The list is the direct dependencies of the kit's templates, at their
@@ -210,7 +247,7 @@ Build and test only:
 | `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event` | component tests |
 | `@happy-dom/global-registrator` | a DOM for the tests |
 | `axe-core` | accessibility checks in the tests |
-| `@playwright/test` | the browser journeys against the running component; see [the amendment](#amendment-2026-12-18-playwright) |
+| `@playwright/test` | the browser journeys against the running app; see [the amendment](#amendment-2026-12-18-playwright) |
 | `@axe-core/playwright` | accessibility checks in the browser journeys |
 
 shadcn/ui is not a package: its components are copied into the app

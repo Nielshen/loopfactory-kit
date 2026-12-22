@@ -2,7 +2,7 @@
 //!
 //! The browser's `/api/v1` (`portal-api`'s `DEFAULT_LIMIT` and
 //! `MAX_LIMIT`) and the capability protocol (`ops.v1.json`'s `page`, the
-//! component's `PAGE_DEFAULT_LIMIT` and `PAGE_MAX_LIMIT`) re-export these
+//! server's `PAGE_DEFAULT_LIMIT` and `PAGE_MAX_LIMIT`) re-export these
 //! two numbers, so a page the browser may ask for is always one a
 //! capability serves. Cursors are opaque: whoever answers a page makes its
 //! `nextCursor`, and the caller passes it back unchanged.

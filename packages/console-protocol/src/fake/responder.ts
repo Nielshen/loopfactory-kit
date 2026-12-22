@@ -21,8 +21,8 @@
  * to the present by default, so the world looks current; `clock: 'fixture'`
  * keeps them at `FIXTURE_NOW`.
  *
- * Under `wash dev` the app's account imports nothing, so a call arrives on
- * its local subject `lf.cap.<cap>.v1.<op>`; behind an account import it is
+ * On a local NATS server the app's account imports nothing, so a call
+ * arrives on its local subject `lf.cap.<cap>.v1.<op>`; behind an account import it is
  * `lf.cap.<cap>.v1.<ns>.<app>.<op>`. Both parse.
  *
  * CLI: `bun responder.ts --nats 127.0.0.1:4222 --app http://127.0.0.1:8000

@@ -1,12 +1,13 @@
 //! HTTP: the request frame around the axum router.
 //!
-//! `crate::host` converts the WASI request into `axum::http` types and calls
+//! `crate::server` reads a request off the wire, body and all, and calls
 //! [`handle`]. The frame then, for every request:
 //!
 //! 1. makes the request id and a fresh style nonce, or answers 500 when
 //!    the host has no secure randomness (fail closed, never zeros);
-//! 2. refuses an oversized body (413) and a path that is malformed or
-//!    could step outside the files (400), before any routing;
+//! 2. refuses what the server could not serve ([`Unserved`]), an oversized
+//!    body (413) and a path that is malformed or could step outside the
+//!    files (400), before any routing;
 //! 3. parses the settings, or answers 500;
 //! 4. calls the router as a `tower_service::Service`, the raw path
 //!    unchanged; inside it, the CSRF middleware ([`csrf`]) runs before
@@ -30,12 +31,13 @@ pub mod static_files;
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody as _};
 use axum::extract::MatchedPath;
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
-use axum::http::{HeaderName, HeaderValue, Method, Request, Response};
+use axum::http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use axum::response::IntoResponse;
 use portal_api::ErrorCode;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use self::error::ApiError;
 use self::request_id::RequestId;
@@ -51,15 +53,81 @@ use crate::{Ambient, MAX_BODY_BYTES};
 /// The header with the build's id.
 pub const BUILD_HEADER: &str = "lf-build";
 
-/// Put on the request by `crate::host` when the body was longer than
+/// Put on the request by `crate::server` when the body was longer than
 /// [`MAX_BODY_BYTES`] and was not read: the frame answers 413.
 #[derive(Debug, Clone, Copy)]
 pub struct BodyTooLarge;
 
-/// Put on the request by `crate::host` when the host's request could not
-/// be expressed in `axum::http` types: the frame answers 400.
+/// Put on the request by `crate::server` when its body broke off or was not
+/// valid HTTP: the frame answers 400.
 #[derive(Debug, Clone, Copy)]
 pub struct Malformed;
+
+/// Put on an answer whose body is the same memory for every client: a file.
+/// `crate::server` does not count it among the answers it holds.
+#[derive(Debug, Clone, Copy)]
+pub struct SharedBody;
+
+/// Put on every request by `crate::server`: the places for exports, which
+/// all requests share. An export takes one before it reads the first
+/// message, since each is megabytes in the making.
+#[derive(Debug, Clone)]
+pub struct Exports(Arc<Semaphore>);
+
+impl Exports {
+    /// `count` places.
+    pub fn new(count: usize) -> Self {
+        Self(Arc::new(Semaphore::new(count)))
+    }
+
+    /// A place, or the 503 when all are taken.
+    pub fn place(&self) -> Result<ExportPlace, ApiError> {
+        let place = Arc::clone(&self.0).try_acquire_owned();
+        place
+            .map(|permit| ExportPlace(Arc::new(permit)))
+            .map_err(|_full| Unserved::Overloaded.error())
+    }
+}
+
+/// Put on an export's answer, for `crate::server` to keep until the last
+/// byte is sent; free again once dropped.
+#[derive(Debug, Clone)]
+pub struct ExportPlace(
+    #[expect(dead_code, reason = "held for its drop alone")] Arc<OwnedSemaphorePermit>,
+);
+
+/// Put on the request by `crate::server` when it could not be served. The
+/// frame answers it without the router, so the answer has the envelope, the
+/// headers and the log line of every other one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unserved {
+    /// The body did not arrive in time: 408.
+    SlowBody,
+    /// As many requests as the server takes at once are running: 503.
+    Overloaded,
+    /// The handler did not answer in time and was stopped: 504.
+    Expired,
+    /// The handler panicked: 500.
+    Panicked,
+}
+
+impl Unserved {
+    /// The answer, with the log line's `cause`.
+    fn error(self) -> ApiError {
+        match self {
+            Self::SlowBody => ApiError::new(ErrorCode::Timeout, "timeout")
+                .with_status(StatusCode::REQUEST_TIMEOUT)
+                .with_cause("server.slow-body"),
+            Self::Overloaded => ApiError::new(ErrorCode::Unavailable, "unavailable")
+                .with_retry_after_ms(1000)
+                .with_cause("server.overloaded"),
+            Self::Expired => {
+                ApiError::new(ErrorCode::Timeout, "timeout").with_cause("server.expired")
+            }
+            Self::Panicked => ApiError::internal().with_cause("server.panicked"),
+        }
+    }
+}
 
 /// Handles one request. Never fails: every error becomes a response, and
 /// every response carries the frame's headers.
@@ -81,6 +149,8 @@ pub async fn handle<H: Host + Ambient>(
     let mut response = if nonce.is_none() {
         cause = Some("random");
         ApiError::internal().into_response()
+    } else if let Some(unserved) = request.extensions().get::<Unserved>() {
+        unserved.error().into_response()
     } else if body_too_large(&request) {
         ApiError::too_large().into_response()
     } else if request.extensions().get::<Malformed>().is_some()
@@ -96,7 +166,7 @@ pub async fn handle<H: Host + Ambient>(
     let (code, refused_because, op) = finish(&mut response, &request_id, nonce.as_ref(), api);
     cause = cause.or(refused_because);
     if method == Method::HEAD {
-        *response.body_mut() = Body::empty();
+        without_body(&mut response);
     }
     let route = response
         .extensions()
@@ -156,6 +226,22 @@ fn body_too_large(request: &Request<Body>) -> bool {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<usize>().ok())
             .is_some_and(|length| length > MAX_BODY_BYTES)
+}
+
+/// The answer to a `HEAD`: that of the `GET`, its length too, without the
+/// body.
+fn without_body(response: &mut Response<Body>) {
+    let body = std::mem::replace(response.body_mut(), Body::empty());
+    let bodiless = matches!(
+        response.status(),
+        StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+    );
+    if let Some(length) = body.size_hint().exact()
+        && !bodiless
+    {
+        let headers = response.headers_mut();
+        headers.entry(CONTENT_LENGTH).or_insert(length.into());
+    }
 }
 
 /// Writes the error envelope and the frame's headers; returns the error

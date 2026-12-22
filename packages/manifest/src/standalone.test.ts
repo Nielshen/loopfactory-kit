@@ -380,7 +380,12 @@ describe("renderStandalone: outside addresses", () => {
     // A rule for something else opens nothing for them.
     expect(closed({ allowEgress: [{ cidr: "203.0.113.7/32", port: 5432 }] })).toEqual(both("opens no port 443"));
     expect(closed({ openOutbound: true })).toEqual(both("on another port, or at a private address, it stays closed"));
-    expect(closed({ allowEgress: [{ cidr: "203.0.113.7/32", port: 443 }] })).toEqual([]);
+    // One rule for 443 may be meant for one of the two; alone, a store has it for itself.
+    const https = { cidr: "203.0.113.7/32", port: 443 };
+    expect(closed({ allowEgress: [https] })).toEqual(both("one address may not cover both"));
+    expect(closed({ allowEgress: [https, { ...https, cidr: "203.0.113.8/32" }] })).toEqual([]);
+    const alone = renderStandalone(m, { ...CTX, s3Secret: ctx.s3Secret, allowEgress: [https] });
+    expect(alone.warnings.map((w) => w.code)).not.toContain("egress-closed");
   });
 
   test("the variable the files package does not start without is named until it is given", () => {
@@ -395,6 +400,7 @@ describe("renderStandalone: outside addresses", () => {
     const ctx = { ...CTX, port: 3000, postgresUrlSecret: { name: "db" }, postgresPort: 6432, natsSecret: { name: "n" }, natsPort: 14222 };
     expect(renderStandalone(m, ctx).env[0]).toEqual({ name: "PORT", value: "3000" });
     expect(egress(m, ctx).slice(1).map((rule) => (rule as { ports: { port: number }[] }).ports[0]?.port)).toEqual([6432, 14222]);
+    expect(renderStandalone({ schema: 1 }, { ...CTX, healthPort: 9000 }).env).toEqual([{ name: "HEALTH_PORT", value: "9000" }]);
     expect(renderStandalone({ schema: 1 }, CTX).env).toEqual([]);
   });
 });

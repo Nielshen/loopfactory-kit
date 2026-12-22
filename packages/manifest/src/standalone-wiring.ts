@@ -44,10 +44,12 @@ export function wire(manifest: AppManifestV1, ctx: StandaloneContext): Wiring {
   const wiring: Wiring = { env: [], volumes: [], volumeMounts: [], egress: [clusterDns()], warnings: [] };
   const publicPorts = new Set<number>();
   if (ctx.port !== undefined) wiring.env.push({ name: "PORT", value: String(ctx.port) });
+  if (ctx.healthPort !== undefined) wiring.env.push({ name: "HEALTH_PORT", value: String(ctx.healthPort) });
   wireOutbound(manifest, ctx, wiring, publicPorts);
   if (manifest.capabilities?.postgres) wirePostgres(ctx, wiring);
+  const wiresS3 = manifest.capabilities?.blobstore === true && ctx.s3Secret !== undefined;
   if (manifest.capabilities?.blobstore) wireS3(ctx, wiring, publicPorts);
-  if (ctx.oidcSecret) wireOidc(ctx, ctx.oidcSecret, wiring, publicPorts);
+  if (ctx.oidcSecret) wireOidc(ctx, ctx.oidcSecret, wiring, publicPorts, wiresS3);
   wireNats(manifest, ctx, wiring);
   if (ctx.openOutbound && publicPorts.size > 0) wiring.egress.push(toPublic([...publicPorts].sort((a, b) => a - b)));
   for (const rule of ctx.allowEgress ?? []) wiring.egress.push(toAddress(rule));
@@ -111,7 +113,7 @@ function wireS3(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>
     fromSecret("FILES_S3_ACCESS_KEY_ID", secret, keys.accessKeyId),
     fromSecret("FILES_S3_SECRET_ACCESS_KEY", secret, keys.secretAccessKey),
   );
-  openHttps(ctx, wiring, publicPorts, "capabilities.blobstore", "the S3 store");
+  openHttps(ctx, wiring, publicPorts, "capabilities.blobstore", "the S3 store", ctx.oidcSecret !== undefined);
   if (ctx.env?.[QUOTA] === undefined) {
     wiring.warnings.push({
       code: "variable-missing",
@@ -121,7 +123,7 @@ function wireS3(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>
   }
 }
 
-function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, publicPorts: Set<number>): void {
+function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, publicPorts: Set<number>, wiresS3: boolean): void {
   const keys = STANDALONE_SECRET_KEYS.oidc;
   wiring.env.push(
     fromSecret("OIDC_ISSUER", secret, keys.issuer),
@@ -129,24 +131,26 @@ function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, pub
     // Absent for a public client.
     fromSecret("OIDC_CLIENT_SECRET", secret, keys.clientSecret, true),
   );
-  openHttps(ctx, wiring, publicPorts, "oidcSecret", "the OIDC issuer");
+  openHttps(ctx, wiring, publicPorts, "oidcSecret", "the OIDC issuer", wiresS3);
 }
 
 /**
  * Its address stands in a Secret, so the policy cannot open it by itself.
- * Only a rule for 443 can be meant for it without a doubt; an address
- * elsewhere is named even with `openOutbound`, which leaves it closed.
+ * Only a rule for 443 can be meant for it, and with `both`, S3 and OIDC,
+ * one rule may be meant for the other. An address elsewhere is named even
+ * with `openOutbound`, which leaves it closed.
  */
-function openHttps(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>, path: string, what: string): void {
+function openHttps(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>, path: string, what: string, both: boolean): void {
   publicPorts.add(HTTPS_PORT);
-  if (ctx.allowEgress?.some((rule) => rule.port === HTTPS_PORT)) return;
-  wiring.warnings.push({
-    code: "egress-closed",
-    path,
-    message: ctx.openOutbound
-      ? `${what} is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own`
-      : `the NetworkPolicy opens no port 443 for ${what}: unless one of your allowEgress rules (--allow-egress) is for it, it stays closed; add one, or open port 443 to every public address with openOutbound (--open-outbound)`,
-  });
+  const rules = (ctx.allowEgress ?? []).filter((rule) => rule.port === HTTPS_PORT).length;
+  if (rules >= (both ? 2 : 1)) return;
+  let message = `the NetworkPolicy opens no port 443 for ${what}: unless one of your allowEgress rules (--allow-egress) is for it, it stays closed; add one, or open port 443 to every public address with openOutbound (--open-outbound)`;
+  if (ctx.openOutbound) {
+    message = `${what} is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own`;
+  } else if (rules > 0) {
+    message = `one allowEgress rule (--allow-egress) opens port 443, but the app uses both an S3 store and an OIDC issuer: one address may not cover both, and ${what} stays closed if that rule is not for it too`;
+  }
+  wiring.warnings.push({ code: "egress-closed", path, message });
 }
 
 function wireNats(manifest: AppManifestV1, ctx: StandaloneContext, wiring: Wiring): void {
@@ -176,7 +180,7 @@ function wireNats(manifest: AppManifestV1, ctx: StandaloneContext, wiring: Wirin
     return;
   }
   if (keyvalue) notCreated(wiring, "keyvalue", "key-value buckets", keyvalue === true ? [] : keyvalue.buckets);
-  if (messaging) notCreated(wiring, "messaging", "JetStream streams, each <stream> on the subjects <stream>.>, and their consumers", messaging === true ? [] : messaging.streams);
+  if (messaging) notCreated(wiring, "messaging", "JetStream streams, each <stream> on the subjects <stream>.> with direct gets allowed (allow_direct), and their consumers", messaging === true ? [] : messaging.streams);
   calls.forEach(({ app, subject }, i) => {
     wiring.warnings.push({
       code: "call-needs-app",

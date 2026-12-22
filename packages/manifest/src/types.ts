@@ -186,7 +186,7 @@ export interface StandaloneContext {
   component?: boolean;
   /** The port the app's container listens on; 8080 by default. Given, it is also set as `PORT`. */
   port?: number;
-  /** The port that answers the probes on `/healthz`, when it is not `port`. */
+  /** The port that answers the probes on `/healthz`, when it is not `port`. Given, it is also set as `HEALTH_PORT`. */
   healthPort?: number;
   /**
    * An existing Secret holding the Postgres connection string, wired as

@@ -159,8 +159,8 @@ function natsGrants(manifest: AppManifestV1, appName: string): NatsGrants {
 function grantsStep({ publish, subscribe }: NatsGrants): string {
   return `The NATS user
 
-The user of the creds file needs these rights and no others. Without the
-inbox every request times out.
+These are the rights the platform grants the app's user, and they are
+enough. Without the inbox every request times out.
 
 \`\`\`text
 publish:

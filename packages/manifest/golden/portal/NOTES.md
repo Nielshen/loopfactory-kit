@@ -43,7 +43,7 @@ protects nothing.
 ## What needs your attention
 
 - `capabilities.keyvalue`: create the app's key-value buckets on your NATS server before the first start: chat-state.
-- `capabilities.messaging`: create the app's JetStream streams, each <stream> on the subjects <stream>.>, and their consumers on your NATS server before the first start: chat.
+- `capabilities.messaging`: create the app's JetStream streams, each <stream> on the subjects <stream>.> with direct gets allowed (allow_direct), and their consumers on your NATS server before the first start: chat.
 - `capabilities.platform[0]`: the platform capability identity exists only on the platform; the standalone target renders nothing for it and the app gets no responder; sign-in needs a client of your own OIDC issuer in the app's code.
 - `capabilities.platform[1]`: the platform capability delivery exists only on the platform; the standalone target renders nothing for it and the app gets no responder.
 - `capabilities.platform[2]`: the platform capability insight exists only on the platform; the standalone target renders nothing for it and the app gets no responder.
@@ -79,8 +79,8 @@ stringData:
 
 ## 4. The NATS user
 
-The user of the creds file needs these rights and no others. Without the
-inbox every request times out.
+These are the rights the platform grants the app's user, and they are
+enough. Without the inbox every request times out.
 
 ```text
 publish:

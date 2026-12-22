@@ -47,7 +47,7 @@ protects nothing.
 - `capabilities.blobstore`: the S3 store is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own.
 - `oidcSecret`: the OIDC issuer is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own.
 - `capabilities.keyvalue`: create the app's key-value buckets on your NATS server before the first start: sessions.
-- `capabilities.messaging`: create the app's JetStream streams, each <stream> on the subjects <stream>.>, and their consumers on your NATS server before the first start: orders.
+- `capabilities.messaging`: create the app's JetStream streams, each <stream> on the subjects <stream>.> with direct gets allowed (allow_direct), and their consumers on your NATS server before the first start: orders.
 - `call[0]`: calls get an answer only if billing runs too and answers billing.invoice.create in the same NATS account.
 - `capabilities.platform[0]`: the platform capability identity exists only on the platform; the standalone target renders nothing for it and the app gets no responder; sign-in needs a client of your own OIDC issuer in the app's code.
 - `service[0]`: service pdf is not rendered; the standalone target renders the app alone.
@@ -115,8 +115,8 @@ stringData:
 
 ## 4. The NATS user
 
-The user of the creds file needs these rights and no others. Without the
-inbox every request times out.
+These are the rights the platform grants the app's user, and they are
+enough. Without the inbox every request times out.
 
 ```text
 publish:

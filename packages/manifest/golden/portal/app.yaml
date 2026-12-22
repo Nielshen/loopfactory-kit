@@ -92,6 +92,8 @@ spec:
             - name: health
               containerPort: 8081
           env:
+            - name: HEALTH_PORT
+              value: "8081"
             - name: NATS_URL
               valueFrom:
                 secretKeyRef:

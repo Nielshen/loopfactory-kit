@@ -25,7 +25,8 @@ Requests, needed when app.toml names public domains (one of the first two):
 
 The app:
   --port <port>              the port it listens on (default 8080), set as PORT
-  --health-port <port>       the port that answers /healthz, if another
+  --health-port <port>       the port that answers /healthz, if another, set as
+                             HEALTH_PORT
   --pull-secret <secret>     the Secret for a private registry
   --env <NAME=value>         a further variable, never a secret; repeatable
 

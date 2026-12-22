@@ -11,15 +11,14 @@
 //! apart. `index.html` always goes out inflated, since the nonce is written
 //! into it per response.
 
-use std::borrow::Cow;
-
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::header::{
     ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, VARY,
 };
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use super::SharedBody;
 use super::error::ApiError;
 use super::security::{NONCE_PLACEHOLDER, StyleNonce};
 use crate::assets::{Asset, Encoding};
@@ -53,24 +52,22 @@ pub fn serve(assets: &[Asset], request: &Request<Body>) -> Response {
     let cache = cache_control(asset);
     let gzip = asset.encoding == Encoding::Gzip && !index;
     let send_gzip = gzip && accepts_gzip(request.headers());
-    let body = if method == Method::HEAD {
-        Body::empty()
+    let bytes = if send_gzip {
+        Bytes::from_static(asset.body)
     } else {
-        let bytes = if send_gzip {
-            Cow::Borrowed(asset.body)
-        } else {
-            match asset.decoded() {
-                Ok(bytes) => bytes,
-                Err(_) => return ApiError::internal().into_response(),
-            }
-        };
-        if index {
-            with_nonce(bytes, request.extensions().get::<StyleNonce>())
-        } else {
-            Body::from(bytes)
+        match asset.decoded() {
+            Ok(bytes) => bytes,
+            Err(_) => return ApiError::internal().into_response(),
         }
     };
-    let mut response = Response::new(body);
+    let mut response = if index {
+        let nonce = request.extensions().get::<StyleNonce>();
+        Response::new(with_nonce(bytes, nonce))
+    } else {
+        let mut response = Response::new(Body::from(bytes));
+        response.extensions_mut().insert(SharedBody);
+        response
+    };
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static(cache));
@@ -118,7 +115,7 @@ fn cache_control(asset: &Asset) -> &'static str {
 }
 
 /// `index.html` with the response's nonce in place of the placeholder.
-fn with_nonce(html: Cow<'static, [u8]>, nonce: Option<&StyleNonce>) -> Body {
+fn with_nonce(html: Bytes, nonce: Option<&StyleNonce>) -> Body {
     match (std::str::from_utf8(&html), nonce) {
         (Ok(text), Some(nonce)) if text.contains(NONCE_PLACEHOLDER) => {
             Body::from(text.replace(NONCE_PLACEHOLDER, nonce.as_str()))

@@ -17,7 +17,7 @@ use common::{ASSETS, INDEX};
 use portal::Ambient;
 use portal::ambient::NoRandomness;
 use portal::ambient::fake::TestHost;
-use portal::assets::{Asset, Encoding};
+use portal::assets::{Asset, Encoding, Inflated};
 use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, FakeStream};
 use portal::kit::{Bus, Host, KitError};
 use portal::server::{Limits, Stopped, listen, serve};
@@ -449,6 +449,7 @@ static LARGE_ASSETS: [Asset; 1] = [Asset {
     content_type: "text/plain; charset=utf-8",
     body: &LARGE,
     encoding: Encoding::Identity,
+    inflated: Inflated::new(),
 }];
 
 #[tokio::test]

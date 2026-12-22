@@ -69,9 +69,7 @@ fn relative_paths(dist: &Path, files: &[PathBuf]) -> Option<BTreeSet<String>> {
 
 /// The generated `ASSETS` table: every file once, its gzip in its place.
 fn assets_source(dist: &Path, rels: &BTreeSet<String>) -> String {
-    let mut out = String::from(
-        "/// Every file of `web/dist` once, sorted by path.\npub static ASSETS: &[Asset] = &[\n",
-    );
+    let mut lines = Vec::new();
     for rel in rels {
         if is_source_map(rel) {
             continue;
@@ -92,10 +90,17 @@ fn assets_source(dist: &Path, rels: &BTreeSet<String>) -> String {
             continue;
         };
         let Some(abs) = abs.to_str() else { continue };
-        out.push_str(&asset_line(&format!("/{rel}"), abs, encoding));
+        lines.push(asset_line(&format!("/{rel}"), abs, encoding));
     }
-    out.push_str("];\n");
-    out
+    // A table of its own: a constant expression cannot borrow what fills in
+    // later, and a file's inflated bytes do.
+    format!(
+        "/// Every file of `web/dist` once, sorted by path.\n\
+         pub static ASSETS: &[Asset] = &FILES;\n\
+         static FILES: [Asset; {}] = [\n{}];\n",
+        lines.len(),
+        lines.concat()
+    )
 }
 
 /// A source map, plain or gzipped: never embedded.
@@ -112,7 +117,7 @@ fn is_source_map(rel: &str) -> bool {
 /// every character escaped, which is what the generated code needs.
 fn asset_line(url: &str, abs: &str, encoding: &str) -> String {
     format!(
-        "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}), encoding: Encoding::{encoding} }},\n",
+        "    Asset {{ path: {url:?}, content_type: {:?}, body: include_bytes!({abs:?}), encoding: Encoding::{encoding}, inflated: Inflated::new() }},\n",
         content_type(url)
     )
 }

@@ -31,7 +31,7 @@ pub mod static_files;
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody as _};
 use axum::extract::MatchedPath;
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
@@ -61,6 +61,11 @@ pub struct BodyTooLarge;
 /// valid HTTP: the frame answers 400.
 #[derive(Debug, Clone, Copy)]
 pub struct Malformed;
+
+/// Put on an answer whose body is the same memory for every client: a file.
+/// `crate::server` does not count it among the answers it holds.
+#[derive(Debug, Clone, Copy)]
+pub struct SharedBody;
 
 /// Put on the request by `crate::server` when it could not be served. The
 /// frame answers it without the router, so the answer has the envelope, the
@@ -132,7 +137,7 @@ pub async fn handle<H: Host + Ambient>(
     let (code, refused_because, op) = finish(&mut response, &request_id, nonce.as_ref(), api);
     cause = cause.or(refused_because);
     if method == Method::HEAD {
-        *response.body_mut() = Body::empty();
+        without_body(&mut response);
     }
     let route = response
         .extensions()
@@ -192,6 +197,22 @@ fn body_too_large(request: &Request<Body>) -> bool {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<usize>().ok())
             .is_some_and(|length| length > MAX_BODY_BYTES)
+}
+
+/// The answer to a `HEAD`: that of the `GET`, its length too, without the
+/// body.
+fn without_body(response: &mut Response<Body>) {
+    let body = std::mem::replace(response.body_mut(), Body::empty());
+    let bodiless = matches!(
+        response.status(),
+        StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+    );
+    if let Some(length) = body.size_hint().exact()
+        && !bodiless
+    {
+        let headers = response.headers_mut();
+        headers.entry(CONTENT_LENGTH).or_insert(length.into());
+    }
 }
 
 /// Writes the error envelope and the frame's headers; returns the error

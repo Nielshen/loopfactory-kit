@@ -10,49 +10,56 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request};
 use portal::ambient::fake::TestHost;
-use portal::assets::{Asset, Encoding};
+use portal::assets::{Asset, Encoding, Inflated};
 use portal::kit::fake::{FakeHost, block_on};
 use serde_json::Value;
 
 pub(crate) const INDEX: &[u8] =
     b"<!doctype html><meta name=\"lf-style-nonce\" content=\"__LF_STYLE_NONCE__\">console";
 
-pub(crate) const ASSETS: &[Asset] = &[
+pub(crate) static ASSETS: &[Asset] = &FILES;
+static FILES: [Asset; 6] = [
     Asset {
         path: "/index.html",
         content_type: "text/html; charset=utf-8",
         body: INDEX,
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     },
     Asset {
         path: "/assets/index-abc123.js",
         content_type: "text/javascript; charset=utf-8",
         body: b"js",
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     },
     Asset {
         path: "/assets/index-def456.css",
         content_type: "text/css; charset=utf-8",
         body: b"css",
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     },
     Asset {
         path: "/favicon.svg",
         content_type: "image/svg+xml",
         body: b"<svg/>",
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     },
     Asset {
         path: "/theme.js",
         content_type: "text/javascript; charset=utf-8",
         body: b"theme",
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     },
     Asset {
         path: "/read me.txt",
         content_type: "text/plain; charset=utf-8",
         body: b"spaced",
         encoding: Encoding::Identity,
+        inflated: Inflated::new(),
     },
 ];
 

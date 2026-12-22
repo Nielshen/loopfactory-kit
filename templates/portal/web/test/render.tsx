@@ -160,7 +160,7 @@ export function renderInRuntime(ui: ReactElement, options: Omit<RenderOptions, '
   return { ...view, runtime };
 }
 
-/** An error of `code`, as the client reports one the component answered with `requestId`. */
+/** An error of `code`, as the client reports one the server answered with `requestId`. */
 export function errorOf(code: ApiErrorCode, requestId: string | null = null): ApiError {
   return { ...clientError(code, code), requestId };
 }

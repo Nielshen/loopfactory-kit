@@ -1,10 +1,10 @@
 /**
  * Gzips the frontend's text files after `vite build`, with the runtime's
  * own zlib: `<file>.gz` beside each `<file>` it pays off for. `build.rs`
- * then embeds the gzip alone, so each file is in the component once, and
- * the component inflates it for the rare client without gzip.
+ * then embeds the gzip alone, so each file is in the server once, and
+ * the server inflates it for the rare client without gzip.
  *
- * Not compressed: `index.html` (the component writes a nonce into it per
+ * Not compressed: `index.html` (the server writes a nonce into it per
  * response), files that are compressed already (fonts, images), and files
  * whose gzip is not smaller. Output is reproducible: no timestamp, no
  * file name in the gzip header.

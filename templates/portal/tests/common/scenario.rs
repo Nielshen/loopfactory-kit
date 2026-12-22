@@ -316,11 +316,12 @@ impl Bus for ScenarioBus {
         self.most_in_flight.fetch_max(now, Ordering::SeqCst);
         // Let a joined call start too before this one answers.
         let mut yielded = false;
-        poll_fn(|_| {
+        poll_fn(|cx| {
             if yielded {
                 Poll::Ready(())
             } else {
                 yielded = true;
+                cx.waker().wake_by_ref();
                 Poll::Pending
             }
         })
@@ -472,11 +473,12 @@ impl ScenarioKv {
             return;
         }
         let mut yielded = false;
-        poll_fn(|_| {
+        poll_fn(|cx| {
             if yielded {
                 Poll::Ready(())
             } else {
                 yielded = true;
+                cx.waker().wake_by_ref();
                 Poll::Pending
             }
         })

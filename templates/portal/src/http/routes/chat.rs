@@ -33,7 +33,8 @@
 //!
 //! **The export** ([`crate::chat::export`]) answers newline-delimited JSON
 //! of [`api::ChatExportLine`]s, a page per request by cursor, to the owner
-//! only. It is not in the route snapshot: the browser never calls it.
+//! only, and only so many at once ([`Exports`]), `503` with `Retry-After`
+//! past that. It is not in the route snapshot: the browser never calls it.
 //!
 //! Every store failure is the chat's: a lost race or a host that is down
 //! is `503`, which the client's retry of a keyed write repeats safely.
@@ -59,6 +60,7 @@ use portal_domain::chat::WINDOW_MESSAGES;
 use portal_domain::page::DEFAULT_LIMIT;
 use serde::de::DeserializeOwned;
 
+use super::super::Exports;
 use super::super::error::ApiError;
 use super::super::etag::{self, ETag};
 use super::super::query;
@@ -413,6 +415,9 @@ async fn export_page<H: Host + Ambient>(
     let platform = platform(host, parts);
     let session = checked(platform.session_get().await, CHAT_EXPORT.needs)?;
     require(&session, CHAT_EXPORT_ACTION)?;
+    // Only now: whoever may not export takes no place.
+    let exports = parts.extensions.get::<Exports>();
+    let place = exports.map(Exports::place).transpose()?;
     let lines = store(host)
         .export(&session.organisation.id, after)
         .await
@@ -432,6 +437,9 @@ async fn export_page<H: Host + Ambient>(
         CONTENT_DISPOSITION,
         HeaderValue::from_static("attachment; filename=\"chat-export.ndjson\""),
     );
+    if let Some(place) = place {
+        response.extensions_mut().insert(place);
+    }
     Ok(response)
 }
 

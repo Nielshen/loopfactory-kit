@@ -8,9 +8,12 @@
 //!   a time limit, and connections and running requests a count;
 //! - a request takes its place among the running ones once it is there
 //!   whole, so a client that sends slowly takes none from the others;
-//! - a body above [`MAX_BODY_BYTES`] is not read to its end;
+//! - a body above [`MAX_BODY_BYTES`] is not read to its end, and one in
+//!   many small chunks takes no more memory than one in a piece;
 //! - the answers made for one request each, and not yet read, have a size
-//!   together; the files are shared by all;
+//!   together, the large ones apart from the small ones; the files are
+//!   shared by all;
+//! - only so many exports are made and sent at once ([`Exports`]);
 //! - a handler that panics answers 500, and the server lives on;
 //! - when `stop` resolves, no new connection is taken, one without a whole
 //!   request is closed, and running requests get [`Limits::drain`] to
@@ -32,15 +35,15 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::body::{Body, Bytes, to_bytes};
+use axum::body::{Body, Bytes, HttpBody, to_bytes};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt as _, LengthLimitError, Limited};
+use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -51,7 +54,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Sleep, sleep, timeout};
 
 use crate::assets::Asset;
-use crate::http::{BodyTooLarge, Malformed, SharedBody, Unserved};
+use crate::http::{BodyTooLarge, ExportPlace, Exports, Malformed, SharedBody, Unserved};
 use crate::kit::Host;
 use crate::log::{self, Level};
 use crate::{Ambient, MAX_BODY_BYTES};
@@ -61,6 +64,10 @@ pub const HEALTH_PATH: &str = "/healthz";
 
 /// The longest request head. Cookies and a long query fit many times over.
 const MAX_HEAD_BYTES: usize = 16 * 1024;
+
+/// An answer above it is a large one. Far above `index.html` and what the
+/// console reads at its start; a page of long chat messages can be larger.
+const LARGE_ANSWER: usize = 64 * 1024;
 
 /// What a probe's connection may take from first to last.
 const HEALTH_WITHIN: Duration = Duration::from_secs(5);
@@ -79,9 +86,15 @@ pub struct Limits {
     pub connections: u32,
     /// Requests at once; more are answered 503.
     pub requests: u32,
-    /// Bytes of the answers no client has read yet, all together, without
-    /// the files; an answer above it becomes a 503.
+    /// Bytes of the answers of up to 64 KiB no client has read yet, all
+    /// together, without the files; an answer above it becomes a 503.
     pub answers: u32,
+    /// The same for the larger answers, without the exports. Apart, so that
+    /// a few of them do not take the place of all others.
+    pub large_answers: u32,
+    /// Exports at once, from the first message read to the last byte sent;
+    /// more are answered 503.
+    pub exports: u32,
     /// From a new connection to the whole head of its first request.
     pub first_head: Duration,
     /// From an answer to the whole head of the next request. Longer than
@@ -95,6 +108,8 @@ pub struct Limits {
     pub handler: Duration,
     /// How long a client may not read a byte of its answer.
     pub stalled_write: Duration,
+    /// For a client to read what waits for it, however steadily it reads.
+    pub whole_write: Duration,
     /// For the running requests once the server stops. Below the 30 s
     /// Kubernetes waits before it kills the process.
     pub drain: Duration,
@@ -105,12 +120,15 @@ impl Default for Limits {
         Self {
             connections: 1024,
             requests: 128,
-            answers: 32 * 1024 * 1024,
+            answers: 16 * 1024 * 1024,
+            large_answers: 16 * 1024 * 1024,
+            exports: 2,
             first_head: Duration::from_secs(10),
             head: Duration::from_secs(75),
             body: Duration::from_secs(15),
             handler: Duration::from_secs(12),
             stalled_write: Duration::from_secs(30),
+            whole_write: Duration::from_secs(60),
             drain: Duration::from_secs(15),
         }
     }
@@ -140,6 +158,8 @@ pub async fn serve<H: Host + Ambient>(
         limits,
         running: Arc::new(Semaphore::new(permits(limits.requests))),
         answers: Arc::new(Semaphore::new(permits(limits.answers))),
+        large_answers: Arc::new(Semaphore::new(permits(limits.large_answers))),
+        exports: Exports::new(permits(limits.exports)),
     };
     let connections = Arc::new(Semaphore::new(permits(limits.connections)));
     // Every connection holds a receiver until it ends.
@@ -236,7 +256,7 @@ async fn connection<H: Host + Ambient>(
     // Answers are written whole: waiting to fill a packet only delays them.
     // A socket that refuses the option still works.
     drop(stream.set_nodelay(true));
-    let io = TokioIo::new(WriteDeadline::new(stream, app.limits.stalled_write));
+    let io = TokioIo::new(WriteDeadline::new(stream, app.limits));
     let Limits {
         first_head, head, ..
     } = app.limits;
@@ -298,6 +318,9 @@ struct App<H> {
     running: Arc<Semaphore>,
     /// A permit per byte of the answers that wait for their client.
     answers: Arc<Semaphore>,
+    /// The same for the large ones.
+    large_answers: Arc<Semaphore>,
+    exports: Exports,
 }
 
 /// By hand: `H` itself need not be `Clone`.
@@ -309,6 +332,8 @@ impl<H> Clone for App<H> {
             limits: self.limits,
             running: Arc::clone(&self.running),
             answers: Arc::clone(&self.answers),
+            large_answers: Arc::clone(&self.large_answers),
+            exports: self.exports.clone(),
         }
     }
 }
@@ -337,10 +362,11 @@ impl<H: Host + Ambient> App<H> {
     /// The handler's answer. On a task of its own: a panic ends the task
     /// and not the server, and a client that hangs up does not stop a write
     /// halfway.
-    async fn run(&self, request: Request<Body>) -> Result<Response<Body>, Unserved> {
+    async fn run(&self, mut request: Request<Body>) -> Result<Response<Body>, Unserved> {
         let permit = Arc::clone(&self.running)
             .try_acquire_owned()
             .map_err(|_full| Unserved::Overloaded)?;
+        request.extensions_mut().insert(self.exports.clone());
         let (host, assets) = (Arc::clone(&self.host), self.assets);
         let mut handler = tokio::spawn(async move {
             let _running = permit;
@@ -357,20 +383,29 @@ impl<H: Host + Ambient> App<H> {
     }
 
     /// Counts an answer's bytes until the last of them is sent. One that
-    /// every client gets from the same memory costs nothing.
+    /// every client gets from the same memory costs nothing, and an export
+    /// keeps its place among the exports instead.
     async fn hold(&self, response: Response<Body>) -> Result<Response<Body>, Unserved> {
         if response.extensions().get::<SharedBody>().is_some() {
             return Ok(response);
         }
-        let (parts, body) = response.into_parts();
+        let (mut parts, body) = response.into_parts();
         // The routes answer from memory, so nothing waits here.
         let bytes = to_bytes(body, usize::MAX)
             .await
             .map_err(|_broken| Unserved::Panicked)?;
-        let size = u32::try_from(bytes.len()).map_err(|_huge| Unserved::Overloaded)?;
-        let room = Arc::clone(&self.answers)
-            .try_acquire_many_owned(size)
-            .map_err(|_full| Unserved::Overloaded)?;
+        let room = if let Some(place) = parts.extensions.remove::<ExportPlace>() {
+            Room::Export(place)
+        } else {
+            let size = u32::try_from(bytes.len()).map_err(|_huge| Unserved::Overloaded)?;
+            let of_its_size = if bytes.len() > LARGE_ANSWER {
+                &self.large_answers
+            } else {
+                &self.answers
+            };
+            let room = Arc::clone(of_its_size).try_acquire_many_owned(size);
+            Room::Bytes(room.map_err(|_full| Unserved::Overloaded)?)
+        };
         let held = Bytes::from_owner(Held { bytes, _room: room });
         Ok(Response::from_parts(parts, Body::from(held)))
     }
@@ -382,10 +417,19 @@ impl<H: Host + Ambient> App<H> {
     }
 }
 
-/// An answer's bytes with their share of [`Limits::answers`].
+/// An answer's bytes with what they take from the others.
 struct Held {
     bytes: Bytes,
-    _room: OwnedSemaphorePermit,
+    _room: Room,
+}
+
+/// Given back when dropped.
+#[expect(dead_code, reason = "held for its drop alone")]
+enum Room {
+    /// Of [`Limits::answers`] or [`Limits::large_answers`].
+    Bytes(OwnedSemaphorePermit),
+    /// Of [`Limits::exports`].
+    Export(ExportPlace),
 }
 
 impl AsRef<[u8]> for Held {
@@ -426,19 +470,56 @@ async fn read(request: Request<Incoming>, limit: Duration) -> Request<Body> {
         request.extensions_mut().insert(BodyTooLarge);
         return request;
     }
-    match timeout(limit, Limited::new(body, MAX_BODY_BYTES).collect()).await {
-        Ok(Ok(body)) => *request.body_mut() = Body::from(body.to_bytes()),
-        Ok(Err(error)) if error.is::<LengthLimitError>() => {
-            request.extensions_mut().insert(BodyTooLarge);
+    let refusal = match timeout(limit, collected(body)).await {
+        Ok(Ok(body)) => {
+            *request.body_mut() = Body::from(body);
+            return request;
         }
-        Ok(Err(_broken)) => {
-            request.extensions_mut().insert(Malformed);
-        }
-        Err(_elapsed) => {
-            request.extensions_mut().insert(Unserved::SlowBody);
-        }
+        Ok(Err(refusal)) => refusal,
+        Err(_elapsed) => Refusal::Slow,
+    };
+    let extensions = request.extensions_mut();
+    match refusal {
+        Refusal::TooLarge => drop(extensions.insert(BodyTooLarge)),
+        Refusal::Broken => drop(extensions.insert(Malformed)),
+        Refusal::Slow => drop(extensions.insert(Unserved::SlowBody)),
     }
     request
+}
+
+/// Why a body was not read.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    TooLarge,
+    Broken,
+    Slow,
+}
+
+/// A body in one buffer of at most [`MAX_BODY_BYTES`]. Each piece is copied
+/// and let go: kept as they come, the pieces of a body in chunks of one
+/// byte take forty times its size.
+async fn collected<B>(mut body: B) -> Result<Vec<u8>, Refusal>
+where
+    B: HttpBody<Data = Bytes> + Unpin,
+{
+    let mut whole = Vec::new();
+    while let Some(frame) = body.frame().await {
+        // Trailers are of no use here.
+        let Ok(piece) = frame.map_err(|_broken| Refusal::Broken)?.into_data() else {
+            continue;
+        };
+        let size = whole.len().saturating_add(piece.len());
+        if size > MAX_BODY_BYTES {
+            return Err(Refusal::TooLarge);
+        }
+        if size > whole.capacity() {
+            let doubled = whole.capacity().saturating_mul(2);
+            let room = doubled.clamp(size, MAX_BODY_BYTES);
+            whole.reserve_exact(room.saturating_sub(whole.len()));
+        }
+        whole.extend_from_slice(&piece);
+    }
+    Ok(whole)
 }
 
 fn declared_length<B>(request: &Request<B>) -> Option<usize> {
@@ -446,23 +527,29 @@ fn declared_length<B>(request: &Request<B>) -> Option<usize> {
     length.to_str().ok()?.parse().ok()
 }
 
-/// A connection that fails once its client has not read a byte for `limit`
-/// while there was something to send. Without it, clients that never read
-/// would keep their connections, and the server has a limited number.
+/// A connection that fails once its client has not read a byte for
+/// [`Limits::stalled_write`], or not all of what waits for it for
+/// [`Limits::whole_write`]. Without the first, clients that never read
+/// would keep their connections, and the server has a limited number;
+/// without the second, a client that reads a byte now and then would keep
+/// its answer in memory.
 #[derive(Debug)]
 struct WriteDeadline<S> {
     inner: S,
-    limit: Duration,
+    limits: Limits,
     /// Runs while a write waits for the client.
-    waiting: Option<Pin<Box<Sleep>>>,
+    stalled: Option<Pin<Box<Sleep>>>,
+    /// Runs from the first write that waits until everything is written.
+    whole: Option<Pin<Box<Sleep>>>,
 }
 
 impl<S> WriteDeadline<S> {
-    fn new(inner: S, limit: Duration) -> Self {
+    fn new(inner: S, limits: Limits) -> Self {
         Self {
             inner,
-            limit,
-            waiting: None,
+            limits,
+            stalled: None,
+            whole: None,
         }
     }
 
@@ -473,13 +560,25 @@ impl<S> WriteDeadline<S> {
         written: Poll<io::Result<T>>,
     ) -> Poll<io::Result<T>> {
         if written.is_ready() {
-            self.waiting = None;
+            self.stalled = None;
             return written;
         }
-        let limit = self.limit;
-        let waiting = self.waiting.get_or_insert_with(|| Box::pin(sleep(limit)));
-        ready!(waiting.as_mut().poll(cx));
-        Poll::Ready(Err(io::ErrorKind::TimedOut.into()))
+        let Limits {
+            stalled_write,
+            whole_write,
+            ..
+        } = self.limits;
+        let whole = self
+            .whole
+            .get_or_insert_with(|| Box::pin(sleep(whole_write)));
+        let late = whole.as_mut().poll(cx).is_ready();
+        let stalled = self
+            .stalled
+            .get_or_insert_with(|| Box::pin(sleep(stalled_write)));
+        if stalled.as_mut().poll(cx).is_ready() || late {
+            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+        }
+        Poll::Pending
     }
 }
 
@@ -518,6 +617,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for WriteDeadline<S> {
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let flushed = Pin::new(&mut self.inner).poll_flush(cx);
+        // hyper flushes once it has nothing left to write.
+        if flushed.is_ready() {
+            self.whole = None;
+        }
         self.bound(cx, flushed)
     }
 
@@ -530,4 +633,53 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for WriteDeadline<S> {
 /// Listens on `address`.
 pub async fn listen(address: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::bind(address).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use hyper::body::Frame;
+
+    use super::*;
+
+    /// A body in the pieces it was sent in.
+    struct Pieces(VecDeque<Bytes>);
+
+    impl HttpBody for Pieces {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            Poll::Ready(self.0.pop_front().map(|piece| Ok(Frame::data(piece))))
+        }
+    }
+
+    fn pieces(size: usize, count: usize) -> Pieces {
+        let piece = Bytes::from(vec![b'x'; size]);
+        Pieces(std::iter::repeat_n(piece, count).collect())
+    }
+
+    #[tokio::test]
+    async fn a_body_takes_its_limit_at_most_however_it_is_cut() {
+        for size in [1, 7, 1000, 40_000, MAX_BODY_BYTES] {
+            let body = collected(pieces(size, MAX_BODY_BYTES / size)).await;
+            let body = body.unwrap();
+            assert_eq!(body.len(), MAX_BODY_BYTES / size * size);
+            assert!(body.capacity() <= MAX_BODY_BYTES, "{size}");
+            let over = collected(pieces(size, MAX_BODY_BYTES / size + 1)).await;
+            assert_eq!(over, Err(Refusal::TooLarge), "{size}");
+        }
+        assert_eq!(collected(pieces(1, 0)).await, Ok(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn trailers_are_no_part_of_a_body() {
+        let trailers = std::future::ready(Some(Ok(axum::http::HeaderMap::new())));
+        let body = pieces(3, 2).with_trailers(trailers);
+        assert_eq!(collected(body).await, Ok(b"xxxxxx".to_vec()));
+    }
 }

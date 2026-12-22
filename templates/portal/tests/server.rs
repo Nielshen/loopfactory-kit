@@ -549,6 +549,69 @@ async fn a_client_that_reads_nothing_loses_its_connection() {
     drop(stalled);
 }
 
+/// Steadily, but far too slowly: each read keeps the connection from
+/// stalling, and the answer would stay in memory for hours.
+#[tokio::test]
+async fn a_client_that_trickles_loses_its_connection() {
+    let limits = Limits {
+        whole_write: SHORT * 4,
+        ..Limits::default()
+    };
+    let running = Running::with_assets(Call::Panics, limits, &LARGE_ASSETS).await;
+    let mut trickling = running.connect().await;
+    trickling
+        .write_all(get("/large.txt").as_bytes())
+        .await
+        .unwrap();
+    let mut read = 0;
+    let ended = async {
+        let mut some = vec![0; 64 * 1024];
+        while let Ok(bytes @ 1..) = trickling.read(&mut some).await {
+            read += bytes;
+            sleep(SHORT / 15).await;
+        }
+    };
+    timeout(PATIENCE, ended).await.unwrap();
+    assert!(read < LARGE.len(), "{read} bytes");
+}
+
+/// The time for an answer begins anew with each: a connection may live and
+/// carry many for longer.
+#[tokio::test]
+async fn the_time_for_an_answer_is_each_answers_own() {
+    let limits = Limits {
+        whole_write: SHORT * 10,
+        ..Limits::default()
+    };
+    let running = Running::with_assets(Call::Panics, limits, &LARGE_ASSETS).await;
+    let mut stream = running.connect().await;
+    let request = "GET /large.txt HTTP/1.1\r\nhost: portal\r\n\r\n";
+    let head = get("/large.txt").replacen("GET", "HEAD", 1);
+    let head = running.exchange(&head).await;
+    let head = head.replace("connection: close\r\n", "").len();
+    let mut whole = vec![0; head + LARGE.len()];
+    for _ in 0..3 {
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let answer = stream.read_exact(&mut whole);
+        timeout(PATIENCE, answer).await.unwrap().unwrap();
+        assert!(whole.starts_with(b"HTTP/1.1 200 "));
+        assert!(whole.ends_with(b"xxx"));
+        sleep(SHORT * 5).await;
+    }
+}
+
+/// Bytes on the wire, not chunks, count against the limit.
+#[tokio::test]
+async fn a_body_in_chunks_of_one_byte_is_one_like_any_other() {
+    let running = Running::start(Call::Panics, Limits::default()).await;
+    let head = "POST /api/v1/x HTTP/1.1\r\nhost: portal\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n";
+    for (chunks, status) in [(65_000, 403), (65_537, 413)] {
+        let body = "1\r\nx\r\n".repeat(chunks);
+        let answer = running.exchange(&format!("{head}{body}0\r\n\r\n")).await;
+        assert_status(&answer, status);
+    }
+}
+
 /// Nobody waits for an answer to half a request.
 #[tokio::test]
 async fn a_stop_closes_what_is_no_whole_request_at_once() {
@@ -591,7 +654,7 @@ static LARGE_INDEX: [Asset; 2] = [
 #[tokio::test]
 async fn answers_nobody_reads_are_bounded_together() {
     let limits = Limits {
-        answers: u32::try_from(LARGE.len()).unwrap() * 3 / 2,
+        large_answers: u32::try_from(LARGE.len()).unwrap() * 3 / 2,
         ..Limits::default()
     };
     let running = Running::with_assets(Call::Panics, limits, &LARGE_INDEX).await;
@@ -603,6 +666,9 @@ async fn answers_nobody_reads_are_bounded_together() {
     let refused = running.exchange(&get("/")).await;
     assert_envelope(&refused, 503, "unavailable");
     assert_status(&running.exchange(&get("/large.txt")).await, 200);
+    // The small ones have their own room: this one is made per request too.
+    let small = running.exchange(&get("/missing.js")).await;
+    assert_envelope(&small, 404, "not-found");
     // Once it is gone, there is room again.
     drop(stalled);
     let again = async {

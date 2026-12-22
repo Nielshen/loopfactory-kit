@@ -37,6 +37,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use axum::response::IntoResponse;
 use portal_api::ErrorCode;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use self::error::ApiError;
 use self::request_id::RequestId;
@@ -66,6 +67,34 @@ pub struct Malformed;
 /// `crate::server` does not count it among the answers it holds.
 #[derive(Debug, Clone, Copy)]
 pub struct SharedBody;
+
+/// Put on every request by `crate::server`: the places for exports, which
+/// all requests share. An export takes one before it reads the first
+/// message, since each is megabytes in the making.
+#[derive(Debug, Clone)]
+pub struct Exports(Arc<Semaphore>);
+
+impl Exports {
+    /// `count` places.
+    pub fn new(count: usize) -> Self {
+        Self(Arc::new(Semaphore::new(count)))
+    }
+
+    /// A place, or the 503 when all are taken.
+    pub fn place(&self) -> Result<ExportPlace, ApiError> {
+        let place = Arc::clone(&self.0).try_acquire_owned();
+        place
+            .map(|permit| ExportPlace(Arc::new(permit)))
+            .map_err(|_full| Unserved::Overloaded.error())
+    }
+}
+
+/// Put on an export's answer, for `crate::server` to keep until the last
+/// byte is sent; free again once dropped.
+#[derive(Debug, Clone)]
+pub struct ExportPlace(
+    #[expect(dead_code, reason = "held for its drop alone")] Arc<OwnedSemaphorePermit>,
+);
 
 /// Put on the request by `crate::server` when it could not be served. The
 /// frame answers it without the router, so the answer has the envelope, the

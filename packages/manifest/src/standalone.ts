@@ -1,3 +1,4 @@
+import { DEFAULT_STATIC_DIR, DEFAULT_STATIC_SPA } from "./parse.ts";
 import type {
   AppManifestV1,
   KubeObject,
@@ -36,6 +37,26 @@ const SECRET_KEY = /^[-._a-zA-Z0-9]{1,253}$/;
  */
 export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext): StandaloneResult {
   checkContext(ctx);
+  if (manifest.kind === "static") {
+    const dir = manifest.static?.dir ?? DEFAULT_STATIC_DIR;
+    const spa = manifest.static?.spa ?? DEFAULT_STATIC_SPA;
+    const hosts = [...(manifest.network?.public ?? [])];
+    const hostNote = hosts.length ? ` for ${hosts.join(", ")}` : "";
+    return {
+      podLabels: {},
+      env: [],
+      objects: [],
+      staticSite: { dir, spa, hosts },
+      warnings: [
+        {
+          code: "static-not-in-cluster",
+          path: "kind",
+          message: `static app serves built files from ${dir}/ (SPA fallback: ${spa ? "on" : "off"})${hostNote} without pods or a dynamic backend image; serve ${dir}/ with a static file server`,
+        },
+      ],
+    };
+  }
+
   const port = ctx.port ?? DEFAULT_APP_PORT;
   const podLabels = { "app.kubernetes.io/name": ctx.appName };
   const labels = { ...podLabels, "app.kubernetes.io/managed-by": "lf-manifest" };
@@ -117,6 +138,14 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
       message: `service ${service.name} is not rendered; the standalone target renders the app alone`,
     });
   });
+
+  if (manifest.scaling) {
+    warnings.push({
+      code: "scaling-not-rendered",
+      path: "scaling",
+      message: "the standalone target renders no Deployment and no HTTP scale-to-zero (for example the KEDA HTTP add-on); configure replicas and autoscaling on your cluster",
+    });
+  }
 
   const hosts = manifest.network?.public ?? [];
   const objects: KubeObject[] = [

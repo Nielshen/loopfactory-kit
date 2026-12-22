@@ -230,6 +230,70 @@ keyvalue = { buckets = ["sessions"] }
     expect(result.objects[1]!.metadata.labels).toEqual(LABELS);
     expect(result.podLabels).toEqual({ "app.kubernetes.io/name": "web" });
   });
+
+  test("kind = static renders no cluster objects and returns staticSite metadata", () => {
+    const result = renderStandalone(
+      manifest(`
+schema = 1
+kind = "static"
+
+[network]
+public = ["site.example.com"]
+
+[static]
+dir = "dist"
+spa = true
+`),
+      CTX,
+    );
+    expect(result).toEqual({
+      podLabels: {},
+      env: [],
+      objects: [],
+      staticSite: { dir: "dist", spa: true, hosts: ["site.example.com"] },
+      warnings: [
+        {
+          code: "static-not-in-cluster",
+          path: "kind",
+          message: expect.stringContaining("dist/"),
+        },
+      ],
+    });
+    expect(result.warnings[0]?.message).toContain("without pods");
+  });
+
+  test("kind = static defaults dir to dist and spa to false when [static] is omitted", () => {
+    const result = renderStandalone({ schema: 1, kind: "static" }, CTX);
+    expect(result.objects).toEqual([]);
+    expect(result.podLabels).toEqual({});
+    expect(result.staticSite).toEqual({ dir: "dist", spa: false, hosts: [] });
+  });
+
+  test("kind = service with [scaling] renders cluster objects and warns that scaling is not rendered", () => {
+    const result = renderStandalone(
+      manifest(`
+schema = 1
+kind = "service"
+
+[network]
+public = ["api.example.com"]
+
+[scaling]
+scale_to_zero = true
+idle_seconds = 300
+`),
+      CTX,
+    );
+    expect(result.objects.map((o) => o.kind)).toEqual(["NetworkPolicy", "Service", "Ingress"]);
+    expect(result.staticSite).toBeUndefined();
+    expect(result.warnings).toEqual([
+      {
+        code: "scaling-not-rendered",
+        path: "scaling",
+        message: expect.stringContaining("scale-to-zero"),
+      },
+    ]);
+  });
 });
 
 describe("renderStandalone: invalid context", () => {

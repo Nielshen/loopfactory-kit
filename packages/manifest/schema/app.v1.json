@@ -164,8 +164,160 @@
           }
         }
       }
+    },
+    "kind": {
+      "enum": [
+        "service",
+        "static"
+      ],
+      "default": "service",
+      "description": "Workload kind: service (default dynamic workload) or static (built files the platform serves from object storage, no pods)."
+    },
+    "static": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Static site build output settings; only allowed when kind is static.",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "default": "dist",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*)(?:/(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*))*$",
+          "description": "Safe relative build output directory (ASCII segments, no leading /, no .., no leading -, no whitespace or shell characters)."
+        },
+        "spa": {
+          "type": "boolean",
+          "default": false,
+          "description": "Serve index.html with status 200 for unknown paths, for client-side routes. A missing file below /assets/ stays a 404."
+        }
+      }
+    },
+    "scaling": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Replica and HTTP scale-to-zero settings for service workloads.",
+      "properties": {
+        "scale_to_zero": {
+          "type": "boolean",
+          "description": "Scale idle replicas to 0 and wake on incoming HTTP traffic (implies min_replicas = 0). The app needs /healthz and must finish open requests on SIGTERM."
+        },
+        "idle_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3600,
+          "description": "Seconds of HTTP inactivity before scaling to 0 (requires scale_to_zero = true)."
+        },
+        "min_replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Minimum running replicas (0..10; must be 0 when scale_to_zero is true and >= 1 otherwise)."
+        },
+        "max_replicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Maximum replicas (1..10, >= min_replicas)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "scale_to_zero": {
+                "const": true
+              }
+            },
+            "required": [
+              "scale_to_zero"
+            ]
+          },
+          "then": {
+            "properties": {
+              "min_replicas": {
+                "const": 0
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "idle_seconds"
+              ]
+            },
+            "properties": {
+              "min_replicas": {
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ]
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "static"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "scaling"
+          ]
+        },
+        "properties": {
+          "network": {
+            "properties": {
+              "outbound": {
+                "maxItems": 0
+              }
+            }
+          },
+          "capabilities": {
+            "properties": {
+              "postgres": {
+                "const": false
+              },
+              "blobstore": {
+                "const": false
+              },
+              "keyvalue": {
+                "const": false
+              },
+              "messaging": {
+                "const": false
+              },
+              "platform": {
+                "maxItems": 0
+              }
+            }
+          },
+          "call": {
+            "maxItems": 0
+          },
+          "service": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "static"
+          ]
+        }
+      }
+    }
+  ],
   "$defs": {
     "name": {
       "type": "string",

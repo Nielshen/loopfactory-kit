@@ -1,5 +1,6 @@
 import { parse as parseToml, TomlError } from "smol-toml";
 import type {
+  AppKindV1,
   AppManifestV1,
   CallV1,
   CapabilitiesV1,
@@ -10,22 +11,36 @@ import type {
   OutboundHost,
   ParseResult,
   PlatformCapabilityV1,
+  ScalingV1,
   ServiceRuntimeV1,
   ServiceV1,
+  StaticV1,
 } from "./types.ts";
 
 /** An `app.toml` is small; a larger file is refused before parsing. */
 export const MAX_MANIFEST_BYTES = 64 * 1024;
 
+export const APP_KINDS: readonly AppKindV1[] = ["service", "static"];
+export const DEFAULT_APP_KIND: AppKindV1 = "service";
+export const DEFAULT_STATIC_DIR = "dist";
+export const DEFAULT_STATIC_SPA = false;
+export const MIN_IDLE_SECONDS = 60;
+export const MAX_IDLE_SECONDS = 3600;
+export const MIN_REPLICAS = 0;
+export const MIN_MAX_REPLICAS = 1;
+export const MAX_REPLICAS = 10;
+
 /** The fields each table allows; anything else is refused. */
 export const KNOWN_FIELDS = {
-  root: ["schema", "network", "capabilities", "call", "service"],
+  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling"],
   network: ["outbound", "public"],
   capabilities: ["postgres", "blobstore", "keyvalue", "messaging", "platform"],
   keyvalue: ["buckets"],
   messaging: ["streams"],
   call: ["app", "subject"],
   service: ["name", "runtime"],
+  static: ["dir", "spa"],
+  scaling: ["scale_to_zero", "idle_seconds", "min_replicas", "max_replicas"],
 } as const;
 
 export const SERVICE_RUNTIMES: readonly ServiceRuntimeV1[] = ["wasm", "native", "bun"];
@@ -41,6 +56,8 @@ const PORT = /^[1-9][0-9]{0,4}$/;
 const SUBJECT_TOKEN = /^[A-Za-z0-9_-]+$/;
 const MAX_HOST = 253;
 const MAX_SUBJECT = 255;
+const MAX_STATIC_DIR = 255;
+const STATIC_DIR_SEGMENT = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
 type Problem = { code: ManifestErrorCode; message: string };
 
@@ -99,6 +116,9 @@ class Validator {
     this.unknownFields(doc, KNOWN_FIELDS.root, "");
 
     const manifest: AppManifestV1 = { schema: 1 };
+    const kind = this.kind(doc["kind"]);
+    if (kind !== undefined) manifest.kind = kind;
+    const effectiveKind: AppKindV1 = kind ?? DEFAULT_APP_KIND;
     const network = this.network(doc["network"]);
     if (network) manifest.network = network;
     const capabilities = this.capabilities(doc["capabilities"]);
@@ -107,9 +127,159 @@ class Validator {
     if (calls) manifest.call = calls;
     const services = this.services(doc["service"]);
     if (services) manifest.service = services;
+    const staticConfig = this.staticConfig(doc["static"], effectiveKind, doc["kind"] === undefined || kind !== undefined);
+    if (staticConfig) manifest.static = staticConfig;
+    const scaling = this.scaling(doc["scaling"], effectiveKind);
+    if (scaling) manifest.scaling = scaling;
+
+    if (effectiveKind === "static") {
+      this.checkStaticCompatibility(manifest);
+    }
 
     if (this.errors.length > 0) return { errors: this.errors };
     return { manifest, warnings: this.warnings };
+  }
+
+  private kind(value: unknown): AppKindV1 | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string") {
+      this.error("type", "kind", `expected a string (${APP_KINDS.join(" or ")}), found ${describe(value)}`);
+      return undefined;
+    }
+    const known = APP_KINDS.find((k) => k === value);
+    if (!known) {
+      this.error("kind", "kind", `unknown kind ${JSON.stringify(value)}; expected one of ${APP_KINDS.join(", ")}`);
+      return undefined;
+    }
+    return known;
+  }
+
+  private staticConfig(value: unknown, effectiveKind: AppKindV1, kindValid: boolean): StaticV1 | undefined {
+    if (value === undefined) {
+      return effectiveKind === "static" ? { dir: DEFAULT_STATIC_DIR, spa: DEFAULT_STATIC_SPA } : undefined;
+    }
+    if (!this.table(value, "static")) return undefined;
+    this.unknownFields(value, KNOWN_FIELDS.static, "static");
+    if (kindValid && effectiveKind !== "static") {
+      this.error("incompatible", "static", '[static] is only allowed when kind = "static"');
+    }
+    let dir = DEFAULT_STATIC_DIR;
+    const rawDir = value["dir"];
+    if (rawDir !== undefined) {
+      if (typeof rawDir !== "string") {
+        this.error("type", "static.dir", `expected a string, found ${describe(rawDir)}`);
+      } else {
+        const problem = checkStaticDir(rawDir);
+        if (problem) this.error(problem.code, "static.dir", problem.message);
+        else dir = rawDir;
+      }
+    }
+    let spa = DEFAULT_STATIC_SPA;
+    const rawSpa = value["spa"];
+    if (rawSpa !== undefined) {
+      if (typeof rawSpa !== "boolean") {
+        this.error("type", "static.spa", `expected true or false, found ${describe(rawSpa)}`);
+      } else {
+        spa = rawSpa;
+      }
+    }
+    return { dir, spa };
+  }
+
+  private scaling(value: unknown, effectiveKind: AppKindV1): ScalingV1 | undefined {
+    if (value === undefined) return undefined;
+    if (!this.table(value, "scaling")) return undefined;
+    this.unknownFields(value, KNOWN_FIELDS.scaling, "scaling");
+    if (effectiveKind === "static") {
+      this.error(
+        "incompatible",
+        "scaling",
+        '[scaling] (including scale_to_zero) is not available for kind = "static" apps; a static site has no pods to scale',
+      );
+      return undefined;
+    }
+
+    const scaling: ScalingV1 = {};
+    const rawS2z = value["scale_to_zero"];
+    if (rawS2z !== undefined) {
+      if (typeof rawS2z === "boolean") scaling.scale_to_zero = rawS2z;
+      else this.error("type", "scaling.scale_to_zero", `expected true or false, found ${describe(rawS2z)}`);
+    }
+
+    const idle = this.boundedInt(value["idle_seconds"], "scaling.idle_seconds", MIN_IDLE_SECONDS, MAX_IDLE_SECONDS);
+    if (idle !== undefined) scaling.idle_seconds = idle;
+
+    const min = this.boundedInt(value["min_replicas"], "scaling.min_replicas", MIN_REPLICAS, MAX_REPLICAS);
+    if (min !== undefined) scaling.min_replicas = min;
+
+    const max = this.boundedInt(value["max_replicas"], "scaling.max_replicas", MIN_MAX_REPLICAS, MAX_REPLICAS);
+    if (max !== undefined) scaling.max_replicas = max;
+
+    if (scaling.scale_to_zero === true) {
+      if (scaling.min_replicas !== undefined && scaling.min_replicas > 0) {
+        this.error("incompatible", "scaling.min_replicas", "min_replicas must be 0 when scale_to_zero is true");
+      } else if (scaling.min_replicas === undefined) {
+        scaling.min_replicas = 0;
+      }
+    } else {
+      if (scaling.idle_seconds !== undefined) {
+        this.error("incompatible", "scaling.idle_seconds", "idle_seconds requires scale_to_zero = true");
+      }
+      if (scaling.min_replicas === 0) {
+        this.error("incompatible", "scaling.min_replicas", "min_replicas = 0 requires scale_to_zero = true");
+      }
+    }
+
+    if (scaling.min_replicas !== undefined && scaling.max_replicas !== undefined && scaling.min_replicas > scaling.max_replicas) {
+      this.error(
+        "range",
+        "scaling.min_replicas",
+        `min_replicas (${scaling.min_replicas}) must not exceed max_replicas (${scaling.max_replicas})`,
+      );
+    }
+
+    return scaling;
+  }
+
+  private checkStaticCompatibility(manifest: AppManifestV1): void {
+    const caps = manifest.capabilities;
+    if (caps?.postgres === true) {
+      this.error("incompatible", "capabilities.postgres", 'postgres is not available for kind = "static" apps; static sites have no backend workload');
+    }
+    if (caps?.blobstore === true) {
+      this.error("incompatible", "capabilities.blobstore", 'blobstore is not available for kind = "static" apps; static sites have no backend workload');
+    }
+    if (caps?.keyvalue !== undefined && caps.keyvalue !== false) {
+      this.error("incompatible", "capabilities.keyvalue", 'NATS keyvalue is not available for kind = "static" apps; static sites have no backend workload');
+    }
+    if (caps?.messaging !== undefined && caps.messaging !== false) {
+      this.error("incompatible", "capabilities.messaging", 'NATS messaging is not available for kind = "static" apps; static sites have no backend workload');
+    }
+    if (caps?.platform !== undefined && caps.platform.length > 0) {
+      this.error("incompatible", "capabilities.platform", 'platform capabilities are not available for kind = "static" apps; static sites have no backend workload');
+    }
+    if (manifest.call !== undefined && manifest.call.length > 0) {
+      this.error("incompatible", "call", 'NATS calls ([[call]]) are not available for kind = "static" apps; static sites have no backend workload');
+    }
+    if (manifest.service !== undefined && manifest.service.length > 0) {
+      this.error("incompatible", "service", '[[service]] is not available for kind = "static" apps; use kind = "service" for backend workloads');
+    }
+    if (manifest.network?.outbound !== undefined && manifest.network.outbound.length > 0) {
+      this.error("incompatible", "network.outbound", 'network.outbound is not available for kind = "static" apps; static sites make no server-side outbound requests');
+    }
+  }
+
+  private boundedInt(value: unknown, path: string, min: number, max: number): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "bigint") {
+      this.error("type", path, `expected an integer between ${min} and ${max}, found ${describe(value)}`);
+      return undefined;
+    }
+    if (value < BigInt(min) || value > BigInt(max)) {
+      this.error("range", path, `expected an integer between ${min} and ${max}, found ${value}`);
+      return undefined;
+    }
+    return Number(value);
   }
 
   private network(value: unknown): NetworkV1 | undefined {
@@ -381,6 +551,38 @@ function checkSubject(subject: string): Problem | undefined {
   }
   if (!subject.split(".").every((t) => SUBJECT_TOKEN.test(t))) {
     return { code: "subject", message: "a subject is dot-separated tokens of letters, digits, _ and -" };
+  }
+  return undefined;
+}
+
+function checkStaticDir(dir: string): Problem | undefined {
+  if (dir.length === 0) return { code: "path", message: "static.dir must not be empty" };
+  if (dir.length > MAX_STATIC_DIR) return { code: "path", message: `static.dir is longer than ${MAX_STATIC_DIR} characters` };
+  if (dir.includes("\0")) return { code: "path", message: "static.dir must not contain null bytes" };
+  for (let i = 0; i < dir.length; i++) {
+    const code = dir.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return { code: "path", message: "static.dir must not contain control characters" };
+    }
+  }
+  if (dir.startsWith("/")) return { code: "path", message: "static.dir must be a relative path (no leading /)" };
+  if (dir.includes("\\")) return { code: "path", message: "static.dir must use forward slashes (/), not backslashes" };
+  const segments = dir.split("/");
+  for (const segment of segments) {
+    if (segment === "..") return { code: "path", message: 'static.dir must not traverse parent directories ("..")' };
+    if (segment === ".") return { code: "path", message: 'static.dir must name a subdirectory, not "."' };
+    if (segment.length === 0 || segment.trim().length === 0) {
+      return { code: "path", message: "static.dir must not contain empty or whitespace-only path segments" };
+    }
+    if (segment.startsWith("-")) {
+      return { code: "path", message: 'static.dir path segments must not start with "-"' };
+    }
+    if (!STATIC_DIR_SEGMENT.test(segment)) {
+      return {
+        code: "path",
+        message: 'static.dir path segments may only contain ASCII letters, digits, ".", "_" and "-" (no leading "-", whitespace or shell characters)',
+      };
+    }
   }
   return undefined;
 }

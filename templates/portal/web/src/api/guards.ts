@@ -219,6 +219,7 @@ const actorRef = obj<A.ActorRef>({ id: str, name: str });
 const link = obj<A.Link>({ label: str, url: str });
 const anchor = obj<A.Anchor>({ channel: str, message: opt(str) });
 const version = obj<A.Version>({ digest: str, commit: opt(str), title: opt(str), ref: opt(str) });
+const site = obj<A.Site>({ commit: str, title: opt(str), ref: opt(str) });
 
 // ---------------------------------------------------------------------------
 // Answers, one per route of `api/routes.ts`, and the error envelope
@@ -374,6 +375,7 @@ export const project = obj<A.Project>({
       health,
       status: obj<A.WorkloadStatus>({ ready: bool, reason: opt(str) }),
       version: opt(version),
+      site: opt(site),
       deployedAt: opt(str),
       behindDev: opt(count),
       url: opt(str),

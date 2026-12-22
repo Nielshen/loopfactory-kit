@@ -66,6 +66,9 @@ pub struct Environment {
     pub status: WorkloadStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<Version>,
+    /// Present exactly on a static website; `version` is then absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployed_at: Option<Timestamp>,
     /// Commits on dev that this environment does not run yet.
@@ -95,13 +98,30 @@ pub struct Version {
     pub r#ref: Option<String>,
 }
 
+/// What a static website serves: the files of one release. It has no image
+/// and no replicas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Site {
+    pub commit: String,
+    /// The change's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Branch, or a release tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#ref: Option<String>,
+}
+
 /// The workload's state, masked: never the cluster's own message text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkloadStatus {
+    /// It answers a request now, or, `asleep`, after a short start.
     pub ready: bool,
-    /// A kebab-case reason code, such as `progressing` or `image-pull`.
+    /// A kebab-case reason code of an open list, such as `asleep`,
+    /// `progressing` or `image-pull`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

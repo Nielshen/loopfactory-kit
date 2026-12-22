@@ -83,6 +83,7 @@ export type { Sections } from "./Sections";
 export type { SendMessageRequest } from "./SendMessageRequest";
 export type { Seq } from "./Seq";
 export type { Session } from "./Session";
+export type { Site } from "./Site";
 export type { TaskId } from "./TaskId";
 export type { TaskKind } from "./TaskKind";
 export type { Timestamp } from "./Timestamp";

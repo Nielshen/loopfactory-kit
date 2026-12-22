@@ -95,13 +95,27 @@ pub struct Version {
     pub reference: Option<String>,
 }
 
+/// What a static website serves: the files of one release. It has no image
+/// and no replicas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
+pub struct Site {
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Branch, or a release tag.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
 /// The workload's state, masked: never the cluster's own message text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
 pub struct WorkloadStatus {
     pub ready: bool,
-    /// A kebab-case reason code, such as `progressing`.
+    /// A kebab-case reason code of an open list, such as `asleep`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -117,6 +131,9 @@ pub struct Environment {
     pub status: WorkloadStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<Version>,
+    /// A static website's release; `version` is then absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployed_at: Option<Timestamp>,
     /// Commits on dev that this environment does not run yet.

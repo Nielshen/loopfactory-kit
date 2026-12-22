@@ -63,7 +63,7 @@ pub use offen::{
 pub use projects::{
     Alert, AlertSeverity, AlertState, Deployment, DeploymentOutcome, DeploymentPage,
     DeploymentsQuery, Environment, EnvironmentKind, Monitoring, MonitoringQuery, MonitoringRange,
-    Panel, PanelName, PanelUnit, Project, ProjectKind, ProjectList, Version, WorkloadStatus,
+    Panel, PanelName, PanelUnit, Project, ProjectKind, ProjectList, Site, Version, WorkloadStatus,
 };
 pub use pulse::{ChannelPulse, OffenCounts, Pulse, PulseQuery, PulseRevs, SectionState, Sections};
 pub use session::{Organisation, PollHints, Session, User};

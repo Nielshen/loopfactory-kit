@@ -315,10 +315,19 @@ fn environment(value: delivery::Environment) -> api::Environment {
             reason: value.status.reason,
         },
         version: value.version.map(version),
+        site: value.site.map(site),
         deployed_at: value.deployed_at.map(Into::into),
         behind_dev: value.behind_dev,
         url: value.url,
         expires_at: value.expires_at.map(Into::into),
+    }
+}
+
+fn site(value: delivery::Site) -> api::Site {
+    api::Site {
+        commit: value.commit,
+        title: value.title,
+        r#ref: value.reference,
     }
 }
 

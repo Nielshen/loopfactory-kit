@@ -5,6 +5,10 @@
 //! `tests/nats.rs` runs the same checks against one.
 
 #![allow(dead_code, reason = "each test binary uses only part of it")]
+#![expect(
+    clippy::disallowed_types,
+    reason = "a server of its own, for the tests only"
+)]
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

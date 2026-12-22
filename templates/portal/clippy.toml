@@ -25,6 +25,8 @@ disallowed-methods = [
   { path = "std::thread::spawn", reason = "a component has no threads or processes; no work after the response" },
   { path = "std::thread::sleep", reason = "a component has no threads or processes; no work after the response" },
   { path = "std::process::exit", reason = "a component has no threads or processes; no work after the response" },
+  # The portal's own.
+  { path = "tokio::net::lookup_host", reason = "I/O goes through the kit traits" },
 ]
 disallowed-types = [
   { path = "std::process::Command", reason = "a component has no threads or processes; no work after the response" },
@@ -38,6 +40,14 @@ disallowed-types = [
   { path = "std::cell::OnceCell", reason = "nothing lives between requests, and a lazy value is rebuilt on every request" },
   { path = "std::rc::Rc", reason = "kit traits are Send + Sync: use Arc and Mutex (K2 spike)" },
   { path = "std::cell::RefCell", reason = "kit traits are Send + Sync: use Arc and Mutex (K2 spike)" },
+  # The portal's own: it is a native server, so tokio's sockets would work.
+  { path = "tokio::net::TcpListener", reason = "connections are accepted in src/server.rs only" },
+  { path = "tokio::net::TcpSocket", reason = "I/O goes through the kit traits" },
+  { path = "tokio::net::TcpStream", reason = "I/O goes through the kit traits" },
+  { path = "tokio::net::UdpSocket", reason = "I/O goes through the kit traits" },
+  { path = "tokio::net::UnixDatagram", reason = "I/O goes through the kit traits" },
+  { path = "tokio::net::UnixListener", reason = "I/O goes through the kit traits" },
+  { path = "tokio::net::UnixStream", reason = "I/O goes through the kit traits" },
 ]
 disallowed-macros = [
   { path = "std::print", reason = "one log function" },

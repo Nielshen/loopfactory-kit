@@ -37,9 +37,15 @@ test('the Rust templates share one toolchain, the one CI pins', async () => {
 test('the Rust templates share the gate configs and the lint set', async () => {
   // The kit files below carry #[expect]s: a template without the same lints
   // would fail them as unfulfilled expectations.
-  for (const file of ['clippy.toml', 'rustfmt.toml', '.config/nextest.toml']) {
+  for (const file of ['rustfmt.toml', '.config/nextest.toml']) {
     expect(await read('portal', file)).toBe(await read('wasm-app', file));
   }
+  // The portal is a native server, in which tokio's sockets would work: its
+  // clippy.toml is the other's and refuses those too.
+  const clippy = (await read('portal', 'clippy.toml')).split('\n');
+  const own = clippy.filter((line) => line.includes('"tokio::net::') || line.includes("The portal's own"));
+  expect(own).toHaveLength(10);
+  expect(clippy.filter((line) => !own.includes(line)).join('\n')).toBe(await read('wasm-app', 'clippy.toml'));
   const lints = (toml: string) => toml.slice(toml.indexOf('[workspace.lints.rust]'), toml.indexOf('\n[lints]'));
   const portal = lints(await read('portal', 'Cargo.toml'));
   expect(portal).toContain('allow_attributes_without_reason = "deny"');

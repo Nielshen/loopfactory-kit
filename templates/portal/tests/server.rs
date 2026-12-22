@@ -2,6 +2,11 @@
 //! panics or hangs, the health check, and the graceful stop. The bytes are
 //! written by hand, since a well-behaved client could not send them.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "a client of the server, on real sockets"
+)]
+
 mod common;
 
 use std::sync::Arc;

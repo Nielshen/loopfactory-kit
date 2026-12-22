@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 /// against the code without comments and without whitespace, so a line
 /// break in a path hides nothing.
 ///
-/// A lexical check cannot see what a macro expands to. The backstop is
-/// `clippy.toml`, which refuses the standard library's items by their type.
+/// A lexical check cannot see what a macro expands to, nor every way to
+/// write an import. The backstop is `clippy.toml`, which refuses the items
+/// of the standard library and tokio's sockets by their type.
 const SEAMS: &[(&str, &str)] = &[
     ("async_nats", "src/nats.rs"),
+    ("nkeys", "src/nats.rs"),
     ("hyper::", "src/server.rs"),
     ("hyper_util", "src/server.rs"),
     ("tokio::net", "src/server.rs"),
@@ -24,9 +26,17 @@ const SEAMS: &[(&str, &str)] = &[
     ("stdout()", "src/host.rs"),
 ];
 
-/// Code from elsewhere, which this check would not see. In dense code
+/// Code from elsewhere, which this check would not see, and imports that
+/// split a path or rename a crate, so that no marker matches. In dense code
 /// `include!` is no part of `include_str!` or `include_bytes!`.
-const HIDDEN_CODE: &[&str] = &["include!", "#[path"];
+const HIDDEN_CODE: &[&str] = &[
+    "include!",
+    "#[path",
+    "tokio::{",
+    "tokioas",
+    "hyperas",
+    "std::{env",
+];
 
 /// What marks a `#[path]` hidden in a `cfg_attr`.
 const CFG_ATTR_PATH: &str = "cfg_attr(…path=";
@@ -348,6 +358,9 @@ fn includes_and_path_attributes_are_markers() {
             CFG_ATTR_PATH,
         ),
         ("tokio :: net :: TcpStream", "tokio::net"),
+        ("use tokio::{net::TcpStream, time};", "tokio::{"),
+        ("use tokio as t;", "tokioas"),
+        ("use hyper as h;", "hyperas"),
     ] {
         assert!(markers_in(&code_of(line)).contains(&marker), "{line}");
     }

@@ -15,6 +15,11 @@
 //! and without the host: it says that this process serves requests, not
 //! that NATS is there. Restarting the server would not bring NATS back.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "the seam: the one module that opens sockets"
+)]
+
 use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;

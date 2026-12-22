@@ -108,15 +108,15 @@ allow-build-scripts = [
 # build script calls them only in a git checkout) and CI scripts. Each is let through for exactly this `build.rs`; with another one
 # the crate is scanned, and the check fails until someone has read it.
 [[bans.build.bypass]]
-crate = "ring"
+crate = "ring@0.17.14"
 build-script = "9d1928ffb1d8e15766c1c1b9ead73e4b81a21703dd25f7c27b87842a2e6e9cee"
 
 [[bans.build.bypass]]
-crate = "curve25519-dalek"
+crate = "curve25519-dalek@4.1.3"
 build-script = "c479ea95fa9cac8b3374564261c15cfcb110738ddcaa5e0852644b6083bd9189"
 
 [[bans.build.bypass]]
-crate = "zerocopy"
+crate = "zerocopy@0.8.66"
 build-script = "bfad8fb1a042f31388378428f568260ef3060d3f0998f2858fb5a5dfa2c6efaf"
 
 [sources]

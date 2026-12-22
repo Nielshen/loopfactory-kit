@@ -586,7 +586,8 @@ impl Drop for Server {
 /// `nats-server` with the permissions the checks expect: whoever does not
 /// sign in is the user `portal`, and `admin` may do everything.
 async fn nats_server(dir: &Path, tls: &str) -> Server {
-    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let free = "127.0.0.1:0".parse().unwrap();
+    let socket = portal::server::listen(free).await.unwrap();
     let port = socket.local_addr().unwrap().port();
     drop(socket);
     let granted = [

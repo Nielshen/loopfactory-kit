@@ -1,11 +1,7 @@
-import { cp, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from 'bun:test';
 import { HtmlValidate } from 'html-validate';
 import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
-import { buildStaticSite } from '../templates/static-site/scripts/build.ts';
+import { staticDir } from '../templates/static-site/scripts/build.ts';
 
 /** The templates that are wasmCloud components: Rust at the root, the UI in web/. */
 const components = ['wasm-app', 'portal'] as const;
@@ -185,7 +181,7 @@ test('the bun-app template is a zero-dependency Bun service with scale-to-zero a
   expect(pkg.scripts?.['test']).toBe('bun test');
 
   const containerfile = await read('bun-app', 'Containerfile');
-  expect(containerfile).toMatch(/^FROM oven\/bun:[0-9]+\.[0-9]+\.[0-9]+-slim(?:@sha256:[0-9a-f]{64})?$/m);
+  expect(containerfile).toMatch(/^FROM oven\/bun:[0-9]+\.[0-9]+\.[0-9]+-slim@sha256:[0-9a-f]{64}$/m);
   expect(containerfile).not.toContain(':latest');
   expect(containerfile).toContain('COPY --chown=0:0 --chmod=0444 package.json ./package.json');
   expect(containerfile).toContain('COPY --chown=0:0 --chmod=0444 src/server.ts ./src/server.ts');
@@ -199,14 +195,14 @@ test('the bun-app template is a zero-dependency Bun service with scale-to-zero a
   expect(dockerignore).toContain('*.test.ts');
 });
 
-test('the static-site template declares kind = static, validates HTML, and builds cleanly to dist/', async () => {
+test('the static-site template declares kind = static, asks for no SPA fallback and has valid HTML', async () => {
   const { manifest: app } = await manifest('static-site');
   expect(app.kind).toBe('static');
-  expect(app.static).toEqual({ dir: 'dist', spa: true });
+  expect(app.static).toEqual({ dir: 'dist', spa: false });
 
   const standalone = renderStandalone(app, { namespace: 'demo', appName: 'site' });
   expect(standalone.objects).toEqual([]);
-  expect(standalone.staticSite).toEqual({ dir: 'dist', spa: true, hosts: ['site.example.com'] });
+  expect(standalone.staticSite).toEqual({ dir: 'dist', spa: false, hosts: ['site.example.com'] });
 
   const pkg = JSON.parse(await read('static-site', 'package.json')) as {
     dependencies?: Record<string, string>;
@@ -228,22 +224,14 @@ test('the static-site template declares kind = static, validates HTML, and build
   });
   const report = await validator.validateString(html, 'templates/static-site/src/index.html');
   expect(report.results.flatMap((r) => r.messages)).toEqual([]);
+});
 
-  const tempProject = await mkdtemp(join(tmpdir(), 'lf-static-site-'));
-  try {
-    const templateRoot = fileURLToPath(new URL('../templates/static-site', import.meta.url));
-    await cp(join(templateRoot, 'src'), join(tempProject, 'src'), { recursive: true });
-    const built = await buildStaticSite(tempProject);
-    expect(built.outDir).toBe(join(tempProject, 'dist'));
-    expect(built.files).toEqual(['index.html', 'styles.css']);
-    expect(await Bun.file(join(built.outDir, 'index.html')).text()).toContain('Fast, static, zero pods.');
-    expect(await Bun.file(join(built.outDir, 'styles.css')).text()).toContain('color-scheme: light dark;');
-
-    // Guard against unsafe outDir targets before rm.
-    for (const badOutDir of ['', '/', tempProject, '..', join(tempProject, 'src'), join(tempProject, 'src', 'sub')]) {
-      await expect(buildStaticSite(tempProject, badOutDir)).rejects.toThrow('static-site build refused');
-    }
-  } finally {
-    await rm(tempProject, { recursive: true, force: true });
+test('the static-site build writes where the manifest parser says the platform uploads from', () => {
+  // The template reads app.toml itself: @loopfactory/manifest is not on npm, so a copy could not install it.
+  for (const table of ['', '[static]\n', '[static]\nspa = true\n', '[static]\ndir = "public"\n', 'static = { dir = "web/out" }\n']) {
+    const toml = `schema = 1\nkind = "static"\n${table}`;
+    const parsed = parseAppManifest(toml);
+    if ('errors' in parsed) throw new Error(`invalid app.toml:\n${toml}`);
+    expect(staticDir(toml)).toBe(parsed.manifest.static?.dir ?? '(missing)');
   }
 });

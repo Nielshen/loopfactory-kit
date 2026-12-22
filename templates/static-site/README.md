@@ -1,18 +1,33 @@
 # static-site
 
-Minimal pure static site / landing page starter with zero runtime
-dependencies, zero pods, and zero idle cluster memory. Built assets in
-`dist/` are deployed to object storage (S3) behind a CDN.
+A small static site without runtime dependencies and without pods. The
+platform serves the built files from object storage.
 
 ## What is inside
 
-- `app.toml`: `kind = "static"` with `[static] dir = "dist", spa = true`.
-- `src/index.html` and `src/styles.css`: semantic, accessible starter page with no external resource requests.
-- `scripts/build.ts`: zero-dependency Bun build script that emits a clean `dist/`.
+- `app.toml`: `kind = "static"` with `[static] dir = "dist"` and `spa = false`.
+- `src/`: the pages and everything they load. Each `.html` file becomes a page.
+- `static/`: files that keep their name, such as `robots.txt`, `favicon.ico` or
+  `.well-known/`. Pages link them with a leading `/`.
+- `scripts/build.ts`: the build, with Bun's bundler and no dependencies.
+
+## The build
+
+- It writes into the directory `[static] dir` names, the one the platform
+  uploads. It empties that directory first.
+- Styles, scripts and images that pages in `src/` load go to `assets/` with a
+  content hash in the name. The platform serves `/assets/` as immutable, so
+  browsers do not ask for these files again. The build refuses any other file there.
+- A page that loads a file the output does not have fails the build.
+
+An unknown path is a 404. Set `spa = true` only for an app with client-side
+routes: unknown paths then answer 200 with `index.html`. A missing file below
+`/assets/` is a 404 either way.
 
 ## Commands
 
 ```sh
-bun run build      # emit static files into dist/
+bun run build      # emit the site into [static] dir
+bun test           # test the build
 bun run typecheck  # strict TypeScript check
 ```

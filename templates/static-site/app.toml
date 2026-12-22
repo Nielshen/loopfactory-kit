@@ -1,4 +1,4 @@
-# Pure static site: deployed from dist/ to object storage + CDN with zero pods.
+# A static site: the platform serves the built files; there are no pods.
 # Checked by `bunx lf-manifest check` (@loopfactory/manifest).
 schema = 1
 kind = "static"
@@ -7,5 +7,5 @@ kind = "static"
 public = ["site.example.com"]
 
 [static]
-dir = "dist"
-spa = true
+dir = "dist" # the build writes here, the platform uploads it
+spa = false  # true only for an app with client-side routes

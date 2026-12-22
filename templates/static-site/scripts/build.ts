@@ -1,57 +1,137 @@
-import { mkdir, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+
+const DEFAULT_DIR = "dist";
+/** The platform serves everything below this path as immutable. */
+const ASSETS = "assets";
+/** The starter's own directories. Dot directories (`.git`) are refused as well. */
+const RESERVED = ["src", "static", "scripts", "node_modules"];
 
 export interface BuildResult {
   outDir: string;
   files: string[];
 }
 
-function assertSafeOutDir(rootDir: string, outDir: string): string {
-  if (outDir.trim() === "") {
-    throw new Error("static-site build refused: outDir must not be empty");
-  }
-  const resolvedRoot = resolve(rootDir);
-  const resolvedSrc = resolve(resolvedRoot, "src");
-  const resolvedOut = resolve(resolvedRoot, outDir);
-  const relToRoot = relative(resolvedRoot, resolvedOut);
-  if (relToRoot === "" || relToRoot === "." || relToRoot === ".." || relToRoot.startsWith(`..${sep}`) || isAbsolute(relToRoot)) {
-    throw new Error(`static-site build refused: outDir ${JSON.stringify(outDir)} must stay strictly inside ${resolvedRoot}`);
-  }
-  const relToSrc = relative(resolvedSrc, resolvedOut);
-  if (relToSrc === "" || relToSrc === "." || (!relToSrc.startsWith(`..${sep}`) && relToSrc !== "..")) {
-    throw new Error(`static-site build refused: outDir ${JSON.stringify(outDir)} must not overlap ${resolvedSrc}`);
-  }
-  return resolvedOut;
+/** `[static] dir` of an `app.toml`: the directory the platform uploads. */
+export function staticDir(appToml: string): string {
+  const { static: table } = Bun.TOML.parse(appToml) as { static?: { dir?: unknown } };
+  const dir = table?.dir ?? DEFAULT_DIR;
+  if (typeof dir !== "string") throw new Error("static-site build refused: [static] dir in app.toml must be a string");
+  return dir;
 }
 
-/** Copies static assets from `src/` into a clean output directory inside `rootDir` (default `dist`). */
-export async function buildStaticSite(rootDir: string, outDir = join(rootDir, "dist")): Promise<BuildResult> {
-  const resolvedRoot = resolve(rootDir);
-  const srcDir = join(resolvedRoot, "src");
-  const safeOutDir = assertSafeOutDir(resolvedRoot, outDir);
+/** The build empties its output directory, so it must hold nothing else. */
+function assertSafeOutDir(rootDir: string, dir: string): string {
+  if (dir.trim() === "") throw new Error("static-site build refused: [static] dir must not be empty");
+  const out = resolve(rootDir, dir);
+  const fromRoot = relative(rootDir, out);
+  if (fromRoot === "" || fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+    throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} must stay strictly inside ${rootDir}`);
+  }
+  // Lower case: macOS treats `SRC` and `src` as one directory.
+  const top = fromRoot.split(sep)[0]!.toLowerCase();
+  if (top.startsWith(".") || RESERVED.includes(top)) {
+    throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} must not be in ${top}/`);
+  }
+  return out;
+}
 
-  await rm(safeOutDir, { recursive: true, force: true });
-  await mkdir(safeOutDir, { recursive: true });
-
+async function filesIn(dir: string, pattern: string): Promise<string[]> {
   const files: string[] = [];
-  const glob = new Bun.Glob("**/*");
-  for await (const relativePath of glob.scan({ cwd: srcDir, onlyFiles: true })) {
-    const sourceFile = Bun.file(join(srcDir, relativePath));
-    const targetPath = join(safeOutDir, relativePath);
-    await mkdir(dirname(targetPath), { recursive: true });
-    await Bun.write(targetPath, sourceFile);
-    files.push(relativePath);
+  for await (const path of new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: true, dot: true })) {
+    if (basename(path) !== ".DS_Store") files.push(path.split(sep).join("/"));
+  }
+  return files.sort();
+}
+
+/** Bundles the pages; everything they load gets a content hash in its name. */
+async function bundle(srcDir: string, pages: string[]): Promise<Map<string, Blob>> {
+  const built = await Bun.build({
+    entrypoints: pages.map((page) => join(srcDir, page)),
+    root: srcDir,
+    target: "browser",
+    minify: true,
+    publicPath: "/",
+    // `/favicon.ico` and the like come from static/ and keep their name.
+    external: ["/*"],
+    naming: {
+      entry: "[dir]/[name].[ext]",
+      chunk: `${ASSETS}/[name]-[hash].[ext]`,
+      asset: `${ASSETS}/[name]-[hash].[ext]`,
+    },
+    throw: false,
+  });
+  if (!built.success) throw new Error(`static-site build failed:\n${built.logs.map(String).join("\n")}`);
+  return new Map(built.outputs.map((file) => [posix.normalize(file.path.split(sep).join("/")), file]));
+}
+
+/**
+ * Removes the empty script Bun adds to a page without one, and lists the files
+ * the page loads that are not in the output. Those would be a 404 on the site.
+ */
+function finishPage(page: string, html: string, files: Map<string, Blob>): { html: string; missing: string[] } {
+  const origin = "http://site.invalid";
+  const missing: string[] = [];
+  const rewriter = new HTMLRewriter().on("*", {
+    element(element) {
+      for (const name of element.tagName === "link" ? ["href"] : ["src", "poster"]) {
+        const value = element.getAttribute(name);
+        if (value === null) continue;
+        const url = new URL(value, `${origin}/${page}`);
+        if (url.origin !== origin) continue;
+        const path = decodeURIComponent(url.pathname).slice(1);
+        const file = files.get(path === "" || path.endsWith("/") ? `${path}index.html` : path);
+        if (file === undefined) missing.push(`${page}: ${value}`);
+        else if (element.tagName === "script" && file.size === 0) element.remove();
+      }
+    },
+  });
+  return { html: rewriter.transform(html), missing };
+}
+
+/** Builds `src/` and `static/` into the directory `app.toml` names. */
+export async function buildStaticSite(root: string): Promise<BuildResult> {
+  const rootDir = resolve(root);
+  const outDir = assertSafeOutDir(rootDir, staticDir(await Bun.file(join(rootDir, "app.toml")).text()));
+  const srcDir = join(rootDir, "src");
+  const fixedDir = join(rootDir, "static");
+
+  const pages = await filesIn(srcDir, "**/*.html");
+  if (!pages.includes("index.html")) throw new Error(`static-site build failed: ${join(srcDir, "index.html")} is missing`);
+  const fixed = (await readdir(rootDir)).includes("static") ? await filesIn(fixedDir, "**/*") : [];
+
+  // Only the bundler writes below assets/: a file without a hash there would
+  // stay in browser caches after it changed.
+  const unhashed = [...pages, ...fixed].find((path) => path.split("/")[0]!.toLowerCase() === ASSETS);
+  if (unhashed !== undefined) {
+    throw new Error(`static-site build refused: ${unhashed} has no content hash, so it must not be in ${ASSETS}/`);
   }
 
-  files.sort();
-  if (!files.includes("index.html")) {
-    throw new Error(`static-site build failed: ${join(srcDir, "index.html")} is missing`);
+  const output = await bundle(srcDir, pages);
+  for (const path of fixed) {
+    if (output.has(path)) throw new Error(`static-site build refused: ${path} is in both src/ and static/`);
+    output.set(path, Bun.file(join(fixedDir, path)));
   }
-  return { outDir: safeOutDir, files };
+
+  const missing: string[] = [];
+  for (const page of pages) {
+    const finished = finishPage(page, await output.get(page)!.text(), output);
+    missing.push(...finished.missing);
+    output.set(page, new Blob([finished.html]));
+  }
+  if (missing.length > 0) throw new Error(`static-site build failed: a page loads files that are not in the output:\n${missing.join("\n")}`);
+  for (const [path, file] of output) if (path.endsWith(".js") && file.size === 0) output.delete(path);
+
+  await rm(outDir, { recursive: true, force: true });
+  for (const [path, file] of output) {
+    const target = join(outDir, path);
+    await mkdir(dirname(target), { recursive: true });
+    await Bun.write(target, file);
+  }
+  return { outDir, files: [...output.keys()].sort() };
 }
 
 if (import.meta.main) {
-  const rootDir = join(import.meta.dir, "..");
-  const result = await buildStaticSite(rootDir);
+  const result = await buildStaticSite(join(import.meta.dir, ".."));
   console.log(`built ${result.files.length} files to ${result.outDir}: ${result.files.join(", ")}`);
 }

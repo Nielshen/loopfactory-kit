@@ -47,7 +47,13 @@ async function standalone(args: readonly string[], io: CliIo): Promise<number> {
   try {
     const command = standaloneCommand(args);
     const manifest = await readManifest(join(command.dir, "app.toml"), io);
-    return manifest === undefined ? 1 : await writeBundle(command.render(manifest), command, io);
+    if (manifest === undefined) return 1;
+    // app.toml does not say it; the build's own configuration does.
+    const component = manifest.kind !== "static" && (await io.readFile(join(command.dir, ".wash/config.yaml"))) !== undefined;
+    const bundle = command.render(manifest, component);
+    const unused = command.unused(manifest, component);
+    if (unused.length) io.err(`note: no effect for ${component ? "a WebAssembly component" : "a static site"}: ${unused.join(", ")}`);
+    return await writeBundle(bundle, command, io);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     for (const line of error.message.split("\n")) io.err(`error: ${line}`);

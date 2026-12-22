@@ -22,7 +22,8 @@ function lines(value: unknown): string[] {
   return [scalar(value)];
 }
 
-function scalar(value: unknown): string {
+/** One value on one line, quoted where YAML would read it as something else. */
+export function scalar(value: unknown): string {
   // A JSON string is a double-quoted YAML string; so are [], {}, numbers and booleans their YAML forms.
   if (typeof value === "string" && PLAIN.test(value) && !WORDS.test(value)) return value;
   const json = JSON.stringify(value);

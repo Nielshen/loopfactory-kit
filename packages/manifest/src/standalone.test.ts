@@ -370,13 +370,32 @@ describe("renderStandalone: outside addresses", () => {
   test("a wired S3 or OIDC that the policy keeps closed is a warning, not a surprise", () => {
     const m: AppManifestV1 = { schema: 1, capabilities: { blobstore: true } };
     const ctx = { ...CTX, s3Secret: { name: "web-s3" }, oidcSecret: { name: "web-oidc" } };
-    const codes = (more: Partial<StandaloneContext>) => renderStandalone(m, { ...ctx, ...more }).warnings.map((w) => [w.code, w.path]);
-    expect(codes({})).toEqual([
-      ["egress-closed", "capabilities.blobstore"],
-      ["egress-closed", "oidcSecret"],
-    ]);
-    expect(codes({ openOutbound: true })).toEqual([]);
-    expect(codes({ allowEgress: [{ cidr: "203.0.113.7/32", port: 443 }] })).toEqual([]);
+    const closed = (more: Partial<StandaloneContext>) =>
+      renderStandalone(m, { ...ctx, ...more }).warnings.filter((w) => w.code === "egress-closed").map((w) => [w.path, w.message]);
+    const both = (message: string) => [
+      ["capabilities.blobstore", expect.stringContaining(message)],
+      ["oidcSecret", expect.stringContaining(message)],
+    ];
+    expect(closed({})).toEqual(both("opens no port 443"));
+    // A rule for something else opens nothing for them.
+    expect(closed({ allowEgress: [{ cidr: "203.0.113.7/32", port: 5432 }] })).toEqual(both("opens no port 443"));
+    expect(closed({ openOutbound: true })).toEqual(both("on another port, or at a private address, it stays closed"));
+    expect(closed({ allowEgress: [{ cidr: "203.0.113.7/32", port: 443 }] })).toEqual([]);
+  });
+
+  test("the variable the files package does not start without is named until it is given", () => {
+    const codes = (env: Record<string, string>) =>
+      renderStandalone({ schema: 1, capabilities: { blobstore: true } }, { ...CTX, s3Secret: { name: "web-s3" }, env }).warnings.map((w) => w.code);
+    expect(codes({})).toContain("variable-missing");
+    expect(codes({ FILES_TENANT_QUOTA_BYTES: "1" })).not.toContain("variable-missing");
+  });
+
+  test("a port of the context reaches the app as PORT, and the pod ports of the servers the policy", () => {
+    const m: AppManifestV1 = { schema: 1, capabilities: { postgres: true, keyvalue: true } };
+    const ctx = { ...CTX, port: 3000, postgresUrlSecret: { name: "db" }, postgresPort: 6432, natsSecret: { name: "n" }, natsPort: 14222 };
+    expect(renderStandalone(m, ctx).env[0]).toEqual({ name: "PORT", value: "3000" });
+    expect(egress(m, ctx).slice(1).map((rule) => (rule as { ports: { port: number }[] }).ports[0]?.port)).toEqual([6432, 14222]);
+    expect(renderStandalone({ schema: 1 }, CTX).env).toEqual([]);
   });
 });
 
@@ -410,6 +429,9 @@ describe("renderStandalone: invalid context", () => {
     [{ natsUrl: "not a url" }, "invalid natsUrl"],
     [{ natsUrl: "http://nats.nats:4222" }, "nats:// or tls://"],
     [{ natsUrl: "nats://nats.nats:4222", natsSecret: { name: "web-nats" } }, "choose one"],
+    [{ natsUrl: "nats://nats.nats:4222?token=hunter2" }, "it carries a query"],
+    [{ natsUrl: "nats://nats.nats:4222#x" }, "it carries a query"],
+    [{ postgresPort: 0 }, "invalid postgresPort"],
     [{ image: "Web" }, "invalid image"],
     [{ image: "web@sha256:abc" }, "invalid image"],
     [{ image: "web\nx" }, "invalid image"],

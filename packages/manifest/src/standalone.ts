@@ -38,7 +38,7 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
   const hosts = manifest.network?.public ?? [];
   const objects = [networkPolicy(ctx, wiring, hosts.length > 0)];
   if (hosts.length) objects.push(service(ctx));
-  if (ctx.image !== undefined) objects.push(deployment(ctx, ctx.image, wiring, alwaysOn(manifest)));
+  if (ctx.image !== undefined && !ctx.component) objects.push(deployment(ctx, ctx.image, wiring, alwaysOn(manifest)));
   if (hosts.length) objects.push(...(ctx.gateway ? httpRoutes(ctx, ctx.gateway, hosts) : [ingress(ctx, hosts)]));
   const { env, volumes, volumeMounts } = wiring;
   return { podLabels, env, ...(volumes.length ? { volumes, volumeMounts } : {}), objects, warnings };
@@ -88,12 +88,19 @@ function notRendered(manifest: AppManifestV1, ctx: StandaloneContext): Standalon
       code: "scaling-not-rendered",
       path: "scaling",
       message:
-        ctx.image === undefined
-          ? "the standalone target renders no Deployment without an image and no HTTP scale-to-zero (for example the KEDA HTTP add-on); configure replicas and autoscaling on your cluster"
+        ctx.image === undefined || ctx.component
+          ? "the standalone target renders no Deployment here and no HTTP scale-to-zero (for example the KEDA HTTP add-on); configure replicas and autoscaling on your cluster"
           : `the Deployment always runs ${replicas} replica${replicas === 1 ? "" : "s"}: plain Kubernetes has no HTTP scale-to-zero (the KEDA HTTP add-on brings it), and no autoscaler is rendered`,
     });
   }
-  if (ctx.image !== undefined && !ctx.image.includes("@sha256:")) {
+  if (ctx.component) {
+    warnings.push({
+      code: "component-not-rendered",
+      path: "component",
+      message:
+        "the app is a WebAssembly component, not a container image, so no Deployment is rendered: run it on a host for components, or build the app as a container; the policy and the Service find its pods by the label app.kubernetes.io/name",
+    });
+  } else if (ctx.image !== undefined && !ctx.image.includes("@sha256:")) {
     warnings.push({
       code: "image-not-pinned",
       path: "image",

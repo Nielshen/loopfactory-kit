@@ -15,10 +15,14 @@ export function checkContext(ctx: StandaloneContext): void {
   if (typeof ctx !== "object" || ctx === null) throw new Error("invalid context: expected an object");
   label("appName", ctx.appName, DNS_1035_LABEL, "an RFC 1035 label: lower case, starting with a letter");
   label("namespace", ctx.namespace, DNS_LABEL, "an RFC 1123 label");
-  if (ctx.image !== undefined) label("image", ctx.image, IMAGE, "an image reference such as registry.example.com/shop/web@sha256:<digest>");
+  // Not echoed: a pasted one may hold the registry's password.
+  if (ctx.image !== undefined && !(typeof ctx.image === "string" && IMAGE.test(ctx.image))) {
+    throw new Error("invalid image: expected a reference such as registry.example.com/shop/web@sha256:<digest>");
+  }
   if (ctx.port !== undefined) checkPort("port", ctx.port);
   if (ctx.healthPort !== undefined) checkPort("healthPort", ctx.healthPort);
   if (ctx.natsPort !== undefined) checkPort("natsPort", ctx.natsPort);
+  if (ctx.postgresPort !== undefined) checkPort("postgresPort", ctx.postgresPort);
   if (ctx.ingressNamespace !== undefined) label("ingressNamespace", ctx.ingressNamespace, DNS_LABEL, "an RFC 1123 label");
   if (ctx.ingressClassName !== undefined) subdomain("ingressClassName", ctx.ingressClassName, "an IngressClass name");
   if (ctx.imagePullSecret !== undefined) subdomain("imagePullSecret", ctx.imagePullSecret, "a Secret name");
@@ -90,6 +94,9 @@ function checkNatsUrl(value: unknown): void {
   }
   if (url.username || url.password) {
     throw new Error("invalid natsUrl: it carries credentials; they belong in a Secret, not in the rendered objects");
+  }
+  if (url.search || url.hash) {
+    throw new Error("invalid natsUrl: it carries a query; a token in it would be a credential, and those belong in a Secret");
   }
   if (url.protocol !== "nats:" && url.protocol !== "tls:") throw new Error("invalid natsUrl: expected a nats:// or tls:// URL");
   if (!url.hostname) throw new Error("invalid natsUrl: expected a URL with a host");

@@ -6,7 +6,15 @@ site.example.com {
 		X-Frame-Options DENY
 	}
 	handle /assets/* {
-		header Cache-Control "public, max-age=31536000, immutable"
+		@hashed {
+			path_regexp [-.](?:[0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z]|[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)(?:\.[A-Za-z0-9]+)?\.[A-Za-z0-9]+$
+			not path_regexp [-.](?:[a-z]?[A-Z]?[a-z]*[0-9]+[A-Z]?[a-z]*[0-9]*|[A-Z]+[0-9]+[A-Z]*[0-9]*|[0-9]+[xX][0-9]+[A-Za-z]*)(?:\.[A-Za-z0-9]+)?\.[A-Za-z0-9]+$
+		}
+		@other not path_regexp [-.](?:[0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z][A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][0-9][A-Za-z]|[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)(?:\.[A-Za-z0-9]+)?\.[A-Za-z0-9]+$
+		@word path_regexp [-.](?:[a-z]?[A-Z]?[a-z]*[0-9]+[A-Z]?[a-z]*[0-9]*|[A-Z]+[0-9]+[A-Z]*[0-9]*|[0-9]+[xX][0-9]+[A-Za-z]*)(?:\.[A-Za-z0-9]+)?\.[A-Za-z0-9]+$
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @other Cache-Control "public, max-age=0, must-revalidate"
+		header @word Cache-Control "public, max-age=0, must-revalidate"
 		file_server
 	}
 	handle {

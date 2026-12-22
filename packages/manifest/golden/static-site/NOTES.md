@@ -9,4 +9,5 @@ server or static host. The `Caddyfile` beside this file does it with
 3. Run `caddy run --config Caddyfile`.
 
 On another host, keep these rules: an unknown path is a 404, a
-missing file below `/assets/` is a 404, and only `/assets/` may be cached for long.
+missing file below `/assets/` is a 404, and only files there with a content
+hash in their name (`main-96ry3rq5.js`) may be cached for long.

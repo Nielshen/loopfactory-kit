@@ -141,7 +141,7 @@ const { objects, warnings } = renderStandalone(parsed.manifest, {
   namespace: "shop",
   appName: "web",                               // an RFC 1035 label: it names the Service
   image: "registry.example.com/web@sha256:…",   // without it: no Deployment
-  port: 8080,                                   // the container port, 8080 by default
+  port: 8080,                                   // the container port, 8080 by default; given, also set as PORT
   gateway: { name: "public", namespace: "edge" }, // else an Ingress, ingressClassName names its class
   ingressNamespace: "edge",                     // only the proxy's pods reach the app
   postgresUrlSecret: { name: "web-postgres" },  // key "url" by default; caKey for a CA of your own
@@ -156,7 +156,7 @@ const { objects, warnings } = renderStandalone(parsed.manifest, {
 | always | a `NetworkPolicy` for the pods with `app.kubernetes.io/name: <appName>`, which denies them everything but what this table names: ingress closed, egress DNS only (`kube-dns` in `kube-system`, port 53) |
 | always, with `image` | a `Deployment` that meets the Pod Security Standard `restricted`: user 1000, read-only root, `/tmp` as an `emptyDir`, probes on `/healthz`. Without `image`, your own Deployment carries `podLabels`, `env`, `volumes` and `volumeMounts` from the result |
 | `public` | ingress on the app port from pods in `ingressNamespace`, or in every namespace without it; a `Service` on port 80; with `gateway` an `HTTPRoute`, whose TLS is the Gateway's; else an `Ingress` with one rule per domain and TLS from the Secret `<appName>-tls`, which you provide |
-| `postgres` with `postgresUrlSecret` | `DATABASE_URL` from the Secret by `secretKeyRef`; with `caKey` the CA as a file, named by `PGSSLROOTCERT` and `NODE_EXTRA_CA_CERTS`; egress on TCP 5432 to pods in the cluster |
+| `postgres` with `postgresUrlSecret` | `DATABASE_URL` from the Secret by `secretKeyRef`; with `caKey` the CA as a file, named by `PGSSLROOTCERT` and `NODE_EXTRA_CA_CERTS`; egress to pods in the cluster on `postgresPort` (5432 by default) |
 | `keyvalue`, `messaging` or `[[call]]` | with `natsSecret`: `NATS_URL`, and `NATS_CA` and `NATS_CREDS` as files, `NATS_INBOX_PREFIX` as `_INBOX_<appName>`; with `natsUrl`: `NATS_URL` alone; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default). Buckets, streams and called apps become warnings: you create them |
 | `blobstore` with `s3Secret` | the `FILES_S3_*` variables of `@loopfactory/files`; without it a warning |
 | `outbound` | each entry becomes a warning; closed, or with `openOutbound` its port open to every public address |
@@ -176,7 +176,9 @@ capability without its context entry stays closed with a warning, and a
 context entry without its capability is not wired. Postgres and NATS are
 opened only to pods inside the cluster: for a managed one outside it, add
 its address to `allowEgress`. S3 and OIDC are HTTPS, usually outside, so
-they need `allowEgress` or `openOutbound` too, else a warning says so.
+they need a rule for 443 in `allowEgress`, or `openOutbound`. A warning
+stays until such a rule is there, since the address stands in a Secret: a
+store on another port or at a private address needs a rule of its own.
 
 Assumptions about the cluster:
 
@@ -187,8 +189,8 @@ Assumptions about the cluster:
   namespaces, needs a DNS rule of your own.
 - **Ports** in a `NetworkPolicy` match the pod's port, not the Service's.
   If the NATS Service maps its port to another target port, pass that
-  target port as `natsPort`. Postgres is assumed on 5432, since the
-  connection string stays in the Secret.
+  target port as `natsPort`. Postgres is assumed on 5432, or
+  `postgresPort`, since the connection string stays in the Secret.
 - **Requests** come from pods. Without `ingressNamespace`, every pod in the
   cluster reaches the app port; name the proxy's namespace to narrow it. A
   proxy on the host network, or Cilium's own Gateway, is no pod to a
@@ -197,6 +199,10 @@ Assumptions about the cluster:
 - **Names:** `namespace` is an RFC 1123 label, `appName` an RFC 1035
   label (it starts with a letter), and Secret and class names RFC 1123
   subdomains. An invalid context throws.
+
+A WebAssembly component is no container image: with `component: true` there
+is no `Deployment` and a warning. The command sees it by the app's
+`.wash/config.yaml`, since `app.toml` does not say it.
 
 The golden bundles in [`golden/`](golden) show the output for each template
 and for an `app.toml` that uses every field. The tests hold the objects to a

@@ -120,11 +120,27 @@ test("standalone refuses wrong options by the name a person typed", async () => 
 });
 
 test("a value that may be a secret is never echoed", async () => {
-  for (const args of [["--env", "hunter2"], ["--env", "=hunter2"], ["--nats-url", "nats://app:hunter2@nats"]]) {
+  for (const args of [
+    ["--env", "hunter2"],
+    ["--env", "=hunter2"],
+    ["--nats-url", "nats://app:hunter2@nats"],
+    ["--nats-url", "nats://nats?token=hunter2"],
+    ["--image", "bot:hunter2@registry.example.com/shop"],
+  ]) {
     const r = await run([...ROUTED, ...args], { ...SERVICE });
     expect(r.code).toBe(2);
     expect(r.err.join()).not.toContain("hunter2");
   }
+});
+
+test("options without an effect are named, not swallowed", async () => {
+  const site = await run([...ROUTED, "--env", "A=b"], { "app.toml": 'schema = 1\nkind = "static"\n' });
+  expect(site.code).toBe(0);
+  expect(site.err[0]).toBe("note: no effect for a static site: --image, --gateway, --env");
+  const component = await run(ROUTED, { ...SERVICE, ".wash/config.yaml": "" });
+  expect(component.err[0]).toBe("note: no effect for a WebAssembly component: --image");
+  expect(component.out[0]).not.toContain("kind: Deployment");
+  expect((await run(ROUTED, { ...SERVICE })).err.join()).not.toContain("no effect");
 });
 
 test("standalone reports a missing and an invalid app.toml, and a folder it cannot write", async () => {

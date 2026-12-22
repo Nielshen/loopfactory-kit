@@ -27,6 +27,9 @@ export const STANDALONE_SECRET_KEYS = {
   oidc: { issuer: "issuer", clientId: "client-id", clientSecret: "client-secret" },
 } as const;
 
+/** Required by the kit's files package beside the store's address and key. */
+const QUOTA = "FILES_TENANT_QUOTA_BYTES";
+
 /** What the app's container gets, what its pod may reach, and what stays open. */
 export interface Wiring {
   env: StandaloneEnvVar[];
@@ -40,6 +43,7 @@ export interface Wiring {
 export function wire(manifest: AppManifestV1, ctx: StandaloneContext): Wiring {
   const wiring: Wiring = { env: [], volumes: [], volumeMounts: [], egress: [clusterDns()], warnings: [] };
   const publicPorts = new Set<number>();
+  if (ctx.port !== undefined) wiring.env.push({ name: "PORT", value: String(ctx.port) });
   wireOutbound(manifest, ctx, wiring, publicPorts);
   if (manifest.capabilities?.postgres) wirePostgres(ctx, wiring);
   if (manifest.capabilities?.blobstore) wireS3(ctx, wiring, publicPorts);
@@ -85,7 +89,7 @@ function wirePostgres(ctx: StandaloneContext, wiring: Wiring): void {
     wiring.env.push({ name: "PGSSLROOTCERT", value: file }, { name: "NODE_EXTRA_CA_CERTS", value: file });
     mount(wiring, "postgres-ca", POSTGRES_CA_DIR, secret, [{ key: secret.caKey, path: "ca.crt" }]);
   }
-  wiring.egress.push(inCluster(POSTGRES_PORT));
+  wiring.egress.push(inCluster(postgresPort(ctx)));
 }
 
 function wireS3(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>): void {
@@ -108,6 +112,13 @@ function wireS3(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>
     fromSecret("FILES_S3_SECRET_ACCESS_KEY", secret, keys.secretAccessKey),
   );
   openHttps(ctx, wiring, publicPorts, "capabilities.blobstore", "the S3 store");
+  if (ctx.env?.[QUOTA] === undefined) {
+    wiring.warnings.push({
+      code: "variable-missing",
+      path: "capabilities.blobstore",
+      message: `an app that uses the kit's files package does not start without ${QUOTA}, the bytes each of its customers may store: give it with env (--env ${QUOTA}=10737418240)`,
+    });
+  }
 }
 
 function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, publicPorts: Set<number>): void {
@@ -121,14 +132,20 @@ function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, pub
   openHttps(ctx, wiring, publicPorts, "oidcSecret", "the OIDC issuer");
 }
 
-/** Its address stands in a Secret, so the policy cannot open it by itself. */
+/**
+ * Its address stands in a Secret, so the policy cannot open it by itself.
+ * Only a rule for 443 can be meant for it without a doubt; an address
+ * elsewhere is named even with `openOutbound`, which leaves it closed.
+ */
 function openHttps(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>, path: string, what: string): void {
   publicPorts.add(HTTPS_PORT);
-  if (ctx.openOutbound || ctx.allowEgress?.length) return;
+  if (ctx.allowEgress?.some((rule) => rule.port === HTTPS_PORT)) return;
   wiring.warnings.push({
     code: "egress-closed",
     path,
-    message: `the app is wired to ${what}, but the NetworkPolicy keeps it closed: open its address with allowEgress (--allow-egress), or port 443 to every public address with openOutbound (--open-outbound)`,
+    message: ctx.openOutbound
+      ? `${what} is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own`
+      : `the NetworkPolicy opens no port 443 for ${what}: unless one of your allowEgress rules (--allow-egress) is for it, it stays closed; add one, or open port 443 to every public address with openOutbound (--open-outbound)`,
   });
 }
 
@@ -167,6 +184,11 @@ function wireNats(manifest: AppManifestV1, ctx: StandaloneContext, wiring: Wirin
       message: `calls get an answer only if ${app} runs too and answers ${subject} in the same NATS account`,
     });
   });
+}
+
+/** The Postgres pods' port, which the policy opens. */
+export function postgresPort(ctx: StandaloneContext): number {
+  return ctx.postgresPort ?? POSTGRES_PORT;
 }
 
 /** The NATS pods' port, which the policy opens. */

@@ -179,7 +179,12 @@ export interface StandaloneContext {
   image?: string;
   /** An existing `kubernetes.io/dockerconfigjson` Secret for a private registry. */
   imagePullSecret?: string;
-  /** The port the app's container listens on; 8080 by default. */
+  /**
+   * The app is a WebAssembly component, which no container image holds: no
+   * Deployment, whatever `image` says, and a warning.
+   */
+  component?: boolean;
+  /** The port the app's container listens on; 8080 by default. Given, it is also set as `PORT`. */
   port?: number;
   /** The port that answers the probes on `/healthz`, when it is not `port`. */
   healthPort?: number;
@@ -190,6 +195,8 @@ export interface StandaloneContext {
    * `postgres`.
    */
   postgresUrlSecret?: SecretKeyRef & { caKey?: string };
+  /** The port the Postgres pods listen on; 5432 by default. As with `natsPort`, not the Service's. */
+  postgresPort?: number;
   /**
    * The NATS server, wired as `NATS_URL`, such as `nats://nats.nats:4222`.
    * Must not carry credentials. Only used with `keyvalue`, `messaging` or
@@ -297,6 +304,7 @@ export interface KubeObject {
 export type StandaloneWarningCode =
   | "outbound-not-enforced"
   | "egress-closed"
+  | "variable-missing"
   | "postgres-unwired"
   | "nats-unwired"
   | "nats-resources-not-created"
@@ -306,7 +314,8 @@ export type StandaloneWarningCode =
   | "platform-capability-not-available"
   | "static-not-in-cluster"
   | "scaling-not-rendered"
-  | "image-not-pinned";
+  | "image-not-pinned"
+  | "component-not-rendered";
 
 export interface StandaloneWarning {
   code: StandaloneWarningCode;

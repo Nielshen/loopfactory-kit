@@ -24,7 +24,7 @@ Requests, needed when app.toml names public domains (one of the first two):
   --ingress-namespace <ns>   only pods there reach the app: the proxy's namespace
 
 The app:
-  --port <port>              the port it listens on (default 8080)
+  --port <port>              the port it listens on (default 8080), set as PORT
   --health-port <port>       the port that answers /healthz, if another
   --pull-secret <secret>     the Secret for a private registry
   --env <NAME=value>         a further variable, never a secret; repeatable
@@ -32,7 +32,9 @@ The app:
 What app.toml asks for comes from Secrets you make, <app>-postgres, <app>-nats
 and <app>-s3; NOTES.md lists their keys.
   --postgres-ca              <app>-postgres also holds ca.crt
+  --postgres-port <port>     the port of the Postgres pods (default 5432)
   --nats-url <url>           a NATS server without TLS and user, for <app>-nats
+  --nats-port <port>         the port of the NATS pods (default 4222)
   --oidc                     wire an OIDC client from <app>-oidc
 
 Outside addresses, closed unless you open them:
@@ -56,7 +58,9 @@ const OPTIONS = {
   "pull-secret": { type: "string" },
   env: { type: "string", multiple: true },
   "postgres-ca": { type: "boolean" },
+  "postgres-port": { type: "string" },
   "nats-url": { type: "string" },
+  "nats-port": { type: "string" },
   oidc: { type: "boolean" },
   "allow-egress": { type: "string", multiple: true },
   "open-outbound": { type: "boolean" },
@@ -75,8 +79,15 @@ const FLAGS: Readonly<Record<string, string>> = {
   imagePullSecret: "--pull-secret",
   env: "--env",
   natsUrl: "--nats-url",
+  natsPort: "--nats-port",
+  postgresPort: "--postgres-port",
   allowEgress: "--allow-egress",
 };
+
+/** All a static site takes. */
+const FOR_ANY_APP = new Set(["name", "out", "force"]);
+/** Nothing without a Deployment. */
+const FOR_A_POD = new Set(["image", "pull-secret", "health-port", "env"]);
 
 /** A command line that cannot be run: exit code 2. */
 export class UsageError extends Error {}
@@ -85,8 +96,13 @@ export interface StandaloneCommand {
   dir: string;
   out?: string;
   force: boolean;
-  /** The bundle of a valid manifest. Throws a `UsageError` for a missing or wrong option. */
-  render(manifest: AppManifestV1): StandaloneBundle;
+  /**
+   * The bundle of a valid manifest; `component` for an app that is a
+   * WebAssembly component. Throws a `UsageError` for a missing or wrong option.
+   */
+  render(manifest: AppManifestV1, component: boolean): StandaloneBundle;
+  /** The options given that change nothing for this app. */
+  unused(manifest: AppManifestV1, component: boolean): string[];
 }
 
 /** Reads the arguments after `standalone`. Throws a `UsageError`. */
@@ -97,10 +113,14 @@ export function standaloneCommand(args: readonly string[]): StandaloneCommand {
     dir: positionals[0] ?? ".",
     ...(values.out === undefined ? {} : { out: values.out }),
     force: values.force ?? false,
-    render(manifest) {
-      requireOptions(manifest, values);
+    unused(manifest, component) {
+      const given = Object.keys(values).filter((option) => !(manifest.kind === "static" ? FOR_ANY_APP.has(option) : !(component && FOR_A_POD.has(option))));
+      return given.map((option) => `--${option}`);
+    },
+    render(manifest, component) {
+      requireOptions(manifest, component, values);
       try {
-        return standaloneBundle(manifest, context(values));
+        return standaloneBundle(manifest, { ...context(values), ...(component ? { component } : {}) });
       } catch (error) {
         throw error instanceof UsageError ? error : new UsageError(byFlag(String((error as Error).message)));
       }
@@ -151,11 +171,11 @@ function parse(args: readonly string[]) {
 type Values = ReturnType<typeof parse>["values"];
 
 /** Names every missing option at once. */
-function requireOptions(manifest: AppManifestV1, values: Values): void {
+function requireOptions(manifest: AppManifestV1, component: boolean, values: Values): void {
   const missing: string[] = [];
   if (values.name === undefined) missing.push("--name <app>");
   if (manifest.kind !== "static") {
-    if (values.image === undefined) missing.push("--image <image>");
+    if (values.image === undefined && !component) missing.push("--image <image>");
     if (manifest.network?.public?.length && values.gateway === undefined && values["ingress-class"] === undefined) {
       missing.push("--gateway <namespace/name> or --ingress-class <class>, since app.toml names public domains");
     }
@@ -173,7 +193,9 @@ function context(values: Values): StandaloneContext {
     port: port("--port", values.port),
     healthPort: port("--health-port", values["health-port"]),
     postgresUrlSecret: { name: `${name}-postgres`, ...(values["postgres-ca"] ? { caKey: "ca.crt" } : {}) },
+    postgresPort: port("--postgres-port", values["postgres-port"]),
     natsUrl: values["nats-url"],
+    natsPort: port("--nats-port", values["nats-port"]),
     natsSecret: values["nats-url"] === undefined ? { name: `${name}-nats` } : undefined,
     s3Secret: { name: `${name}-s3` },
     oidcSecret: values.oidc ? { name: `${name}-oidc` } : undefined,

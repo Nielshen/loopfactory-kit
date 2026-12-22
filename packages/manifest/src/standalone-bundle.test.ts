@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
+import { HASHED_NAME, WORD_NAME } from "./caddyfile.ts";
 import { runCli } from "./cli.ts";
 import { shapeErrors } from "./kube-shape.ts";
+import { standaloneBundle } from "./standalone-bundle.ts";
 import type { KubeObject } from "./types.ts";
 
 // The golden bundles: what the command writes for each template, and for an
@@ -17,7 +19,7 @@ const APPS: Readonly<Record<string, { dir: string; args: string[] }>> = {
   "bun-app": { dir: "templates/bun-app", args: service("hello") },
   portal: { dir: "templates/portal", args: service("console", "--health-port", "8081", "--env", "ORIGIN=https://portal.example.com") },
   "static-site": { dir: "templates/static-site", args: ["--name", "site"] },
-  "wasm-app": { dir: "templates/wasm-app", args: service("notes", "--nats-url", "nats://nats.nats:4222") },
+  "wasm-app": { dir: "templates/wasm-app", args: ["--name", "notes", ...GATEWAY, "--nats-url", "nats://nats.nats:4222"] },
   full: {
     dir: "packages/manifest/golden/full",
     args: service(
@@ -40,7 +42,7 @@ async function bundle(name: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   const err: string[] = [];
   const code = await runCli(["standalone", `${ROOT}${dir}`, ...args, "--out", "out"], {
-    readFile: async (path) => (path.startsWith("out/") ? undefined : Bun.file(path).text()),
+    readFile: async (path) => ((await Bun.file(path).exists()) ? Bun.file(path).text() : undefined),
     writeFile: async (path, content) => void (files[path.slice("out/".length)] = content),
     out: () => {},
     err: (line) => err.push(line),
@@ -132,7 +134,9 @@ function misfits(object: KubeObject, all: readonly KubeObject[]): string[] {
   const errors: string[] = [];
   const need = (ok: boolean, what: string) => void (ok || errors.push(`${object.kind} ${object.metadata.name}: ${what}`));
   const deployment = all.find((o) => o.kind === "Deployment");
-  const template = deployment?.spec["template"] as { metadata: { labels: Record<string, string> }; spec: PodSpec };
+  // A WebAssembly component has none.
+  if (!deployment) return [];
+  const template = deployment.spec["template"] as { metadata: { labels: Record<string, string> }; spec: PodSpec };
   const selects = (labels: unknown) => Object.entries(labels as Record<string, string>).every(([key, value]) => template.metadata.labels[key] === value);
   const container = template.spec.containers[0]!;
   if (object.kind === "NetworkPolicy") need(selects((object.spec["podSelector"] as { matchLabels: unknown }).matchLabels), "selects no pod");
@@ -161,6 +165,43 @@ function misfits(object: KubeObject, all: readonly KubeObject[]): string[] {
   }
   return errors;
 }
+
+test("the notes hold a NATS user's rights, and Secrets whose values survive YAML", async () => {
+  const { "NOTES.md": notes = "" } = await bundle("full");
+  for (const right of ["billing.invoice.create", "$JS.API.INFO", "$KV.sessions.>", "$JS.API.STREAM.INFO.KV_sessions", "orders.>", "$JS.ACK.orders.>", "_INBOX_shop.>"]) {
+    expect(notes).toContain(`\n  ${right}\n`);
+  }
+  const result = standaloneBundle({ schema: 1, capabilities: { postgres: true } }, { namespace: "1e3", appName: "web", image: "web:1", postgresUrlSecret: { name: "123" } });
+  const template = /```yaml\n([^`]+)```/.exec(result.files["NOTES.md"] ?? "")?.[1] ?? "";
+  expect(Bun.YAML.parse(template)).toMatchObject({ metadata: { name: "123", namespace: "1e3" }, stringData: { url: "" } });
+});
+
+test("the notes put the likeliest failure, a policy that does not fit, before the steps", async () => {
+  const { "NOTES.md": notes = "" } = await bundle("bun-app");
+  const at = (text: string) => notes.indexOf(text);
+  expect(at("Requests must come from a pod")).toBeGreaterThan(0);
+  expect(at("NodeLocal")).toBeGreaterThan(0);
+  expect(at("kubectl delete networkpolicy hello --namespace hello")).toBeLessThan(at("## 1. Namespace"));
+  // An app nobody calls over HTTP has no such failure.
+  const { files } = standaloneBundle({ schema: 1 }, { namespace: "a", appName: "worker", image: "w:1" });
+  expect(files["NOTES.md"]).not.toContain("Requests must come from a pod");
+});
+
+test("a WebAssembly component gets no Deployment, and is told so", async () => {
+  const files = await bundle("wasm-app");
+  expect(objectsOf(files).map((o) => o.kind)).toEqual(["NetworkPolicy", "Service", "HTTPRoute"]);
+  expect(files["NOTES.md"]).toContain("**no Deployment**");
+  expect(files["NOTES.md"]).not.toContain("rollout status");
+});
+
+test("only a name with a content hash is cached for a year", () => {
+  const cached = (path: string) => new RegExp(HASHED_NAME).test(path) && !new RegExp(WORD_NAME).test(path);
+  for (const name of ["index-96ry3rq5.css", "main.96ry3rq5.js.map", "logo-0a1b2c3d4e5f6071.svg"]) expect([name, cached(`/assets/${name}`)]).toEqual([name, true]);
+  for (const name of ["logo.svg", "hero-1280x720.png", "font-400latin.woff2", "report-2026abcd.pdf", "main.js", "terms-1dec2026.pdf"]) {
+    expect([name, cached(`/assets/${name}`)]).toEqual([name, false]);
+  }
+  expect(`${HASHED_NAME}${WORD_NAME}`).not.toMatch(/[{}\s]/);
+});
 
 test("the shape check finds a typo, a gap and a wrong type", () => {
   const object = (spec: Record<string, unknown>): KubeObject => ({

@@ -125,6 +125,8 @@ spec:
             - name: http
               containerPort: 3000
           env:
+            - name: PORT
+              value: "3000"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

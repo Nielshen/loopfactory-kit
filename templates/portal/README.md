@@ -1,17 +1,16 @@
 # Portal template: the Loopfactory console
 
-The console a customer gets, as a wasmCloud 2 component: a Rust
-`wasi:http` handler at the root that serves the console UI, embedded from
-`web/`. The UI is a Vite + React + TypeScript (strict) app built from the
-console prototypes (rounds 7 to 9, "chat is the centre") in the colour
-direction Loop-Teal. Tailwind CSS and shadcn/ui sit on
-`@loopfactory/tokens`, so every colour comes from the shared token names.
-**Copy it, then own it:** change anything, nothing here is a dependency.
+The console a customer gets, as one native server in a container: a Rust
+binary that serves the console UI, embedded from `web/`, and its API. The
+UI is a Vite + React + TypeScript (strict) app built from the console
+prototypes (rounds 7 to 9, "chat is the centre") in the colour direction
+Loop-Teal. Tailwind CSS and shadcn/ui sit on `@loopfactory/tokens`, so
+every colour comes from the shared token names. **Copy it, then own it:**
+change anything, nothing here is a dependency.
 
-The component is built like `templates/wasm-app`: same toolchain, same
-pinned crates, same lints, the same kit copy. Its layout is ADR 0014's: an
-`axum` router behind the `wit-bindgen` P3 export, a request frame around it,
-and the crates `domain` and `api`. It serves the UI, which reads only
+The server is `hyper` with an `axum` router, a request frame around it, and
+the crates `domain` and `api`. What it needs from outside comes through the
+kit's traits, on one NATS connection. It serves the UI, which reads only
 `/api/v1`, the API's read routes on the platform capabilities (see "The
 read routes" below), sign-in and sign-out (`/auth/…`), and the CSRF
 middleware every `/api` route runs behind. The clients of the platform
@@ -19,10 +18,14 @@ capabilities it calls are in `src/platform/`.
 
 | Path | What |
 |---|---|
-| `src/host.rs` | wasmCloud (wasm32 only), the only module with WIT bindings: the `wasi:http/handler@0.3.2` export, the conversion to and from `axum::http`, `Ambient` on WASI clocks and randomness, the kit's `Bus` on `wasmcloud:nats/core`, its `Kv` on `wasmcloud:nats/kv` and its `Stream` on `wasmcloud:nats/jetstream` |
+| `src/main.rs` | the process: environment, signals, exit code |
+| `src/env.rs` | the variables the server reads, checked at the start (see "Environment") |
+| `src/server.rs` | connections, time limits, the health check, the graceful stop; the only module with `hyper` and sockets (see "The server's limits") |
+| `src/host.rs` | the kit's host: the operating system's clocks, randomness and standard output, and NATS |
+| `src/nats.rs` | the kit's `Bus`, `Kv` and `Stream` on one NATS connection; the only module with `async-nats`; its module doc says what each error means |
 | `src/http/` | the request frame (`mod.rs`), the router (`router.rs`), the routes (`routes/`), the CSRF middleware (`csrf.rs`), the cookies (`session.rs`), static files, security headers, the error envelope, the request id |
 | `src/settings.rs` | the typed settings, parsed at the top of every request |
-| `src/log.rs` | the one log function: a JSON line per request |
+| `src/log.rs` | the log lines: a JSON line per request, and one per event of the server itself |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
 | `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
 | `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc); and the Offen store (`offen.rs`): each user's actions under `offen.<org>.<user>`, the organisation's mentions under `mentions.<org>`, and the Offen revision in the pulse record (`pulse.rs`, everything the pulse reads), and the owner's export (`export.rs`) |
@@ -31,7 +34,7 @@ capabilities it calls are in `src/platform/`.
 | `web/scripts/compress.ts` | after `vite build`: `<file>.gz` beside each text file it shrinks, with Bun's zlib |
 | `web/scripts/bundle-check.ts` | after `vite build`: fails when `dist/` holds the fixture responder or a fixture |
 | `scripts/size.ts`, `scripts/size.json` | the size budgets, each size printed with its change against the committed baseline; fails over a hard limit |
-| `crates/api/` | the wire types of `/api/v1`: the error envelope, the types of every route of the console plan and the logout answer, `garde` on the inputs; `ts-rs` writes the TypeScript, natively only |
+| `crates/api/` | the wire types of `/api/v1`: the error envelope, the types of every route of the console plan and the logout answer, `garde` on the inputs; `ts-rs` writes the TypeScript, in the tests only (feature `ts`) |
 | `web/src/api/gen/` | the TypeScript of `crates/api`, generated and committed; never edited. After changing a type: `API_GEN=write cargo test -p portal-api --test generate`. The test fails while the committed files differ |
 | `web/src/api/` | the one fetch client (`client.ts`, the only file that calls `fetch`), the decoders of every answer (`guards.ts`, tested against the fixtures; a new enum value is additive in v1, see `web/src/api/README.md`), the route map (`routes.ts`, held to `routes.snapshot.json` until K22 generates it), the error codes (`errors.ts`) |
 | `web/src/common/` | pure helpers that import nothing local: retry timing |
@@ -40,15 +43,14 @@ capabilities it calls are in `src/platform/`.
 | `fixtures/api/v1/default/` | golden JSON of every `/api/v1` body in scenario `default`; `crates/api/tests/fixtures.rs` round-trips each through its type |
 | `fixtures/api/v1/demo/` | the demo organisation the UI runs on in `dev:ui`, `build:demo` and the tests (see "Data") |
 | `crates/domain/` | the pure rules: page limits, and the chat's window, positions, cursors, send rate and key tokens (`chat.rs`, with property tests in `tests/chat.rs`) |
-| `wit/` | the world, and its dependencies vendored unchanged |
 | `app.toml` | what the portal asks the platform for: the capabilities `identity`, `delivery` and `insight`, the bucket `chat-state` and the stream `chat` |
-| `.wash/config.yaml` | the build, for `wash build` and `wash dev` |
-| `tests/` | natively: static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios, the chat store (`chat_store.rs`), the chat routes (`chat_routes.rs`), the pulse (`pulse.rs`) |
+| `Containerfile`, `Containerfile.dockerignore` | the image: a static binary, nothing else, not root (see "The image") |
+| `tests/` | the server over real sockets (`server.rs`), NATS (`nats.rs`, against a stub, and with `--ignored` against a real server), static files, the frame's headers, the log, the host seam, the platform clients against the protocol's scenarios, the chat store (`chat_store.rs`), the chat routes (`chat_routes.rs`), the pulse (`pulse.rs`) |
 | `tests/snapshots/` | the `insta` snapshots of `tests/`, committed |
-| `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` (see "The gates" below) |
+| `Cargo.toml` `[workspace.lints]`, `clippy.toml`, `rustfmt.toml`, `deny.toml`, `.config/nextest.toml` | the gates' configuration, the harness's shape `rust-wasm` with the exceptions of a native server (see "The gates" below) |
 | `test/copied.sh` | the Rust tests in a copy of the template outside the kit, with the protocol package where `bun install` puts it |
 | `e2e/` | the browser journeys, one per acceptance criterion and extra journey (see "The browser journeys"), their ARIA snapshots and the planted faults |
-| `test/smoke.sh`, `test/smoke.ts` | the component under `wash dev` against a local nats-server and the fake capabilities (sign-in, session, projects, a chat message sent and polled, injected faults), the size budgets, no fake in the build (`test/no-fake.ts`), and its real WIT against `test/component.wit.snapshot`; logs in `artifacts/smoke/` |
+| `test/smoke.sh`, `test/smoke.ts` | the release server against a local nats-server and the fake capabilities (health without NATS, sign-in, session, projects, a chat message sent and polled, injected faults, the stop on SIGTERM), the size budgets, no fake in the build (`test/no-fake.ts`), and the NATS tests on a real server; logs in `artifacts/smoke/` |
 | `package.json`, `scripts/dev.ts`, `scripts/verify.ts`, `scripts/platform.ts` | `bun run dev`, `dev:ui` and `verify` (see "Run"); `platform.ts` plays the platform's part of a local run: the chat's stream and bucket, and the fake capabilities |
 | `web/` | the console UI; the `src/` and `test/` paths from "What is built" on are under `web/` |
 
@@ -57,15 +59,16 @@ capabilities it calls are in `src/platform/`.
 ```sh
 bun install                    # in the kit's root (the template and web/ are workspaces there)
 cd templates/portal
-bun run dev                    # the whole stack: NATS, the fake capabilities, wash dev, Vite on :5173
+bun run dev                    # the whole stack: NATS, the fake capabilities, the server, Vite on :5173
 bun run dev:ui                 # the UI alone on the demo scenario, http://localhost:5173
 bun run verify                 # every level, timed, into artifacts/verify/summary.json
 bun run --cwd web test         # component and a11y tests (happy-dom, axe-core)
-cargo test --workspace         # the frame, the files, the crates; native
+cargo test --workspace         # the server, the frame, the files, the crates
 cargo nextest run              # the same tests as CI runs them (see "The gates")
-wash build                     # web/dist, then target/wasm32-wasip2/release/portal.wasm
+bun run --cwd web build        # web/dist, which the next command embeds
+cargo build --release          # target/release/portal
 bun scripts/size.ts            # the size budgets; --update writes scripts/size.json
-test/smoke.sh                  # the component under wash dev; needs wash, nats-server, openssl, bun, cargo
+test/smoke.sh                  # the release server; needs nats-server, openssl, curl, bun, cargo
 ```
 
 `dev:ui` answers `/api/v1` in the page from `fixtures/api/v1/demo`; open
@@ -74,16 +77,16 @@ no NATS.
 
 `bun run dev` starts `nats-server -js` on 4222, the chat's stream and
 bucket, the fake capabilities with their login page on
-`https://127.0.0.1:8001`, `wash dev` on 8000 and Vite on 5173, which sends
-`/api` and `/auth` to the component. Open `http://localhost:5173`; the
+`https://127.0.0.1:8001`, the server on 8000 and Vite on 5173, which sends
+`/api` and `/auth` to the server. Open `http://localhost:5173`; the
 console sends you to the fake login page (a self-signed certificate:
 trust it once). Pick a scenario, an account and, if you like, faults
 there; or put `?scenario=busy` and `?fault=insight:timeout` on its
 address. Each sign-in is one session in one world: two tabs can show two
 scenarios. `--scenario <name>` sets the one preselected, `--clock fixture`
 keeps the fixtures' times instead of moving them to today. A change under
-`src/`, `crates/` or `Cargo.toml` restarts `wash dev`, which rebuilds the
-component in seconds; sessions survive it. Ctrl-C stops only what the
+`src/`, `crates/` or `Cargo.toml` builds and restarts the server; sessions
+survive it. Ctrl-C stops only what the
 script started.
 
 `bun run verify` runs levels 1 to 4 (`cargo nextest run`), 5 (`bun run
@@ -100,7 +103,7 @@ keyboard-only triage without a pointer event, the return from the login
 to a deep link, a second tab with a colleague's message, a new build
 while a tab is open, 200 % zoom and reduced motion. Each runs at 390 px
 and 1280 px, in the light and the dark theme, in Chromium, against the
-component under `wash dev` with the fake capabilities
+release server with the fake capabilities
 (`e2e/platform.setup.ts` starts them; every page's clock starts at the
 fixtures' time). The summary names each criterion with pass or fail,
 and as proven only when none of its journeys needed an axe finding or a
@@ -126,7 +129,7 @@ is a `test.fail` that turns red once it is fixed.
 
 Against a stack that already runs: `APP_URL=http://127.0.0.1:8000 bun x
 --bun playwright test -c e2e/playwright.config.ts` (needs nats-server on
-4222 and `wash dev`; `LOGIN_ORIGIN` reuses a running fake). Chromium: as
+4222 and the server; `LOGIN_ORIGIN` reuses a running fake). Chromium: as
 in `templates/wasm-app/README.md`.
 
 ### The fake capabilities
@@ -141,7 +144,7 @@ session's 12 h or idle 60 min, is `unauthenticated`, errors carry the call's req
 
 | Kind | The call |
 |---|---|
-| `timeout` | gets no reply: the component answers `504 timeout` after 2.5 s |
+| `timeout` | gets no reply: the server answers `504 timeout` after 2.5 s |
 | `none` | gets "no responders": `503 unavailable` |
 | `malformed` | gets the `malformed` scenario's broken reply: `502` |
 | `slow` | is answered after 2 s |
@@ -149,35 +152,91 @@ session's 12 h or idle 60 min, is `unauthenticated`, errors carry the call's req
 The fake never ships: only `scripts/` and `test/` import it, nothing in
 `src/`, `crates/` or `web/src/` names it or reads `fault` or `scenario`
 (`scripts/templates.test.ts` in the kit), and `test/no-fake.ts` proves the
-built component and `web/dist` hold none of it.
+built server and `web/dist` hold none of it.
 
-### wash dev and the host group
+### What a local run does not show
 
-What a run under `wash dev` 2.14 does differently from the platform's host
-group, observed with the smoke test and `bun run dev` (2026-12-18):
-
-| | `wash dev` | host group |
+| | On this machine | On the platform |
 |---|---|---|
-| Capability subjects | arrive as the app publishes them, `lf.cap.<cap>.v1.<op>`: no account import | rewritten by the account's import to `lf.cap.<cap>.v1.<ns>.<app>.<op>`; the fake parses both |
-| Grant | the `wasmcloud-nats` plugin's `subject-allow`, `stream-allow`, `bucket-allow` in `.wash/config.yaml` | the tenant account's permissions and imports, set by the platform |
-| Connection | `nats://127.0.0.1:4222`, no credentials | the host's connection with the tenant account's credentials |
-| Stream and bucket | made by `scripts/platform.ts` before the first call | made by the platform from `app.toml` |
-| Headers of a call | only the component's: `Lf-Request-Id`, `Lf-Session`, `Lf-User-Initiated` (the smoke test prints them) | the same, plus what the server adds on an import (`Nats-Request-Info` across accounts, from the spike; not seen here) |
-| No responders | a reply with status `503` from a responder is reported as no responders, as the server's own is | the server's own |
-| Rebuild | once, when it starts: a changed source does not rebuild (90 s watched, non-interactive); `bun run dev` restarts it | a new image, deployed |
-| HTTP | plain HTTP on `0.0.0.0:8000`, reachable from the network the machine is on | behind the Gateway: TLS, HSTS, rate limits |
-| Outbound | `workload.allowedHosts` admits every host unless set | the platform's policy; the portal imports no outbound HTTP anyway |
-| Config | no `wasi:config` (the world imports none) | the same until the world imports it |
-| Logs | the component's JSON lines and the host's own on one stream; a body refused over the cap is also an `ERROR` line of the host (`HttpRequestBodySize`) | collected per workload |
+| Connection | `nats://127.0.0.1:4222`, plain, no credentials | TLS with the platform's CA and the app's own user |
+| Permissions | none: every subject is allowed | only what `app.toml` names; `tests/nats.rs` checks that a missing one shows as `Denied` |
+| Capability subjects | `lf.cap.<cap>.v1.<op>`, as the app publishes them | the account's import rewrites them to `lf.cap.<cap>.v1.<ns>.<app>.<op>`; the fake parses both |
+| Stream and bucket | made by `scripts/platform.ts` | made by the platform from `app.toml` |
+| HTTP | plain, on 127.0.0.1 | behind the Gateway: TLS, HSTS, rate limits |
 
-The first `wasmcloud:nats` request under axum that got an answer is the
-smoke test's `GET /api/v1/session`; KV and JetStream ran for the first
-time under `wash dev` with its chat send and poll.
+## Environment
 
-## The component
+The server reads these once, when it starts. A missing or malformed one
+ends the start with exit code 1 and one log line that names it, never its
+value. A change needs a restart, new credentials too.
+
+| Variable | Value | Default |
+|---|---|---|
+| `NATS_URL` | `tls://host:port`, several separated by commas; `nats://` only to 127.0.0.1, `[::1]` or `localhost` | required |
+| `NATS_CA` | path of a PEM file with the CA of the NATS servers. No other CA is trusted, not even the system's | required with `tls://` |
+| `NATS_CREDS` | path of the creds file of the app's NATS user | required with `tls://`, or the next two |
+| `NATS_JWT`, `NATS_NKEY_SEED` | the same user as two values | |
+| `ORIGIN` | the console's public origin, `https://host`. Needed only for browsers without Fetch Metadata | none |
+| `PORT` | the port to listen on | `8080` |
+| `BIND` | the address to listen on | `0.0.0.0` |
+
+`LF_BUILD`, the build's id in the header `Lf-Build`, is read when the
+server is built, not when it runs.
+
+## The server's limits
+
+What a client can take is bounded in `src/server.rs` (`Limits`), whatever
+the Gateway in front allows:
+
+| What | Limit | Then |
+|---|---|---|
+| a request's head, and an idle connection | 75 s; longer than the 60 s a proxy commonly keeps an idle connection, so the proxy closes first | the connection closes |
+| a request's body | 64 KiB, 15 s | `413`, `408` |
+| a handler | 12 s, above the 8 s of its calls together | `504` |
+| requests at once | 128 | `503` with `Retry-After` |
+| connections at once | 1024 | the next one waits |
+| an answer the client does not read | 30 s without a byte | the connection closes |
+| running requests after SIGTERM | 15 s | they are cut, exit code 1 |
+
+- **Health:** `GET /healthz` answers `200 ok` as long as the process serves
+  requests. It does not ask NATS, takes no place among the 128 and writes
+  no log line. Use it for the readiness and the liveness probe: a restart
+  would not bring NATS back.
+- **NATS:** the server starts without NATS and connects in the background.
+  While the connection is down, calls fail at once and routes answer
+  `503`; it comes back by itself, with 100 ms to 4 s between attempts.
+- **A panic** in a handler answers `500` and logs `server.panic` with file
+  and line. The process lives on.
+- **SIGTERM or SIGINT:** no new connection, the running requests finish,
+  exit code 0.
+- **Events in the log**, beside the line per request: `server.started`,
+  `server.not-started`, `server.stopped`, `server.cut`, `server.panic`,
+  `server.accept-failed`, `nats.connected`, `nats.disconnected`,
+  `nats.not-reached` (also a certificate from another CA than `NATS_CA`),
+  `nats.tls-failed` (a wrong name in the certificate, for one),
+  `nats.credentials-refused`, `nats.server-stops`, `nats.server-error`,
+  `nats.slow-consumer`, `nats.client-error`, `nats.closed`.
+
+## The image
+
+`Containerfile` builds the UI, then a static binary, and puts only the
+binary into an empty image. It runs as user 1000 and writes nothing, so
+the root file system can be read-only. The base images are pinned by
+digest; the Rust image and `rust-toolchain.toml` name the same version.
+
+The build context is the root of the repository, since the UI uses
+workspace packages:
+
+```sh
+docker build -f templates/portal/Containerfile --build-arg LF_BUILD=<id> .   # in the kit
+docker build -f apps/<name>/Containerfile --build-arg APP=apps/<name> .      # in a product repo
+```
+
+## The routes
 
 | Route | What |
 |---|---|
+| `GET`, `HEAD` of `/healthz` | `ok`; the process serves requests |
 | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `/projects/{id}/monitoring?env&range`, `/projects/{id}/deployments?env&after&limit` | the read routes, see below; behind the CSRF rules below |
 | any other `/api`, `/api/*` | a JSON 404 or 405, `no-store` |
 | `GET /auth/login?return_to=<path>` | starts a sign-in through `identity`: `303` to the login provider, sets `__Host-lf_login` |
@@ -191,8 +250,8 @@ time under `wash dev` with its chat send and poll.
 request:
 
 1. It makes its own request id, a UUID v7, and draws a fresh style
-   nonce, both from the host's secure randomness. If the host gives fewer
-   random bytes than asked for, the request fails closed: 500, the nil
+   nonce, both from the operating system's secure randomness. If that
+   fails, the request fails closed: 500, the nil
    UUID as its id, no nonce, and `cause` `random` in the log; never an id
    or a nonce with predictable bytes. An inbound `X-Request-Id` is never
    adopted, since a client can set it; when it is a UUID, the log line
@@ -200,7 +259,8 @@ request:
    Adopting it is safe only behind a Gateway that overwrites the header on
    every edge request (Envoy: `preserve_external_request_id: false`), and
    would need a setting saying so.
-2. It refuses a body above 64 KiB (413) and a path with `..`, an encoded
+2. It answers what the server could not serve (see "The server's
+   limits") and refuses a body above 64 KiB (413) and a path with `..`, an encoded
    `/` or `\`, a bad escape or a control character (400), before routing.
    axum gets the raw path; nothing is decoded twice.
 3. It parses the settings; a malformed key answers 500 and the log names
@@ -223,7 +283,7 @@ since it carries the nonce; every other file is revalidated (`no-cache`).
 
 **Compression.** `bun run --cwd web build` gzips each text file that
 shrinks (`web/scripts/compress.ts`, Bun's zlib at level 9), except
-`index.html`, which gets its nonce per response. The component embeds
+`index.html`, which gets its nonce per response. The server embeds
 only the gzip and serves it as it is, with `Content-Encoding: gzip`, to a
 client whose `Accept-Encoding` allows gzip; any other client gets it
 inflated with `flate2`, byte for byte the original. Both answers carry
@@ -231,11 +291,11 @@ inflated with `flate2`, byte for byte the original. Both answers carry
 is not on the curated list. The platform's Gateway does not compress for
 the portal: it is Cilium's Gateway API implementation (Envoy), Gateway API
 has no compression setting, and the platform adds no Envoy filter, so the
-component's `Content-Encoding` passes through unchanged (read from the
+server's `Content-Encoding` passes through unchanged (read from the
 configuration, not yet measured on a cluster).
 
-**Size budgets** (`scripts/size.ts`): the release component at most 4 MiB
-(target 1.5 MiB); the JavaScript `index.html` loads, gzip, at most 250 kB
+**Size budgets** (`scripts/size.ts`): the release server at most 8 MiB
+(target 6 MiB); the JavaScript `index.html` loads, gzip, at most 250 kB
 (target 150 kB); each lazily loaded chunk at most 60 kB; all CSS 30 kB;
 fonts 60 kB. `test/smoke.sh` runs it after the release build, and in CI
 the table goes to the job summary.
@@ -245,7 +305,7 @@ the table goes to the job summary.
 no `Domain`): an opaque handle only `identity` can resolve, never a token.
 For the minutes of a sign-in it also holds `__Host-lf_login` (`Lax`, so it
 survives the provider's redirect back; 10 minutes; the login id only).
-`identity` runs the OpenID Connect flow; the component only carries ids
+`identity` runs the OpenID Connect flow; the server only carries ids
 between the cookies and the capability's `Lf-Session` header, and the
 handle never reaches a log line, a URL or a body (`src/http/session.rs`,
 `tests/auth.rs`). `return_to` must be a path on this origin; anything else
@@ -266,7 +326,7 @@ current engine does): a navigation carries no `Origin`, so without it
 carry the ID token (`id_token_hint`), since page script reads it;
 `client_id` and `post_logout_redirect_uri` suffice.
 The UI sends `Lf-User-Initiated: 1` on a request a person caused, and the
-component forwards it to the capabilities, so a poll never extends the
+server forwards it to the capabilities, so a poll never extends the
 session's idle time.
 
 **Headers on every response:** a content security policy without
@@ -277,7 +337,7 @@ requests only from the portal's own origin, images also as `data:`,
 `same-origin`, a `Permissions-Policy`, `Referrer-Policy`, `nosniff` and
 `X-Frame-Options: DENY`. Radix UI's modal menus lock scrolling with one
 `<style>` element whose content depends on the scrollbar width, so no hash
-fits: the component writes a fresh nonce into the CSP and into
+fits: the server writes a fresh nonce into the CSP and into
 `<meta name="lf-style-nonce">` in `index.html`, and `web/public/theme.js`
 hands it to Radix through `window.__webpack_nonce__`, which
 `react-style-singleton` reads. `theme.js` also applies the stored theme
@@ -303,44 +363,32 @@ on Trusted Types:
 - the same journey passes with `trusted-types 'none'`. Then the header
   switches to `'none'`, unless a real policy is needed by then.
 
-Pinned as in `templates/wasm-app`: Rust 1.100.1 (`rust-toolchain.toml`,
-with the `wasm32-wasip2` target), `wit-bindgen` 0.60.0, `axum` 0.8.9
-without default features (plus `matched-path`), `tower-service` 0.3.3,
-`serde` 1.0.230, `serde_json` 1.0.157, `Cargo.lock` committed; wash 2.14.0
-in CI. The lints and the other gates are below.
+Pinned: Rust 1.100.1 (`rust-toolchain.toml`), every crate exactly in
+`Cargo.toml`, `Cargo.lock` committed. The lints and the other gates are
+below.
 The test host (`portal::ambient::fake`) exists only under `cfg(test)` and
 with the `test-support` feature, which the crate's own integration tests
-switch on through a dev-dependency on itself; the component never has it.
+switch on through a dev-dependency on itself; the server never has it.
 That holds only under Cargo's resolver 2 or 3: a product repo's workspace
 must set `resolver = "3"` (or `"2"`), since a virtual workspace without
-it falls back to resolver 1 and builds the test host into the component.
+it falls back to resolver 1 and builds the test host into the server.
 `tests/seam.rs` fails without it.
-
-The world imports, beside the export, the P3 clocks, `wasi:random/random`
-and `wasmcloud:nats/core@0.1.4` (request and reply, for the platform
-clients). The component's real imports also hold what Rust's standard
-library brings (`wasi:cli`, `wasi:io`, the P2 clocks) and
-`wasi:random/insecure-seed`, from the `HashMap` seed under axum's router.
-Since routes call the platform clients they hold
-`wasmcloud:nats/core@0.1.4` and `wasmcloud:nats/types@0.1.4` (the message
-and error records `core` uses) too. `test/smoke.sh` fails when the real
-imports change; review a change like a new grant.
 
 ## The gates
 
-CI runs, for this template and for `templates/wasm-app`, the Cargo gates of
-the harness's shape `rust-wasm`, with its configuration files copied
-unchanged except for the lists marked as the product's own:
+CI runs the Cargo gates of the harness's shape `rust-wasm`, as for
+`templates/wasm-app`, with its configuration files copied unchanged except
+for the lists marked as the product's own and the exceptions below:
 
 | Gate | Command | Configured in |
 |---|---|---|
 | format | `cargo fmt --check` | `rustfmt.toml` |
-| lint | `cargo clippy --locked --all-targets -- -D warnings`, and again with `--target wasm32-wasip2` | `Cargo.toml` `[workspace.lints]`, `clippy.toml` |
+| lint | `cargo clippy --locked --all-targets -- -D warnings` | `Cargo.toml` `[workspace.lints]`, `clippy.toml` |
 | test | `cargo nextest run --locked --profile ci`, then `cargo test --locked --doc` (nextest runs no doc tests); `CI=true`, `PROPTEST_CASES=256` | `.config/nextest.toml` |
 | docs | `cargo doc --locked --no-deps` with `RUSTDOCFLAGS=-D warnings` | `Cargo.toml` `[workspace.lints.rustdoc]` |
 | unused dependencies | `cargo machete` | |
 | advisories, licences, bans, sources | `cargo deny --locked check` | `deny.toml` |
-| artifact | the release component: `wasm-tools validate`, its WIT against `test/component.wit.snapshot`, the size budgets of `scripts/size.ts`; in `test/smoke.sh` | `scripts/size.json` |
+| artifact | the size budgets of `scripts/size.ts`, no fake in the build; in `test/smoke.sh`. CI also builds the image and starts it with a read-only root file system | `scripts/size.json`, `Containerfile` |
 
 The lint set is the shape's: Clippy's default groups, `pedantic`, the
 nursery and restriction picks of the shape (panic paths, output, wildcard
@@ -356,7 +404,7 @@ warn in the file and fail under CI's `-D warnings`.
 `clippy.toml` is the shape's: it lets tests unwrap, expect, panic, index
 and print; caps a function at 60 lines, 5 arguments, a nesting depth of
 4, a cognitive complexity of 15 and a type complexity of 200; and lists
-what a component never calls (the clocks and the environment outside the
+what the app never calls itself (the clocks and the environment outside the
 kit traits, threads and processes, files and sockets, lazy statics,
 `Rc` and `RefCell`, `print!` and `dbg!`). `crates/domain/clippy.toml`
 and `crates/api/clippy.toml` repeat it, since Clippy reads only the
@@ -371,39 +419,45 @@ template's expectations:
 
 | Where | Lint | Why |
 |---|---|---|
-| `src/host.rs`, the bindings module | `unsafe_code`, `clippy::same_length_and_capacity`, `clippy::mem_forget` | `wit-bindgen`'s generated code; the export sits inside the module so that nothing else is exempt |
+| `src/host.rs` (`System`), `src/main.rs` (`variable`) | `clippy::disallowed_methods` | the seams: the one place that reads the clocks, and the one that reads the environment |
 | `build.rs` | `clippy::disallowed_macros`, `clippy::disallowed_methods` | a build script speaks to cargo on stdout and reads the environment cargo sets; the shape's copy, unchanged |
 | `src/lib.rs`, `platform` | `missing_docs` | the capability protocol's wire types: the protocol package documents each field, variant and op |
 | `crates/api/src/lib.rs` | `missing_docs` | the API's wire types: a field has a comment where its name and type do not say it all, and `ts-rs` copies it into the TypeScript |
 | `crates/api/src/validate.rs` | `clippy::ref_option`, `clippy::trivially_copy_pass_by_ref` | `garde` calls a custom validator as `fn(&T, &Context)` |
 | `crates/api/src/offen.rs`, `src/platform/insight.rs` (`TaskKind`); `crates/api/src/session.rs` (`PollHints`) | `clippy::enum_variant_names`; `clippy::struct_field_names` | the names serialise to the wire's |
+| `crates/api/src/chat.rs` (the export's line) | `clippy::large_enum_variant` | a line is built, written and dropped one at a time |
 | `src/kit/fake.rs` | `clippy::unused_async_trait_impl` | the kit traits' `async` signatures, on fakes that answer at once |
 | `src/kit/fake.rs` (`block_on`) | `clippy::panic` | a hung future fails a test |
 | `src/chat/store.rs`, `src/chat/pulse.rs` (`impl ChatStore`) | `clippy::multiple_inherent_impl` | the chat store's methods sit with their part: the export in `src/chat/export.rs`, the pulse record in `src/chat/pulse.rs` |
 | `src/platform/wire/mod.rs` (`Empty`) | `clippy::empty_structs_with_brackets` | serde writes a unit struct as `null`; the wire wants `{}` |
-| `crates/api/tests/generate.rs` (`writing`), `tests/routes_read.rs` (the snapshot test) | `clippy::disallowed_methods` | native tests read their regenerate switch, `API_GEN` or `ROUTES_GEN`, from the environment |
+| `crates/api/tests/generate.rs` (`writing`), `tests/routes_read.rs` (the snapshot test) | `clippy::disallowed_methods` | tests read their regenerate switch, `API_GEN` or `ROUTES_GEN`, from the environment |
+| `tests/nats.rs` | `clippy::disallowed_types`, `deprecated` | it starts `openssl` and `nats-server`; ring is the TLS provider `async-nats` is built with here |
 | `tests/platform.rs` (`call_op`) | `clippy::panic_in_result_fn` | an op without a client is a broken test, not an error the fixture walk compares |
 
 An inner `#![allow(lint, reason = "…")]` passes `allow_attributes`, which
 checks outer attributes only; `allow_attributes_without_reason` still
-needs its reason. The template has four: `dead_code` in the two files of
+needs its reason. The template has five: `dead_code` in the three files of
 `tests/common/` (each test binary uses part of them), and the panic paths
 in the two files of `crates/api/tests/`, whose helpers Clippy flags in
 spite of `clippy.toml`'s `allow-*-in-tests`.
 
 `deny.toml` marks the product's own lists: the crates whose build script
 may run (`allow-build-scripts`, each crate in the tree that has one) and
-the accepted duplicates (`syn` 2 beside 3, build-time macros only). Its
-`bans.deny` is the shape's: the HTTP frame (`axum`, `hyper`, `tower`, …)
-and the WASI runtime and bindings (`wstd`, `wasi`, `wit-bindgen`, …) may
-reach the tree only through the component crate (`portal`), never through
-`crates/domain` or `crates/api`. Path dependencies carry a version, since
-cargo-deny counts a path without one as a wildcard.
+the accepted duplicates, each with its reason. Its `bans.deny` keeps the
+HTTP crates (`axum`, `hyper`, `tower`, …) and `async-nats` out of
+`crates/domain` and `crates/api`: only the server's crate (`portal`) may
+depend on them. Path dependencies carry a version, since cargo-deny counts
+a path without one as a wildcard.
+
+**The exceptions to the shape** `rust-wasm`, all in `deny.toml`: the
+image's target in place of `wasm32-wasip2`, `hyper-util` among the
+wrappers of `hyper` and `http-body`, and `bans.build.bypass` for three
+crates that ship scripts their build script does not run. They go when
+the kit takes the harness's shape `rust-native`.
 
 `scripts/harness-shape.test.ts` (in the kit) holds `clippy.toml`, the
 crates' `clippy.toml`, `deny.toml` and `[workspace.lints]` to a vendored
-copy of the shape's files, so a copy the harness's `new-app` makes passes
-its `check`.
+copy of the shape's files, but for these exceptions.
 
 ## The read routes
 
@@ -502,7 +556,7 @@ and a `Budget`, and calls the traits `Identity`, `Delivery` and
   `unauthenticated` without reaching the bus.
 - **Timeouts nest:** each call waits at most 2.5 s (the protocol's
   `replyWithinMs`) and never past the handler's 8 s budget, which stays
-  under the browser's 10 s and the host's response timeout. Joined calls
+  under the browser's 10 s and the server's 12 s for a handler. Joined calls
   share the budget; with less than 100 ms left a call is not sent. No
   retry: the browser retries.
 - **One error mapping,** in `PlatformError::code` and `status`: a timeout
@@ -546,7 +600,7 @@ and Architektur) is not drawn; its place comes back with its route.
   sign-in, which returns to the same place.
 - **Signed in and roles:** the account menu shows who is signed in, the
   organisation, the roles and the theme (System, Hell, Dunkel, remembered
-  on the device). The component decides what a role reads: a customer's
+  on the device). The server decides what a role reads: a customer's
   projects hold no platform. A role without `console.chat.send` reads the
   channels without a composer. Focusing the window reloads the session,
   so a sign-in as someone else in another tab clears what this tab showed.
@@ -558,7 +612,7 @@ and Architektur) is not drawn; its place comes back with its route.
   row with why it is open (mentioned, alert, task, overdue) and what ✓
   does. Rows carry the item's actions: quick answers from its choices, ✓
   and Ignorieren; acting takes the item out at once, says what was done
-  and offers Rückgängig, and brings it back when the component refuses.
+  and offers Rückgängig, and brings it back when the server refuses.
   From the keyboard (`src/screens/chat/triage.tsx`): `j` and `k` move the
   focus through the rows, Enter opens the item, `e` ✓, `i` Ignorieren,
   `1` … `9` a quick answer, `z` Rückgängig, `r` the reply in the item's
@@ -623,7 +677,7 @@ builds the client, the cache and the pulse once; `src/main.tsx` starts the
 pulse. Dateien has its own client on the files endpoints
 (`src/screens/files/source.tsx`).
 
-**Scenarios.** `fixtures/api/v1/<scenario>/` holds what the component
+**Scenarios.** `fixtures/api/v1/<scenario>/` holds what the server
 answers, one file per route (`<route>.json`, `<route>.<id>.json` for one
 id). `default` is the golden set the Rust types round-trip; `demo` is a
 whole organisation, Nordwerk, made from the console protocol's `demo`
@@ -633,7 +687,7 @@ Vite (`bun run --cwd web dev:ui`, `bun run --cwd web build:demo`)
 `src/dev/fixture-fetch.ts` answers `/api/v1` in the page from a scenario,
 `?scenario=<name>` picks one, `demo` is the default; it keeps what you do
 (an Offen action and its Rückgängig, a sent message, a read mark) until
-the page reloads, and moves the pulse as the component would, so a second
+the page reloads, and moves the pulse as the server would, so a second
 runtime over the same responder is another tab. The tests render
 the console on the same responder (`test/render.tsx`), as Jonas
 (Entwickler) or Lea (Lesen) by overriding the session.
@@ -648,13 +702,13 @@ mock module, and decodes every scenario through the guards.
 
 ## After copying
 
-- Rename the crate in `Cargo.toml`, the component path in
-  `.wash/config.yaml` and the component crate among the wrappers of
-  `deny.toml`'s `bans.deny` together (cargo-deny refuses `wit-bindgen`,
-  `axum` and the rest under a parent it does not list), and name your
-  hosts in `app.toml`. A copy the harness's `new-app` makes has the new
-  name in all three already, and `kit.lock` records it; `deny.toml` is
-  protected, so renamed by hand it is a change `lf-kit verify` reports.
+- Rename the crate in `Cargo.toml`, among the wrappers of `deny.toml`'s
+  `bans.deny` (cargo-deny refuses `hyper`, `axum` and the rest under a
+  parent it does not list) and in `Containerfile` (`BIN`) together, and
+  name your hosts in `app.toml`. A copy the harness's `new-app` makes has
+  the new name in all three already, and `kit.lock` records it;
+  `deny.toml` is protected, so renamed by hand it is a change `lf-kit
+  verify` reports.
 - Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so
@@ -679,11 +733,5 @@ mock module, and decodes every scenario through the guards.
   store to try the page against.
 - Routing is a small path router over the History API in `src/router.ts`;
   a new section adds its route there and its screen in `src/console.tsx`.
-  The component serves `index.html` for every path without a file
+  The server serves `index.html` for every path without a file
   extension, so keep ids free of a final `.ext`.
-
-## Licences of the vendored WIT
-
-`wit/deps/` holds WIT files copied unchanged: `wasi-*-0.3.2` from WASI
-(Apache-2.0 WITH LLVM-exception), `wasi:http` and what it depends on, and
-`wasmcloud-nats-0.1.4` as shipped with wasmCloud 2.14.0 (Apache-2.0).

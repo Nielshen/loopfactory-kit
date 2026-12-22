@@ -1,0 +1,202 @@
+/**
+ * Postgres for tests and `bun run dev`, without Docker: PGlite (Postgres
+ * compiled to WebAssembly) behind a socket that speaks Postgres's protocol,
+ * so the app runs its real client against it. Never part of the image.
+ *
+ * PGlite is one session. A transaction therefore holds the whole database
+ * until it ends; other connections wait, as they would for a lock.
+ */
+import { createServer, type AddressInfo, type Socket } from "node:net";
+import { TLSSocket } from "node:tls";
+import { PGlite } from "@electric-sql/pglite";
+
+const SSL_REQUEST = 80877103;
+const CANCEL_REQUEST = 80877102;
+
+export interface TestPostgres {
+  /** For `DATABASE_URL`. */
+  readonly url: string;
+  readonly port: number;
+  /** The database itself, to look at what the app wrote. */
+  readonly pglite: PGlite;
+  /** The password the server asks for; none by default. */
+  password: string | undefined;
+  /** While true the server reads and never answers. */
+  silent: boolean;
+  /** Connections accepted so far. */
+  readonly accepted: number;
+  /** Cuts every open connection, as a restart of the pooler does. */
+  cut(): void;
+  close(): Promise<void>;
+}
+
+export interface TestPostgresOptions {
+  /** PEM texts: the server then speaks TLS only. */
+  readonly tls?: { readonly cert: string; readonly key: string };
+  readonly port?: number;
+}
+
+const int32 = (value: number) => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeInt32BE(value);
+  return bytes;
+};
+const message = (type: string, ...body: Buffer[]) => {
+  const data = Buffer.concat(body);
+  return Buffer.concat([Buffer.from(type), int32(data.length + 4), data]);
+};
+
+export async function startPostgres(options: TestPostgresOptions = {}): Promise<TestPostgres> {
+  const pglite = new PGlite();
+  await pglite.waitReady;
+  const sockets = new Set<Socket>();
+  let accepted = 0;
+
+  // Who has the one session: a connection keeps it until its transaction ends.
+  let last: Promise<void> = Promise.resolve();
+  const session = async () => {
+    const before = last;
+    let release = () => {};
+    last = new Promise((resolve) => {
+      release = resolve;
+    });
+    await before;
+    return release;
+  };
+
+  const serve = (socket: Socket, secure: boolean) => {
+    let buffered = Buffer.alloc(0);
+    let phase: "startup" | "password" | "ready" = "startup";
+    let batch: Buffer[] = [];
+    let release: (() => void) | undefined;
+    let work = Promise.resolve();
+
+    const signedIn = () => {
+      phase = "ready";
+      const setting = (name: string, value: string) => message("S", Buffer.from(`${name}\0${value}\0`));
+      socket.write(
+        Buffer.concat([
+          message("R", int32(0)),
+          setting("server_version", "17.0"),
+          setting("client_encoding", "UTF8"),
+          message("K", int32(1), int32(1)),
+          message("Z", Buffer.from("I")),
+        ]),
+      );
+    };
+    const refuse = (state: string, text: string) =>
+      socket.end(message("E", Buffer.from(`SFATAL\0VFATAL\0C${state}\0M${text}\0\0`)));
+    const run = async (request: Buffer) => {
+      if (socket.destroyed && release === undefined) return;
+      release ??= await session();
+      const answer = Buffer.from(await pglite.execProtocolRaw(request));
+      if (!socket.destroyed) socket.write(answer);
+      // The answer ends with ReadyForQuery: I is idle, T and E are in a transaction.
+      if (String.fromCharCode(answer.at(-1) ?? 0) === "I") {
+        release();
+        release = undefined;
+      }
+    };
+
+    /** Takes one message off the buffer, or nothing until it is complete. */
+    const take = (header: number) => {
+      if (buffered.length < header + 4) return undefined;
+      const length = header + buffered.readInt32BE(header);
+      if (buffered.length < length) return undefined;
+      const taken = buffered.subarray(0, length);
+      buffered = buffered.subarray(length);
+      return taken;
+    };
+
+    const onData = (data: Buffer) => {
+      if (server.silent) return;
+      buffered = Buffer.concat([buffered, data]);
+      for (;;) {
+        if (phase === "startup") {
+          const startup = take(0);
+          if (startup === undefined) return;
+          const code = startup.readInt32BE(4);
+          if (code === CANCEL_REQUEST) return void socket.end();
+          if (code === SSL_REQUEST) {
+            if (options.tls === undefined) {
+              socket.write("N");
+              continue;
+            }
+            socket.off("data", onData);
+            socket.write("S");
+            const upgraded = new TLSSocket(socket, { isServer: true, ...options.tls });
+            upgraded.on("error", () => {});
+            serve(upgraded, true);
+            return;
+          }
+          if (options.tls !== undefined && !secure) return void refuse("28000", "TLS required");
+          if (server.password === undefined) signedIn();
+          else {
+            phase = "password";
+            socket.write(message("R", int32(3)));
+          }
+          continue;
+        }
+        const request = take(1);
+        if (request === undefined) return;
+        const type = String.fromCharCode(request[0] ?? 0);
+        if (type === "X") return void socket.end();
+        if (phase === "password") {
+          if (request.subarray(5, -1).toString() !== server.password) {
+            return void refuse("28P01", "password authentication failed");
+          }
+          signedIn();
+          continue;
+        }
+        batch.push(request);
+        if (type === "S" || type === "Q") {
+          const whole = Buffer.concat(batch);
+          batch = [];
+          work = work.then(() => run(whole));
+        }
+      }
+    };
+    socket.on("data", onData);
+    socket.on("close", () => {
+      void work.then(async () => {
+        if (release === undefined) return;
+        await pglite.exec("ROLLBACK");
+        release();
+      });
+    });
+  };
+
+  const listener = createServer((socket) => {
+    accepted += 1;
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.on("close", () => sockets.delete(socket));
+    serve(socket, false);
+  });
+  await new Promise<void>((resolve, reject) => {
+    listener.once("error", reject);
+    listener.listen(options.port ?? 0, "127.0.0.1", resolve);
+  });
+  const { port } = listener.address() as AddressInfo;
+
+  const server = {
+    url: `postgres://app@127.0.0.1:${port}/app`,
+    port,
+    pglite,
+    password: undefined as string | undefined,
+    silent: false,
+    get accepted() {
+      return accepted;
+    },
+    cut() {
+      for (const socket of sockets) socket.destroy();
+    },
+    async close() {
+      server.cut();
+      await new Promise((resolve) => listener.close(resolve));
+      await last;
+      await pglite.close();
+    },
+  };
+  return server;
+}

@@ -249,6 +249,7 @@ Build and test only:
 | `axe-core` | accessibility checks in the tests |
 | `@playwright/test` | the browser journeys against the running app; see [the amendment](#amendment-2026-12-18-playwright) |
 | `@axe-core/playwright` | accessibility checks in the browser journeys |
+| `@electric-sql/pglite` | Postgres in the process, for tests and development without Docker; see [the amendment](#amendment-2026-12-22-pglite) |
 
 shadcn/ui is not a package: its components are copied into the app
 (`components/ui/`) and belong to it. There is no schema or validation
@@ -278,3 +279,14 @@ sha256, and Playwright moves only together with that pin. A template's
 and, for the console's journeys named after its acceptance criteria,
 `templates/portal/README.md`. Both templates pin the same two versions,
 and share the guard and the harness (`e2e/guard.ts`, `e2e/harness.ts`).
+
+### Amendment 2026-12-22: PGlite
+
+An app with a database needs a real Postgres in its tests: SQL checked
+against a stand-in is not checked. PGlite is Postgres compiled to
+WebAssembly, runs in the test's process and needs neither Docker nor a
+server. `packages/files` tests with it already. Added for `templates/bun-app`:
+
+- `@electric-sql/pglite` `0.6.3`: a `dev` package, no dependencies of its own.
+  `.dockerignore` keeps the two files that import it out of the image, and
+  `scripts/templates.test.ts` checks that the server does not reach it.

@@ -123,3 +123,8 @@ purpose = "the browser journeys against the running app, in every template with 
 name = "@axe-core/playwright"
 use = "dev"
 purpose = "accessibility checks in the browser journeys"
+
+[[package]]
+name = "@electric-sql/pglite"
+use = "dev"
+purpose = "Postgres in the process, for tests and development without Docker"

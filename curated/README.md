@@ -196,7 +196,7 @@ Its transitive crates come with it, at the versions of
 The console moved from a wasmCloud component to a native Rust server in a
 container. What the wasmCloud host did (accept HTTP, talk to NATS, end
 TLS to it) is now part of the program, in two modules behind the kit's
-traits. Added, with `use = "server"`:
+traits. Added with the owner's approval (rule 6), with `use = "server"`:
 
 - `hyper` `=1.13.1`, `hyper-util` `=0.1.22`, `http-body-util` `=0.1.5`: the
   HTTP/1.1 server. Not `axum::serve`: it sets no time limit for a head and

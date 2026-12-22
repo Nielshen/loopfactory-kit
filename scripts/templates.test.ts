@@ -208,6 +208,12 @@ test('the bun-app template is a Bun service with Postgres as its one package, sc
   expect(containerfile).toContain('USER 1000:1000');
   expect(containerfile).toContain('TMPDIR=/tmp');
 
+  // The image installs from the template's own lock file, which the workspace does not keep up to date.
+  const lock = Bun.JSONC.parse(await read('bun-app', 'bun.lock')) as { workspaces: Record<string, unknown>; packages: Record<string, unknown[]> };
+  const { dependencies, devDependencies } = JSON.parse(await read('bun-app', 'package.json'));
+  expect(lock.workspaces).toEqual({ '': { name: 'bun-app', dependencies, devDependencies } });
+  expect(lock.packages['postgres']?.[0]).toBe('postgres@4.3.0');
+
   // What `COPY src` must not bring along; app.toml must come, for the allowed hosts.
   const dockerignore = (await read('bun-app', '.dockerignore')).split('\n');
   const tests = ['**/*.test.ts', 'src/test-app.ts', 'src/kit/testing.ts', 'src/kit/dev.ts'];

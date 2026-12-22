@@ -5,7 +5,7 @@ client `postgres`), as an OCI image for a Kata microVM that sleeps when nobody
 asks. Adding a feature: [AGENTS.md](AGENTS.md).
 
 ```sh
-bun install        # commit the bun.lock it writes: the image installs from it
+bun install        # from bun.lock, like the image: commit it with every change of package.json
 bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
 bun test           # every test, each file with its own database
 bun run typecheck
@@ -22,29 +22,36 @@ and `testing.ts` and `dev.ts`, which never reach the image.
 | Variable | What |
 |---|---|
 | `DATABASE_URL` | with `postgres = true`; any host but this machine is verified (`sslmode=verify-full`) |
-| `PGSSLROOTCERT` | the file of the CA that signs for the database; without it, the public CAs |
+| `PGSSLROOTCERT` | the file of the CA that signs for the database, read once: a new CA needs a restart; without it, the public CAs |
 | `DATABASE_PASSWORD_FILE` | optional: the password instead of the one in the URL, read again for each connection |
 | `LF_APP` | the app's name; separates the migrations of apps that share a database |
 
 - **`/healthz`** answers 200 once the app started, and never looks at the
-  database: while that is away, requests answer 503 and `/healthz` still 200. A
-  renewed password in `DATABASE_URL` therefore needs a restart that nothing
-  triggers by itself; one in `DATABASE_PASSWORD_FILE` does not.
+  database. The platform asks it both whether to send requests and whether to
+  restart, so a check of the database there would restart every copy when the
+  database is away. So watch the 503s of the requests, not `/healthz`: it stays
+  200 while no query works. The app recovers by itself when the database is
+  back. A renewed password in `DATABASE_URL` needs a restart that nothing
+  triggers; one in `DATABASE_PASSWORD_FILE` does not.
+- **Time limit:** a query, or a whole transaction, has 10 s, the wait for a
+  connection included; then it is undone and answers 503. This needs **Postgres
+  17 or later**. An older one limits each statement and each pause between two,
+  but not their sum.
 - **`SIGTERM`** closes the port, finishes the open requests and exits 0. After
   10 s it cuts what is still open and exits 1.
 - **Sleep:** after `idle_seconds` without a request the app scales to zero and
   the next request waits for the start, about 1 to 4 s (an estimate). Keep
   nothing in memory that must survive.
-- **Migrations:** on the platform the app's own role never changes the schema.
-  A job of the platform runs the files in `migrations/` before each release, in
-  one transaction, as a role that owns only this app's schema. On your machine
-  and in tests the start runs them. Where one is missing and the role may not
-  change the schema, the start stops with the names of the files.
+- **Migrations:** the start runs what is missing in `migrations/`, in one
+  transaction. If its role may not change the schema, it stops with the names of
+  the files; run `bun run migrate` as the owner then. Planned, not there yet: a
+  job of the platform runs the files before each release, as a role that owns
+  only this app's schema, and the app's own role never changes it.
 
 ## Not here yet
 
-- **Sign-in. Every endpoint is public,** the deletes too. Before real data, add the user to
-  `Context` in `createApp` (`src/server.ts`) and to every `where`.
+- **Sign-in. Every endpoint is public,** the deletes too. Before real data, add
+  the user to `Context` in `createApp` (`src/server.ts`) and to every `where`.
 - **Pages.** The server answers JSON only. `client.ts` expects a page on the
   same origin; a page needs its own `content-security-policy`.
 - **Files.** `@loopfactory/files` fits as it is: take its `0001_files.sql` as

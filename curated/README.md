@@ -310,5 +310,20 @@ of these workarounds:
   install script, plain JavaScript, licence Unlicense. Only `src/kit/db.ts`
   imports it.
 
+The 4.x line is young: 4.0.0 is of 2026-10-29, 4.3.0 of 2026-12-08, from the
+one maintainer who also keeps 3.x, without npm provenance. So 3.4.11 (also of
+2026-12-08) went through the same tests, and against Postgres 18. It gets the
+failed transaction, the cancel request and long queries right, but:
+
+- it has no `query_timeout`, `queue_timeout` or `cancel_timeout`: once a
+  connection's server fell silent, queries got no answer at all, where 4.3.0
+  worked again 3 s later;
+- when the server ends a connection, as it does with a transaction over its
+  limit, it threw a `TypeError` outside of any promise, which no `catch` in the
+  app can take.
+
+Hence 4.3.0, pinned exactly; an update goes through the tests of `db.ts` again,
+with `TEST_POSTGRES_URL` set.
+
 It is the first npm package in this server, so the image now installs packages,
-from the app's `bun.lock`.
+from the `bun.lock` that comes with the template.

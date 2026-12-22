@@ -12,6 +12,8 @@ import { PGlite } from "@electric-sql/pglite";
 
 const SSL_REQUEST = 80877103;
 const CANCEL_REQUEST = 80877102;
+const FLUSH = 0x48;
+const READY_IDLE = Buffer.from([0x5a, 0, 0, 0, 5, 0x49]);
 
 export interface TestPostgres {
   /** For `DATABASE_URL`. */
@@ -23,8 +25,12 @@ export interface TestPostgres {
   password: string | undefined;
   /** While true the server reads and never answers. */
   silent: boolean;
+  /** Runs before each request, with its text: wait to delay it, `cut()` to lose the connection there. */
+  before: ((request: string) => unknown) | undefined;
   /** Connections accepted so far. */
   readonly accepted: number;
+  /** Connections open now. */
+  readonly open: number;
   /** Cuts every open connection, as a restart of the pooler does. */
   cut(): void;
   close(): Promise<void>;
@@ -87,15 +93,22 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     const refuse = (state: string, text: string) =>
       socket.end(message("E", Buffer.from(`SFATAL\0VFATAL\0C${state}\0M${text}\0\0`)));
     const run = async (request: Buffer) => {
-      if (socket.destroyed && release === undefined) return;
+      await server.before?.(request.toString("latin1"));
+      if (socket.destroyed) return;
       release ??= await session();
       const answer = Buffer.from(await pglite.execProtocolRaw(request));
       if (!socket.destroyed) socket.write(answer);
-      // The answer ends with ReadyForQuery: I is idle, T and E are in a transaction.
-      if (String.fromCharCode(answer.at(-1) ?? 0) === "I") {
+      // ReadyForQuery (Z, length 5) at the end: I is idle, T and E are in a transaction.
+      if (answer.subarray(-6).equals(READY_IDLE)) {
         release();
         release = undefined;
       }
+    };
+
+    const submit = () => {
+      const whole = Buffer.concat(batch);
+      batch = [];
+      work = work.then(() => run(whole));
     };
 
     /** Takes one message off the buffer, or nothing until it is complete. */
@@ -138,7 +151,11 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
           continue;
         }
         const request = take(1);
-        if (request === undefined) return;
+        if (request === undefined) {
+          // A client that sent Flush waits for an answer before it goes on.
+          if (batch.at(-1)?.[0] === FLUSH) submit();
+          return;
+        }
         const type = String.fromCharCode(request[0] ?? 0);
         if (type === "X") return void socket.end();
         if (phase === "password") {
@@ -148,12 +165,10 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
           signedIn();
           continue;
         }
+        // Alone it asks for nothing.
+        if (request[0] === FLUSH && batch.length === 0) continue;
         batch.push(request);
-        if (type === "S" || type === "Q") {
-          const whole = Buffer.concat(batch);
-          batch = [];
-          work = work.then(() => run(whole));
-        }
+        if (type === "S" || type === "Q") submit();
       }
     };
     socket.on("data", onData);
@@ -185,8 +200,12 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     pglite,
     password: undefined as string | undefined,
     silent: false,
+    before: undefined as TestPostgres["before"],
     get accepted() {
       return accepted;
+    },
+    get open() {
+      return sockets.size;
     },
     cut() {
       for (const socket of sockets) socket.destroy();

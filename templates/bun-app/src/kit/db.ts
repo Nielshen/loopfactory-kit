@@ -26,13 +26,15 @@ export interface Queryable {
 
 export interface Transaction extends Queryable {
   readonly sql: Sql;
-  /** Runs a text of several statements, without values. For migrations. */
-  script(text: string): Promise<void>;
 }
 
 export interface Database extends Queryable {
   readonly sql: Sql;
-  /** All or nothing. It holds one of a few connections: no outgoing HTTP inside. */
+  /**
+   * All or nothing: once a statement failed, the transaction fails with its
+   * error, also when `run` caught it. It holds one of a few connections, so no
+   * outgoing HTTP inside.
+   */
   transaction<T>(run: (tx: Transaction) => Promise<T>, options?: { readonly limitMs?: number }): Promise<T>;
   /** Waits until the database answers, or throws why it does not. */
   ready(withinMs: number): Promise<void>;
@@ -47,6 +49,12 @@ export class ConfigError extends Error {
 /** The database gave no answer: not reached, cut off, or over the time limit. */
 export class DatabaseUnavailable extends Error {
   override readonly name = "DatabaseUnavailable";
+  /** Lost during the commit: the change may have been made. Otherwise it was not. */
+  readonly outcomeUnknown: boolean;
+  constructor(message: string, { outcomeUnknown = false, ...options }: ErrorOptions & { outcomeUnknown?: boolean } = {}) {
+    super(message, options);
+    this.outcomeUnknown = outcomeUnknown;
+  }
 }
 
 /** The SQLSTATE of a refused query, such as `23505` for a unique violation. */
@@ -102,8 +110,9 @@ export function clientOptions(env: Env): Bun.SQL.PostgresOrMySQLOptions {
     connection: { application_name: env["LF_APP"] ?? "bun-app" },
     prepare: false,
     connectionTimeout: 5,
-    idleTimeout: 30,
-    maxLifetime: 1800,
+    // Off: Bun counts a running query as idle and cuts it.
+    idleTimeout: 0,
+    maxLifetime: 0,
   };
 }
 
@@ -119,88 +128,95 @@ function tls(url: URL, caFile: string | undefined): Bun.SQL.TLSOptions | "disabl
   return { rejectUnauthorized: true, ...(caFile ? { ca: Bun.file(caFile) } : {}) };
 }
 
-type Query = Bun.SQL.Query<unknown[]>;
-
-function database(settings: Bun.SQL.PostgresOrMySQLOptions, options: Required<DatabaseOptions>): Database {
-  const open = () => new Bun.SQL({ ...settings, max: options.max });
-  let client = open();
+function database(settings: Bun.SQL.PostgresOrMySQLOptions, { max, queryMs }: Required<DatabaseOptions>): Database {
+  const open = () => new Bun.SQL({ ...settings, max });
+  let pool = open();
+  let retired: Promise<void> | undefined;
 
   /**
-   * Bun sets no limit to a running query. After `limitMs` the caller gets an
-   * error and the server is asked to stop. A connection that stays silent even
-   * then would block its place in the pool forever, so the pool is replaced.
+   * Bun cannot stop a query or drop its connection. Normally the server ends
+   * it (`statement_timeout`). Where the server is silent, its connections would
+   * block the pool forever, so a new pool takes over and the old one closes once
+   * its queries are done. One at a time: never more than twice `max` connections.
    */
-  const limited = async <T>(work: Promise<T>, limitMs: number, stop: () => void): Promise<T> => {
-    const from = client;
-    let settled = false;
+  const replace = (stuck: Bun.SQL) => {
+    if (stuck !== pool || retired !== undefined) return;
+    pool = open();
+    const done = () => {
+      retired = undefined;
+    };
+    retired = stuck.close({ timeout: 0 }).then(done, done);
+  };
+
+  /**
+   * Every query runs in a transaction, a single one too. So whatever ends
+   * before the commit is sent, a time limit or a lost connection, has changed
+   * nothing for certain.
+   */
+  const transact = async <T>(limitMs: number, run: (tx: Transaction) => Promise<T>): Promise<T> => {
+    const from = pool;
+    let state = "running" as "running" | "committing" | "late" | "over";
+    const late = () => new DatabaseUnavailable(`no answer from the database within ${limitMs} ms`, { outcomeUnknown: state === "committing" });
+
+    const work = from.begin(async (client) => {
+      // The wait for a connection counts, too.
+      if (state === "late") throw late();
+      const sent: Promise<unknown>[] = [];
+      let failed: { readonly error: unknown } | undefined;
+      const send = <Row>(query: Promise<unknown>): Promise<Row[]> => {
+        const rows = query.catch((error: unknown) => {
+          failed ??= { error: explained(error) };
+          throw failed.error;
+        });
+        rows.catch(() => {});
+        sent.push(rows);
+        return rows as Promise<Row[]>;
+      };
+      // For this transaction only, and sent together with the first statement.
+      void send(client`select set_config('statement_timeout', ${`${Math.floor(limitMs * 0.9)}ms`}, true)`);
+      const value = await run(statements(client, send));
+      // Postgres answers a commit after a failed statement with a rollback, and Bun does not tell.
+      while (sent.length > 0) await Promise.allSettled(sent.splice(0));
+      if (failed !== undefined) throw (failed as { error: unknown }).error;
+      if ((state as string) === "late") throw late();
+      state = "committing";
+      // In an object, because Bun would await the queries in a returned array.
+      return { value };
+    });
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLate = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        stop();
-        reject(new DatabaseUnavailable(`no answer from the database within ${limitMs} ms`));
-        setTimeout(() => {
-          if (settled || from !== client) return;
-          client = open();
-          void from.close({ timeout: 0 }).catch(() => {});
-        }, 2_000).unref();
+        reject(late());
+        state = "late";
+        setTimeout(() => state === "over" || replace(from), 2_000).unref();
       }, limitMs);
     });
-    const done = work.finally(() => {
-      settled = true;
-    });
+    const settled = work.then(
+      (result) => {
+        state = "over";
+        return result;
+      },
+      (error: unknown) => {
+        const committing = state === "committing";
+        state = "over";
+        const known = explained(error);
+        throw committing && known instanceof DatabaseUnavailable ? new DatabaseUnavailable(known.message, { cause: known.cause, outcomeUnknown: true }) : known;
+      },
+    );
     try {
-      return await Promise.race([done, tooLate]);
-    } catch (error) {
-      throw explained(error);
+      return (await Promise.race([settled, tooLate])).value;
     } finally {
       clearTimeout(timer);
     }
   };
 
-  const runner = (on: () => Bun.SQL, limitMs: number) => {
-    const run = async <Row>(start: (client: Bun.SQL) => Query) => {
-      const query = start(on());
-      return (await limited(query, limitMs, () => query.cancel())) as Row[];
-    };
-    const sql = (<Row>(text: TemplateStringsArray, ...values: SqlValue[]) => {
-      if (!Array.isArray(text) || !Array.isArray(text.raw)) {
-        throw new TypeError("sql is a template tag: sql`select ... ${value}`, never sql(text)");
-      }
-      return run<Row>((client) => client(text, ...values.map(encode)));
-    }) as Sql;
-    sql.array = (values, type) => client.array([...values], type);
-    const query = async <Row>(text: string, values: unknown[] = []) => ({
-      rows: await run<Row>((client) => client.unsafe(text, values.map(encode))),
-    });
-    const script = async (text: string) => {
-      await run((client) => client.unsafe(text).simple());
-    };
-    return { sql, query, script };
-  };
-
-  const { sql, query } = runner(() => client, options.queryMs);
+  const single = <T>(run: (tx: Transaction) => Promise<T>) => transact(queryMs, run);
+  const sql = tag((text, values) => single((tx) => tx.sql(text, ...values)));
   return {
     sql,
-    query,
-    transaction: async (run, { limitMs = options.queryMs } = {}) => {
-      // The limit covers the wait for a connection too. Past it the caller has
-      // its error, so what still runs must not commit.
-      let expired = false;
-      const inTime = () => {
-        if (expired) throw new DatabaseUnavailable("the transaction was over its time limit");
-      };
-      const work = client.begin(async (tx) => {
-        inTime();
-        // In an object, because Bun would await the queries in a returned array.
-        const result = { value: await run(runner(() => tx, limitMs)) };
-        inTime();
-        return result;
-      });
-      const { value } = await limited(work, limitMs, () => {
-        expired = true;
-      });
-      return value;
-    },
+    query: (text, values) => single((tx) => tx.query(text, values)),
+    transaction: (run, { limitMs = queryMs } = {}) => transact(limitMs, run),
     ready: async (withinMs) => {
       const end = Date.now() + withinMs;
       for (;;) {
@@ -215,21 +231,47 @@ function database(settings: Bun.SQL.PostgresOrMySQLOptions, options: Required<Da
     },
     close: async (withinMs = 1_000) => {
       // Bun's own close can wait forever for a server that is gone.
-      await Promise.race([client.close({ timeout: withinMs / 1000 }), Bun.sleep(withinMs + 100)]);
+      await Promise.race([pool.close({ timeout: withinMs / 1000 }), Bun.sleep(withinMs + 100)]);
     },
   };
 }
+
+type Send = <Row>(query: Promise<unknown>) => Promise<Row[]>;
+
+const statements = (client: Bun.SQL, send: Send): Transaction => ({
+  sql: tag((text, values) => send(client(text, ...values.map(encode)))),
+  query: async <Row>(text: string, values: unknown[] = []) => ({ rows: await send<Row>(client.unsafe(text, values.map(encode))) }),
+});
+
+/** The template tag. A text built by hand never gets past it. */
+function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<unknown[]>): Sql {
+  const sql = ((text: TemplateStringsArray, ...values: SqlValue[]) => {
+    if (!Array.isArray(text) || !Array.isArray(text.raw)) {
+      throw new TypeError("sql is a template tag: sql`select ... ${value}`, never sql(text)");
+    }
+    if (values.some((value) => value instanceof Promise)) {
+      throw new TypeError("a query cannot be a value of another query; write it out");
+    }
+    return run(text, values);
+  }) as Sql;
+  sql.array = (values, type) => {
+    const array = Bun.sql.array([...values], type);
+    ARRAYS.add(array);
+    return array;
+  };
+  return sql;
+}
+
+/** What `sql.array` made; any other object is JSON, whatever its keys. */
+const ARRAYS = new WeakSet<object>();
 
 /**
  * Bun sends values without their types here, so a date or an object must
  * already be the text Postgres reads.
  */
 function encode(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) return value;
-  if (value instanceof Date) return value.toISOString();
-  if (value instanceof Uint8Array || "serializedValues" in value) return value;
-  if (value instanceof Promise) throw new TypeError("a query cannot be a value of another query; write it out");
-  return JSON.stringify(value);
+  if (typeof value !== "object" || value === null || value instanceof Uint8Array || ARRAYS.has(value)) return value;
+  return value instanceof Date ? value.toISOString() : JSON.stringify(value);
 }
 
 /** Connection lost, resources gone, shutting down, or the sign-in refused while a password changes. */

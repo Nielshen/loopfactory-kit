@@ -2,10 +2,11 @@
  * Runs the SQL files of `migrations/` in the order of their numbers, each
  * once. Forward only: a mistake is corrected by the next file.
  *
- * Everything pending runs in one transaction under a lock that ends with it:
- * two starts at once run it once, a failure leaves nothing behind, and the
- * pooler, which has no sessions, is no problem. So a file cannot hold what
- * Postgres refuses in a transaction (`CREATE INDEX CONCURRENTLY`).
+ * On the platform a job runs these files before each release, as the role that
+ * owns the app's schema; here they run at the start and in tests. Either way
+ * everything pending runs in one transaction. Here it holds a lock that ends
+ * with it, so two starts at once run it once. A file cannot hold what Postgres
+ * refuses in a transaction (`CREATE INDEX CONCURRENTLY`).
  *
  *   bun src/kit/migrate.ts    with the DATABASE_URL of a role that owns the schema
  */
@@ -14,8 +15,8 @@ import { ConfigError, connect, type Database, sqlState } from "./db.ts";
 
 export const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url).pathname;
 const FILE = /^(\d{4})_[a-z0-9_]+\.sql$/;
-/** A transaction of its own would break out of ours. */
-const TRANSACTION = /^\s*(begin|commit|rollback|start\s+transaction)(\s+(transaction|work))?\s*;/im;
+/** Better known here than at the release. */
+const REFUSED = /^\s*\\|\bcreate\s+extension\b|\bsecurity\s+definer\b/im;
 /** Long enough for a table of moderate size; a lock on a table in use gives up sooner. */
 const LIMIT_MS = 300_000;
 
@@ -49,7 +50,9 @@ export async function migrate(db: Database, options: { dir?: string; app?: strin
         const now = pending(files, await tx.sql<Applied>`select name, checksum from app_migrations where app = ${app}`);
         for (const { name, checksum, text } of now) {
           try {
-            await tx.script(text);
+            // Postgres itself refuses a COMMIT or END inside EXECUTE, so no file can leave our transaction.
+            await tx.sql`select set_config('app.migration', ${text}, true)`;
+            await tx.sql`do $$ begin execute current_setting('app.migration'); end $$`;
           } catch (error) {
             if (sqlState(error) === "42501") throw error;
             throw new Error(`migration ${name} failed, nothing was changed: ${reason(error)}`, { cause: error });
@@ -102,7 +105,7 @@ async function read(dir: string): Promise<Migration[]> {
       throw new ConfigError(`migrations/${name}: expected number ${String(index + 1).padStart(4, "0")}, as in 0001_create_items.sql, without gaps`);
     }
     const text = (await Bun.file(`${dir}/${name}`).text()).replaceAll("\r\n", "\n");
-    if (TRANSACTION.test(text)) throw new ConfigError(`migrations/${name}: no BEGIN or COMMIT, each start runs in one transaction`);
+    if (REFUSED.test(text)) throw new ConfigError(`migrations/${name}: the platform refuses psql commands, CREATE EXTENSION and SECURITY DEFINER`);
     files.push({ name, text, checksum: new Bun.CryptoHasher("sha256").update(text).digest("hex") });
   }
   return files;

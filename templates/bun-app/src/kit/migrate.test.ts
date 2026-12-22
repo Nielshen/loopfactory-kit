@@ -73,10 +73,26 @@ test("changed history is refused: an edited file, one put in between, a gap, a t
   await expect(run()).rejects.toThrow("0001_b.sql comes before 0002_c.sql");
   await write("0004_d.sql", "select 1;");
   await expect(run()).rejects.toThrow("expected number 0003");
-  await rm(join(dir, "0004_d.sql"));
-  await write("0003_d.sql", "create table d (id int);\ncommit;");
-  await expect(run()).rejects.toThrow("no BEGIN or COMMIT");
 });
+
+test.each(["commit;", "end;", "create table x1 (id int); commit; create table x2 (id int);", "/* */ rollback;", "abort; begin;", "do $$ begin commit; end $$;"])(
+  "a file cannot leave the transaction: %s",
+  async (text) => {
+    await write("0001_a.sql", "create table a (id int);");
+    await write("0002_b.sql", text);
+    await expect(run()).rejects.toThrow("0002_b.sql failed, nothing was changed");
+    const { rows } = await postgres.pglite.query("select to_regclass('a') as a, to_regclass('x1') as x, to_regclass('app_migrations') as m");
+    expect(rows).toEqual([{ a: null, x: null, m: null }]);
+  },
+);
+
+test.each(["create extension pgcrypto;", "create function f() returns int language sql SECURITY  DEFINER as 'select 1';", "\\connect other"])(
+  "what the platform refuses is refused here too: %s",
+  async (text) => {
+    await write("0001_a.sql", text);
+    await expect(run()).rejects.toThrow("0001_a.sql: the platform refuses");
+  },
+);
 
 test("an older version of the app starts on a newer schema", async () => {
   await write("0001_a.sql", "create table a (id int);");

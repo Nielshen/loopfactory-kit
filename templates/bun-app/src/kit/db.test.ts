@@ -33,6 +33,9 @@ describe("the environment", () => {
       password: "p@ss",
       database: "shop",
       prepare: false,
+      // Bun counts a running query as idle and cuts it.
+      idleTimeout: 0,
+      maxLifetime: 0,
     });
     expect(options(url, { PGSSLROOTCERT: "/postgres/ca/ca.crt" }).tls).toMatchObject({ rejectUnauthorized: true, ca: expect.anything() });
     for (const mode of ["disable", "prefer", "require", "verify-ca", "no-verify"]) {
@@ -79,6 +82,29 @@ describe("queries", () => {
     ).rejects.toBe(stop);
     expect(await db.sql`select * from t`).toEqual([]);
     expect(await db.transaction(({ sql }) => sql`insert into t values (1, 'x') returning id`)).toEqual([{ id: 1 }]);
+  });
+
+  test("a statement that failed fails its transaction, also when the error was caught or never awaited", async () => {
+    for (const careless of [true, false]) {
+      const saved = db.transaction(async ({ sql }) => {
+        await sql`insert into t values (20, 'x')`;
+        const again = sql`insert into t values (20, 'y')`;
+        if (careless) await again.catch(() => {});
+        return "saved";
+      });
+      expect(sqlState(await saved.catch((e: unknown) => e))).toBe("23505");
+      expect(await db.sql`select * from t where id = 20`).toEqual([]);
+    }
+  });
+
+  test("the server has a limit too, a little below the client's", async () => {
+    const [row] = await db.sql`select current_setting('statement_timeout') as statement`;
+    expect(row).toEqual({ statement: "9s" });
+  });
+
+  test("an object is JSON whatever its keys", async () => {
+    const odd = { serializedValues: "{x}", arrayType: "TEXT" };
+    expect(await db.sql`select ${odd}::jsonb as odd`).toEqual([{ odd }]);
   });
 
   test("a refused query keeps its SQLSTATE", async () => {
@@ -145,6 +171,66 @@ describe("a database that is gone", () => {
     await db.close();
     await postgres.close();
   }, 10_000);
+
+  test("a write over its limit is not made later", async () => {
+    const postgres = await startPostgres();
+    const db = connect({ DATABASE_URL: postgres.url }, { queryMs: 300 });
+    await db.sql`create table t (id int)`;
+    postgres.before = (request) => (request.includes("insert into t") ? Bun.sleep(600) : undefined);
+    const error = await db.sql`insert into t values (1)`.catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: "DatabaseUnavailable", outcomeUnknown: false });
+    await Bun.sleep(600);
+    expect((await postgres.pglite.query("select * from t")).rows).toEqual([]);
+    await db.close();
+    await postgres.close();
+  });
+
+  test("a connection lost while it commits is an unknown outcome", async () => {
+    const postgres = await startPostgres();
+    const db = connect({ DATABASE_URL: postgres.url });
+    await db.sql`create table t (id int)`;
+    for (const [at, outcomeUnknown] of [["insert into t", false], ["COMMIT", true]] as const) {
+      postgres.before = (request) => {
+        if (request.toUpperCase().includes(at.toUpperCase())) postgres.cut();
+      };
+      await expect(db.sql`insert into t values (1)`).rejects.toMatchObject({ name: "DatabaseUnavailable", outcomeUnknown });
+      postgres.before = undefined;
+      await db.ready(2_000);
+    }
+    await db.close();
+    await postgres.close();
+  });
+
+  test("stuck connections stay few", async () => {
+    const postgres = await startPostgres();
+    const db = connect({ DATABASE_URL: postgres.url }, { max: 2, queryMs: 300 });
+    await db.sql`select 1`;
+    postgres.before = (request) => (request.includes("stuck") ? Bun.sleep(6_000) : undefined);
+    for (let round = 0; round < 2; round += 1) {
+      await Promise.all([1, 2, 3].map(() => db.sql`select 'stuck'`.catch(() => {})));
+      await Bun.sleep(2_100);
+      expect(postgres.open).toBeLessThanOrEqual(4);
+    }
+    await db.close(100);
+    postgres.cut();
+  }, 15_000);
+
+  test("a pool that is replaced finishes the other queries on it", async () => {
+    const postgres = await startPostgres();
+    const slow = connect({ DATABASE_URL: postgres.url }, { max: 2, queryMs: 2_500 });
+    // The first one is stuck before it begins: in PGlite's one session it would hold up the other.
+    let begun = 0;
+    postgres.before = (request) => {
+      if (request.includes("BEGIN") && ++begun === 1) return Bun.sleep(8_000);
+      return request.includes("slow") ? Bun.sleep(2_200) : undefined;
+    };
+    const stuck = slow.sql`select 1`.catch((e: unknown) => e);
+    await Bun.sleep(2_400);
+    expect(await slow.sql`select 'slow' as a`).toEqual([{ a: "slow" }]);
+    expect(await stuck).toBeInstanceOf(DatabaseUnavailable);
+    await slow.close(100);
+    await postgres.close();
+  }, 15_000);
 
   test("close returns although the server never answers", async () => {
     const postgres = await startPostgres();

@@ -43,7 +43,7 @@ name = "pdf"
 runtime = "native"                       # wasm, native or bun
 ```
 
-For a pure static site (zero pods, object storage + CDN):
+For a static site (built files, no pods):
 
 ```toml
 schema = 1
@@ -54,24 +54,37 @@ public = ["site.example.com"]
 
 [static]
 dir = "dist"                             # safe relative directory (default "dist")
-spa = true                               # index.html fallback (default true)
+spa = false                              # index.html for unknown paths (default false)
 ```
 
 - **Unknown fields are refused** at every level, with a hint for a typo.
 - **`kind`:** `"service"` (default) for dynamic workloads, or `"static"` for
-  static files served from object storage + CDN. A `"static"` app refuses
-  dynamic-only capabilities (`postgres`, `blobstore`, NATS `keyvalue` /
+  built files the platform serves from object storage. A `"static"` app
+  refuses dynamic-only capabilities (`postgres`, `blobstore`, NATS `keyvalue` /
   `messaging` / `[[call]]`, `platform`, `network.outbound`, `[[service]]`,
   and `[scaling]`).
 - **`[static]`:** only allowed with `kind = "static"`. `dir` defaults to
   `"dist"` and must be a safe relative path (no leading `/`, no `..`, no
-  null bytes); `spa` defaults to `true`.
+  null bytes). `spa` defaults to `false`: an unknown path is a 404. With
+  `spa = true` it answers 200 with `index.html`, for client-side routes; on
+  a normal site that hides broken links from people and search engines.
+- **How the platform serves a static site:** Caddy reads the files from a
+  private bucket. Each release is an immutable directory
+  `<tenant>/<site>/<git-sha>/`, and a host table rendered from git names the
+  release each host serves. There is no CDN. Files below `/assets/` are sent
+  as `immutable`, so put only files with a content hash in their name there.
+  A missing file below `/assets/` is a 404, also with `spa = true`.
 - **`[scaling]`:** only allowed with `kind = "service"`. `idle_seconds` is
   bounded to `60..3600` and requires `scale_to_zero = true`; `min_replicas`
   is `0..10` (`0` only when `scale_to_zero = true`, `1..10` otherwise) and
   `max_replicas` is `1..10` with `min_replicas <= max_replicas`.
   `scale_to_zero = true` implies `min_replicas = 0` and refuses
   `min_replicas > 0`.
+- **Scale to zero** comes from the KEDA HTTP add-on, which holds a request
+  while the app starts. Only HTTP requests wake an app, NATS messages do
+  not. The app must answer `/healthz` and finish its open requests on
+  `SIGTERM`. Expect a wake-up to take 1 to 4 s. This is an estimate until it
+  is measured, not a promise.
 - **`outbound`:** `host` (port 443) or `host:port`, lower case, two
   labels or more. `*.example.org` matches one level below `example.org`;
   a bare `*`, `*.*.example.org`, `*.org` and IP addresses are refused.
@@ -141,7 +154,7 @@ const { podLabels, env, objects, warnings } = renderStandalone(parsed.manifest, 
 | `outbound` | nothing: each entry stays closed and becomes a warning |
 | `blobstore`, `[[service]]` | nothing, with a warning |
 | `platform` | nothing: each entry becomes a warning with code `platform-capability-not-available` |
-| `[scaling]` | nothing: warning with code `scaling-not-rendered` (plain Kubernetes has no built-in HTTP scale-to-zero activator) |
+| `[scaling]` | nothing: warning with code `scaling-not-rendered` (plain Kubernetes has no HTTP scale-to-zero; the KEDA HTTP add-on brings it) |
 | `kind = "static"` | no cluster objects (`objects: []`, `podLabels: {}`), `staticSite` metadata (`dir`, `spa`, `hosts`) and a `static-not-in-cluster` note |
 
 Connection strings only ever come from Secrets you reference; the result

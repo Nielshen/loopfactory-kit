@@ -23,7 +23,7 @@ export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const APP_KINDS: readonly AppKindV1[] = ["service", "static"];
 export const DEFAULT_APP_KIND: AppKindV1 = "service";
 export const DEFAULT_STATIC_DIR = "dist";
-export const DEFAULT_STATIC_SPA = true;
+export const DEFAULT_STATIC_SPA = false;
 export const MIN_IDLE_SECONDS = 60;
 export const MAX_IDLE_SECONDS = 3600;
 export const MIN_REPLICAS = 0;
@@ -194,7 +194,7 @@ class Validator {
       this.error(
         "incompatible",
         "scaling",
-        '[scaling] (including scale_to_zero) is not available for kind = "static" apps; static sites run on object storage + CDN with zero pods',
+        '[scaling] (including scale_to_zero) is not available for kind = "static" apps; a static site has no pods to scale',
       );
       return undefined;
     }

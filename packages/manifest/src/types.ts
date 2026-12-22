@@ -1,13 +1,16 @@
 /**
  * `service`: a dynamic workload (container/microVM) answering HTTP or NATS traffic.
- * `static`: a pure static site built to files and served from object storage + CDN (zero pods).
+ * `static`: a static site: built files the platform serves from object storage, without pods of its own.
  */
 export type AppKindV1 = "service" | "static";
 
 export interface StaticV1 {
   /** Build output directory relative to the app root; `"dist"` by default. */
   dir: string;
-  /** Serve `index.html` as fallback for client-side routes; `true` by default. */
+  /**
+   * Serve `index.html` with status 200 for unknown paths, for client-side
+   * routes; `false` by default. A missing file below `/assets/` stays a 404.
+   */
   spa?: boolean;
 }
 
@@ -31,7 +34,7 @@ export interface ScalingV1 {
 export interface AppManifestV1 {
   /** The schema version; this package reads 1. */
   schema: 1;
-  /** Workload kind: `"service"` (default) or `"static"` (zero pods, S3 + CDN). */
+  /** Workload kind: `"service"` (default) or `"static"` (built files, no pods). */
   kind?: AppKindV1;
   network?: NetworkV1;
   capabilities?: CapabilitiesV1;
@@ -233,9 +236,9 @@ export interface StandaloneWarning {
 export interface StandaloneStaticSite {
   /** Relative build output directory to upload or serve. */
   dir: string;
-  /** Whether unknown paths fall back to `index.html`. */
+  /** Whether unknown paths outside `/assets/` fall back to `index.html`. */
   spa: boolean;
-  /** Public host names to bind on the static host or CDN. */
+  /** Public host names to bind on the static host. */
   hosts: string[];
 }
 

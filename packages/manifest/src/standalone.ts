@@ -51,7 +51,7 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
         {
           code: "static-not-in-cluster",
           path: "kind",
-          message: `static app serves built files from ${dir}/ (SPA fallback: ${spa ? "on" : "off"})${hostNote} without pods or a dynamic backend image; upload ${dir}/ to object storage + CDN or serve it statically`,
+          message: `static app serves built files from ${dir}/ (SPA fallback: ${spa ? "on" : "off"})${hostNote} without pods or a dynamic backend image; serve ${dir}/ with a static file server`,
         },
       ],
     };
@@ -143,7 +143,7 @@ export function renderStandalone(manifest: AppManifestV1, ctx: StandaloneContext
     warnings.push({
       code: "scaling-not-rendered",
       path: "scaling",
-      message: "the standalone target renders no Deployment or HTTP scale-to-zero activator; configure replicas and autoscaling on your cluster",
+      message: "the standalone target renders no Deployment and no HTTP scale-to-zero (for example the KEDA HTTP add-on); configure replicas and autoscaling on your cluster",
     });
   }
 

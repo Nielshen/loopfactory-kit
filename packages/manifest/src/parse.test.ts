@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import schema from "../schema/app.v1.json";
 import {
   APP_KINDS,
+  DEFAULT_APP_KIND,
+  DEFAULT_STATIC_DIR,
+  DEFAULT_STATIC_SPA,
   KNOWN_FIELDS,
   MAX_IDLE_SECONDS,
   MAX_MANIFEST_BYTES,
@@ -284,6 +287,7 @@ describe("schema/app.v1.json agrees with the parser", () => {
     maximum?: number;
     maxItems?: number;
     pattern?: string;
+    default?: unknown;
   };
   const root = schema as unknown as Node;
   const props = (node: Node | undefined) => Object.keys(node?.properties ?? {});
@@ -331,6 +335,12 @@ describe("schema/app.v1.json agrees with the parser", () => {
     for (const entry of entries) {
       expect([entry, pattern.test(entry)]).toEqual([entry, "manifest" in parseAppManifest(outbound(entry))]);
     }
+  });
+
+  test("the same defaults", () => {
+    expect(p["kind"]!.default).toBe(DEFAULT_APP_KIND);
+    expect(p["static"]!.properties!["dir"]!.default).toBe(DEFAULT_STATIC_DIR);
+    expect(p["static"]!.properties!["spa"]!.default).toBe(DEFAULT_STATIC_SPA);
   });
 
   test("the same verdict on static.dir entries", () => {
@@ -432,9 +442,9 @@ max_replicas = 5
     });
   });
 
-  test("kind = static defaults static.dir to dist and static.spa to true", () => {
+  test("kind = static defaults static.dir to dist and static.spa to false", () => {
     expect(parseAppManifest('schema = 1\nkind = "static"\n')).toEqual({
-      manifest: { schema: 1, kind: "static", static: { dir: "dist", spa: true } },
+      manifest: { schema: 1, kind: "static", static: { dir: "dist", spa: false } },
       warnings: [],
     });
   });
@@ -450,14 +460,14 @@ public = ["docs.example.com"]
 
 [static]
 dir = "web/dist"
-spa = false
+spa = true
 `),
     ).toEqual({
       manifest: {
         schema: 1,
         kind: "static",
         network: { public: ["docs.example.com"] },
-        static: { dir: "web/dist", spa: false },
+        static: { dir: "web/dist", spa: true },
       },
       warnings: [],
     });
@@ -511,7 +521,7 @@ spa = false
 
   test.each(["dist", ".well-known/public", "a/b-c_1.0", "_site"])("static.dir accepts safe path %p", (dir) => {
     expect(parseAppManifest(`schema = 1\nkind = "static"\n[static]\ndir = ${JSON.stringify(dir)}\n`)).toEqual({
-      manifest: { schema: 1, kind: "static", static: { dir, spa: true } },
+      manifest: { schema: 1, kind: "static", static: { dir, spa: false } },
       warnings: [],
     });
   });
@@ -576,7 +586,7 @@ idle_seconds = 300
         schema: 1,
         kind: "static",
         capabilities: { postgres: false, keyvalue: false },
-        static: { dir: "dist", spa: true },
+        static: { dir: "dist", spa: false },
       },
       warnings: [],
     });

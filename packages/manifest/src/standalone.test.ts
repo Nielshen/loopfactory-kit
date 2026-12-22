@@ -262,11 +262,11 @@ spa = true
     expect(result.warnings[0]?.message).toContain("without pods");
   });
 
-  test("kind = static defaults dir to dist and spa to true when [static] is omitted", () => {
+  test("kind = static defaults dir to dist and spa to false when [static] is omitted", () => {
     const result = renderStandalone({ schema: 1, kind: "static" }, CTX);
     expect(result.objects).toEqual([]);
     expect(result.podLabels).toEqual({});
-    expect(result.staticSite).toEqual({ dir: "dist", spa: true, hosts: [] });
+    expect(result.staticSite).toEqual({ dir: "dist", spa: false, hosts: [] });
   });
 
   test("kind = service with [scaling] renders cluster objects and warns that scaling is not rendered", () => {

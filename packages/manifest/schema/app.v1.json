@@ -171,7 +171,7 @@
         "static"
       ],
       "default": "service",
-      "description": "Workload kind: service (default dynamic workload) or static (files on object storage + CDN, zero pods)."
+      "description": "Workload kind: service (default dynamic workload) or static (built files the platform serves from object storage, no pods)."
     },
     "static": {
       "type": "object",
@@ -188,8 +188,8 @@
         },
         "spa": {
           "type": "boolean",
-          "default": true,
-          "description": "Serve index.html as fallback for client-side routes."
+          "default": false,
+          "description": "Serve index.html with status 200 for unknown paths, for client-side routes. A missing file below /assets/ stays a 404."
         }
       }
     },
@@ -200,7 +200,7 @@
       "properties": {
         "scale_to_zero": {
           "type": "boolean",
-          "description": "Scale idle replicas to 0 and wake on incoming HTTP traffic (implies min_replicas = 0)."
+          "description": "Scale idle replicas to 0 and wake on incoming HTTP traffic (implies min_replicas = 0). The app needs /healthz and must finish open requests on SIGTERM."
         },
         "idle_seconds": {
           "type": "integer",

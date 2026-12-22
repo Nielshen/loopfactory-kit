@@ -18,9 +18,9 @@
 //!   unknown value to a fallback or drop what carries it
 //!   (`web/src/api/README.md` has the table). Removing or renaming a value
 //!   is `v2`.
-//! - `ts-rs` is native only: the derive sits behind
-//!   `cfg_attr(not(target_arch = "wasm32"))`, so the component never
-//!   compiles it.
+//! - `ts-rs` is for the tests only: the derive sits behind
+//!   `cfg_attr(feature = "ts")`, which only this crate's own tests switch
+//!   on, so the server never compiles it.
 
 #![forbid(unsafe_code)]
 #![expect(

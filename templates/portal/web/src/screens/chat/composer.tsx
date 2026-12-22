@@ -8,7 +8,7 @@ import { loadDraft, loadUnsent, saveDraft, saveUnsent, type Unsent } from '@/lib
 import { useSend } from '@/resources';
 import { t } from '@/text';
 
-/** A message on its way: shown at once, confirmed by the component or not sent. */
+/** A message on its way: shown at once, confirmed by the server or not sent. */
 export interface Outgoing extends Unsent {
   readonly state: 'sending' | 'sent' | 'failed';
   /** Why it was not sent, in the catalogue's words. */
@@ -27,7 +27,7 @@ export interface Outbox {
  * The channel's messages on their way (plan 3.1): one appears as "wird
  * gesendet" at once and stays as "nicht gesendet" with the reason when it
  * fails. Its `Idempotency-Key` is its id, the same on every retry, so a
- * send that reached the component without an answer is stored once. What
+ * send that reached the server without an answer is stored once. What
  * is not confirmed is kept in `sessionStorage`; after a reload it comes
  * back as not sent, to be sent again or dropped. `shown` are the ids the
  * channel shows: a confirmed message leaves the outbox once it is there.

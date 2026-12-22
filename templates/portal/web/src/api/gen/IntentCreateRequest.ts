@@ -7,7 +7,7 @@
  */
 export type IntentCreateRequest = { 
 /**
- * A kebab-case action, such as `promote`; the component passes it to
+ * A kebab-case action, such as `promote`; the server passes it to
  * the capability that owns it.
  */
 action: string, 

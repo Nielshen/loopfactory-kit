@@ -1,12 +1,13 @@
 //! HTTP: the request frame around the axum router.
 //!
-//! `crate::host` converts the WASI request into `axum::http` types and calls
+//! `crate::server` reads a request off the wire, body and all, and calls
 //! [`handle`]. The frame then, for every request:
 //!
 //! 1. makes the request id and a fresh style nonce, or answers 500 when
 //!    the host has no secure randomness (fail closed, never zeros);
-//! 2. refuses an oversized body (413) and a path that is malformed or
-//!    could step outside the files (400), before any routing;
+//! 2. refuses what the server could not serve ([`Unserved`]), an oversized
+//!    body (413) and a path that is malformed or could step outside the
+//!    files (400), before any routing;
 //! 3. parses the settings, or answers 500;
 //! 4. calls the router as a `tower_service::Service`, the raw path
 //!    unchanged; inside it, the CSRF middleware ([`csrf`]) runs before
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::MatchedPath;
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
-use axum::http::{HeaderName, HeaderValue, Method, Request, Response};
+use axum::http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use axum::response::IntoResponse;
 use portal_api::ErrorCode;
 
@@ -51,15 +52,48 @@ use crate::{Ambient, MAX_BODY_BYTES};
 /// The header with the build's id.
 pub const BUILD_HEADER: &str = "lf-build";
 
-/// Put on the request by `crate::host` when the body was longer than
+/// Put on the request by `crate::server` when the body was longer than
 /// [`MAX_BODY_BYTES`] and was not read: the frame answers 413.
 #[derive(Debug, Clone, Copy)]
 pub struct BodyTooLarge;
 
-/// Put on the request by `crate::host` when the host's request could not
-/// be expressed in `axum::http` types: the frame answers 400.
+/// Put on the request by `crate::server` when its body broke off or was not
+/// valid HTTP: the frame answers 400.
 #[derive(Debug, Clone, Copy)]
 pub struct Malformed;
+
+/// Put on the request by `crate::server` when it could not be served. The
+/// frame answers it without the router, so the answer has the envelope, the
+/// headers and the log line of every other one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unserved {
+    /// The body did not arrive in time: 408.
+    SlowBody,
+    /// As many requests as the server takes at once are running: 503.
+    Overloaded,
+    /// The handler did not answer in time and was stopped: 504.
+    Expired,
+    /// The handler panicked: 500.
+    Panicked,
+}
+
+impl Unserved {
+    /// The answer, with the log line's `cause`.
+    fn error(self) -> ApiError {
+        match self {
+            Self::SlowBody => ApiError::new(ErrorCode::Timeout, "timeout")
+                .with_status(StatusCode::REQUEST_TIMEOUT)
+                .with_cause("server.slow-body"),
+            Self::Overloaded => ApiError::new(ErrorCode::Unavailable, "unavailable")
+                .with_retry_after_ms(1000)
+                .with_cause("server.overloaded"),
+            Self::Expired => {
+                ApiError::new(ErrorCode::Timeout, "timeout").with_cause("server.expired")
+            }
+            Self::Panicked => ApiError::internal().with_cause("server.panicked"),
+        }
+    }
+}
 
 /// Handles one request. Never fails: every error becomes a response, and
 /// every response carries the frame's headers.
@@ -81,6 +115,8 @@ pub async fn handle<H: Host + Ambient>(
     let mut response = if nonce.is_none() {
         cause = Some("random");
         ApiError::internal().into_response()
+    } else if let Some(unserved) = request.extensions().get::<Unserved>() {
+        unserved.error().into_response()
     } else if body_too_large(&request) {
         ApiError::too_large().into_response()
     } else if request.extensions().get::<Malformed>().is_some()

@@ -335,7 +335,7 @@ fn outputs_omit_absent_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// Pass-through: what the component hands on from a capability unchanged
+// Pass-through: what the server hands on from a capability unchanged
 // must parse as the API type, in every scenario of the protocol package.
 
 /// `v1/` of the protocol package, found where `tests/platform.rs` finds it:

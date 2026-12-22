@@ -23,6 +23,6 @@ features: Array<string>,
  */
 permissions: Array<string>, poll: PollHints, 
 /**
- * The component's build, as in the `Lf-Build` header.
+ * The server's build, as in the `Lf-Build` header.
  */
 build: string, expiresAt: Timestamp, idleExpiresAt: Timestamp, };

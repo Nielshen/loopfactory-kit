@@ -8,7 +8,7 @@ use crate::ids::{Timestamp, UserId};
 /// Who is signed in, what the console may show them, and how often to
 /// poll.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub user: User,
@@ -21,7 +21,7 @@ pub struct Session {
     /// names them. For hiding only: the capability decides.
     pub permissions: Vec<String>,
     pub poll: PollHints,
-    /// The component's build, as in the `Lf-Build` header.
+    /// The server's build, as in the `Lf-Build` header.
     pub build: String,
     pub expires_at: Timestamp,
     pub idle_expires_at: Timestamp,
@@ -29,7 +29,7 @@ pub struct Session {
 
 /// The person signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct User {
     pub id: UserId,
@@ -40,7 +40,7 @@ pub struct User {
 
 /// The customer organisation of the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Organisation {
     pub id: String,
@@ -50,7 +50,7 @@ pub struct Organisation {
 /// The pulse's cadence by tab state. The server may raise them under load,
 /// and each pulse answer may raise them again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 #[expect(
     clippy::struct_field_names,

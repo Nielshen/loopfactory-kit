@@ -13,7 +13,7 @@
 
 ## The rule for values: a new enum value is additive in v1
 
-Within `/api/v1` the component may add a field, and a value to an enum.
+Within `/api/v1` the server may add a field, and a value to an enum.
 An open tab of the previous build must keep working, so every client maps
 an unknown value to a fallback or drops what carries it:
 
@@ -62,7 +62,7 @@ where the type has none; a count that is not a whole number from 0 to
   pulse's.
 - The read mark, settled in the protocol: a chat page read with `after`
   (or the newest page) always carries `nextCursor`, the sequence of the
-  newest message the component included (`MessagePage` in
+  newest message the server included (`MessagePage` in
   `crates/api/src/chat.rs`, held by `crates/api/tests/fixtures.rs`). So
   `PUT …/read` takes `readMark(page)`, never the last message shown, which
   may come before a dropped one (`pulse.test.ts`, "the protocol's
@@ -71,7 +71,7 @@ where the type has none; a count that is not a whole number from 0 to
   is reloading it, or the last reload failed (`error` says why). A reload
   after an invalidation is quiet: the state stays `ready`.
 - A write that got no answer (status 0) is rolled back and its resource
-  reloaded, since the component may have applied it.
+  reloaded, since the server may have applied it.
 - A loader's value becomes the cache's: structural sharing never changes
   it, but the loader must not either.
 

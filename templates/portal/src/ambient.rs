@@ -2,7 +2,7 @@
 //! secure randomness and the log sink.
 //!
 //! Time and randomness are inputs, so the request frame is tested with
-//! fixed values. `crate::host` implements [`Ambient`] on WASI; `fake`
+//! fixed values. `crate::host` implements [`Ambient`] on the operating system; `fake`
 //! implements it in memory, together with the kit's fake host, for tests
 //! only: it exists under `cfg(test)` and with the `test-support` feature,
 //! which the crate's own integration tests switch on.

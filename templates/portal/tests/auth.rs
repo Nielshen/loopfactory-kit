@@ -377,7 +377,7 @@ fn a_callback_with_a_provider_error_or_a_bad_query_is_refused() {
     }
 }
 
-/// `identity` is the authority on `returnTo`, but the component checks it
+/// `identity` is the authority on `returnTo`, but the server checks it
 /// again before it redirects.
 #[test]
 fn the_callback_checks_return_to_again() {
@@ -621,7 +621,7 @@ proptest! {
         let query = if encoded { percent_encode(&candidate) } else { candidate.clone() };
         let uri = format!("/auth/login?return_to={query}");
         let Ok(request) = Request::builder().method(Method::GET).uri(&uri).header("sec-fetch-site", "same-origin").body(Body::empty()) else {
-            // Not a URI at all: no request reaches the component.
+            // Not a URI at all: no request reaches the server.
             return Ok(());
         };
         let res = send_to(&host, request);

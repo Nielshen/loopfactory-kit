@@ -117,7 +117,7 @@ purpose = "accessibility checks in the tests"
 [[package]]
 name = "@playwright/test"
 use = "dev"
-purpose = "the browser journeys against the component under wash dev, in every component template"
+purpose = "the browser journeys against the running app, in every template with a Rust server"
 
 [[package]]
 name = "@axe-core/playwright"

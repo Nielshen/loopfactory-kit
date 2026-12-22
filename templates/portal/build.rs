@@ -1,9 +1,9 @@
-//! Embeds the built frontend (`web/dist`) into the component.
+//! Embeds the built frontend (`web/dist`) into the server.
 //!
-//! Standard library only, and it reads only `web/dist`. A component build
-//! (`wasm32`) without `web/dist` fails, so no component ships without its
-//! frontend; a native build (`cargo test`) embeds what `web/dist` holds, or
-//! nothing, and the route tests bring their own files.
+//! Standard library only, and it reads only `web/dist`. A release build
+//! without `web/dist` fails, so no server ships without its frontend; a
+//! debug build (`cargo test`, `bun run dev`) embeds what `web/dist` holds,
+//! or nothing, and the route tests bring their own files.
 //!
 //! Each file is embedded once. Where the frontend build left `<file>.gz`
 //! beside `<file>` (`web/scripts/compress.ts`), only the gzip is embedded,
@@ -24,12 +24,12 @@ use std::{env, fs};
 fn main() {
     let dist = Path::new("web/dist");
     println!("cargo::rerun-if-changed=web/dist");
-    let wasm = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
+    let release = env::var("PROFILE").as_deref() == Ok("release");
 
     let mut files = Vec::new();
     if dist.is_dir() {
         collect(dist, &mut files);
-    } else if wasm {
+    } else if release {
         println!("cargo::error=web/dist is missing: run `bun run --cwd web build` first");
         return;
     }

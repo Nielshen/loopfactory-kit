@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 /**
- * The component templates' Rust configs meet the harness's `rust-wasm`
+ * The Rust templates' configs meet the harness's `rust-wasm`
  * shape, so a copy the harness's `new-app` makes passes the harness's
  * `check`: `toolchain-config` compares `clippy.toml`, a member's
  * `clippy.toml` and `deny.toml` with the shape's, and `loosened` the
@@ -12,6 +12,11 @@ import { expect, test } from 'bun:test';
  * The kit pins no harness commit, so the shape's files are a vendored
  * copy: `fixtures/harness-rust-wasm/source.json` names the repository,
  * the commit and the path of each.
+ *
+ * The portal is a native server, for which the vendored commit has no
+ * shape. `forNativeServer` names what its `deny.toml` may hold in place of
+ * the shape's text; it goes when the fixtures move to a commit with the
+ * shape `rust-native`.
  */
 
 interface Source {
@@ -134,6 +139,32 @@ function drift(shaped: string, own: string, lists: Lists): string[] {
   return findings;
 }
 
+/** The shape's `deny.toml` as a native server needs it; each change is one place. */
+function forNativeServer(shaped: string): string {
+  const changes = [
+    // The image's target. A WebAssembly target would pull in no crate of a server.
+    ['"wasm32-wasip2"', '"x86_64-unknown-linux-musl"'],
+    // The server is hyper itself, and hyper-util brings hyper and http-body.
+    [/(crate = "hyper", wrappers = \[[^\]]*)\]/u, '$1, "hyper-util"]'],
+    [/(crate = "http-body", wrappers = \[[^\]]*)\]/u, '$1, "hyper-util"]'],
+  ] as const;
+  return changes.reduce((text, [from, to]) => {
+    const changed = text.replace(from, to);
+    if (changed === text) throw new Error(`the shape's deny.toml no longer has ${String(from)}`);
+    return changed;
+  }, shaped);
+}
+
+/** The shape's config for a template: the portal's `deny.toml` is a native server's. */
+async function shapeFor(template: Template, config: string, app: string): Promise<string> {
+  const shaped = await rendered(config, app);
+  return template === 'portal' && config === 'deny.toml' ? forNativeServer(shaped) : shaped;
+}
+
+/** Keys a template sets beyond the shape: scripts that come with ring and two others, by their build.rs's checksum. */
+const beyondTheShape = (template: Template, config: string): readonly string[] =>
+  template === 'portal' && config === 'deny.toml' ? ['bans.build.bypass is not in the shape'] : [];
+
 const LEVELS = ['allow', 'warn', 'deny', 'forbid'];
 
 /** Each lint of `[workspace.lints]` with its level and priority. */
@@ -197,9 +228,10 @@ for (const template of templates) {
     test(`the ${template} template's ${config} has every key and list entry of the harness shape`, async () => {
       const lists = listsOf(config);
       const own = await templateFile(template, config).text();
-      expect(drift(await rendered(config, template), own, lists)).toEqual([]);
+      const beyond = [...beyondTheShape(template, config)];
+      expect(drift(await shapeFor(template, config, template), own, lists)).toEqual(beyond);
       // Renamed, the copy still meets the shape rendered for its name.
-      expect(drift(await rendered(config, OTHER_APP), renamedTo(own, template, OTHER_APP), lists)).toEqual([]);
+      expect(drift(await shapeFor(template, config, OTHER_APP), renamedTo(own, template, OTHER_APP), lists)).toEqual(beyond);
     });
   }
 

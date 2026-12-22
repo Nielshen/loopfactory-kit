@@ -1,8 +1,7 @@
 //! The portal's settings: one typed struct, parsed at the top of every
 //! request before any work.
 //!
-//! There is no start hook and a fresh instance may serve each request, so
-//! parsing is cheap and total: every key read once, validated, its default
+//! Parsing is cheap and total: every key read once, validated, its default
 //! here. A malformed key fails the request with `internal`, and the log
 //! names the key, never its value. Nothing else reads config.
 //!
@@ -10,8 +9,8 @@
 //! |---|---|---|
 //! | `origin` | the console's public origin, `https://host[:port]`; `http://` only for `localhost` and `127.0.0.1`. The CSRF middleware compares `Origin` with it when a browser sends no Fetch Metadata; a default port is dropped, as browsers do | none: such a request is then refused |
 //!
-//! Config comes through the kit's `Config`; until the world imports
-//! `wasi:config`, the component's config is empty.
+//! Config comes through the kit's `Config`: the server's is its environment
+//! (`crate::env`), where the key `origin` is the variable `ORIGIN`.
 //!
 //! The build id is not config: the UI's build bakes in the same id, so it
 //! comes from `LF_BUILD` at compile time (see [`BUILD`]).

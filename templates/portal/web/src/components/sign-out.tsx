@@ -20,7 +20,7 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * Where the browser goes after the sign-out: the login provider's
- * end-session page when the component names one on https (http only on
+ * end-session page when the server names one on https (http only on
  * loopback), else the console's start, which then says "Nicht angemeldet".
  */
 export function afterSignOut(answer: LogoutAnswer, origin: string): string {

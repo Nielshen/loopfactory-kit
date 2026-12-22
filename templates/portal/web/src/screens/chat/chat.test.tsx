@@ -117,7 +117,7 @@ describe('Channel', () => {
     expect((screen.getByRole('textbox', { name: 'Nachricht an #lager' }) as HTMLInputElement).value).toBe('');
   });
 
-  test('a message that reached the component without an answer is not stored twice when sent again', async () => {
+  test('a message that reached the server without an answer is not stored twice when sent again', async () => {
     const user = userEvent.setup();
     const keys: string[] = [];
     // The reads that got their answer: a read sent is not yet a read shown.
@@ -159,7 +159,7 @@ describe('Channel', () => {
     await waitFor(() => expect(keys.length).toBe(tries + 1));
     expect(new Set(keys).size).toBe(1);
     await waitFor(() => expect(screen.queryByText(/^Nicht gesendet/) === null).toBe(true));
-    // The line is back: the channel read from the component shows it once.
+    // The line is back: the channel read from the server shows it once.
     lineDown = false;
     const before = answered.length;
     act(() => runtime.cache.invalidate('/api/v1/chat/channels/lager/messages'));
@@ -201,7 +201,7 @@ function heldSends() {
 }
 
 describe('Channel, sending', () => {
-  test('a message shows at once as being sent, and as sent when the component has it', async () => {
+  test('a message shows at once as being sent, and as sent when the server has it', async () => {
     const user = userEvent.setup();
     const held = heldSends();
     renderConsole('/chat/lager', { wrap: held.wrap });
@@ -410,7 +410,7 @@ describe('Channel, reading', () => {
 });
 
 /**
- * Kai writes in #lager, as the component would show it: once `write()` is
+ * Kai writes in #lager, as the server would show it: once `write()` is
  * called, the channel list, the pulse and the channel's messages have his
  * message.
  */

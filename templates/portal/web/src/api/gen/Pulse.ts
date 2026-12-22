@@ -16,7 +16,7 @@ export type Pulse = {
  */
 cursor: Cursor, 
 /**
- * The component's build; a change offers a reload.
+ * The server's build; a change offers a reload.
  */
 build: string, offen: OffenCounts, 
 /**

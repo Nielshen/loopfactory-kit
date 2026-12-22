@@ -57,7 +57,7 @@ describe('the fixture responder', () => {
     expect(after.ok && after.value.items).toEqual([]);
   });
 
-  test('Offen actions as the component takes them: a replayed key, a reused one, Rückgängig twice, and the pulse moves', async () => {
+  test('Offen actions as the server takes them: a replayed key, a reused one, Rückgängig twice, and the pulse moves', async () => {
     const client = demo();
     const id = 'mention-00000000000b2b03';
     const pulse = async () => {

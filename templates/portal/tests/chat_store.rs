@@ -812,18 +812,9 @@ fn app_toml_names_the_bucket_and_the_stream_of_the_code() {
     assert_eq!(app_toml_list("messaging", "streams"), [STREAM]);
 }
 
+/// The platform grants the stream's own name as the first token.
 #[test]
-fn the_dev_grant_covers_the_bucket_the_stream_and_its_subjects() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let wash = fs::read_to_string(root.join(".wash/config.yaml")).unwrap();
-    assert!(
-        wash.contains(&format!("bucket-allow: {BUCKET}\n")),
-        "{wash}"
-    );
-    assert!(
-        wash.contains(&format!("stream-allow: {STREAM}\n")),
-        "{wash}"
-    );
-    assert!(wash.contains(",chat.>\n"), "{wash}");
-    assert!(subject(ORG, SHOP).unwrap().starts_with("chat."));
+fn the_subjects_are_under_the_streams_name() {
+    let subject = subject(ORG, SHOP).unwrap();
+    assert!(subject.starts_with(&format!("{STREAM}.")), "{subject}");
 }

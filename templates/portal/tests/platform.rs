@@ -331,22 +331,6 @@ fn app_toml_matches_the_constants() {
     assert_eq!(app_toml_platform(), ours);
 }
 
-#[test]
-fn the_dev_grant_covers_exactly_the_capabilities() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let wash = fs::read_to_string(root.join(".wash/config.yaml")).unwrap();
-    let grant = CAPABILITIES
-        .iter()
-        .map(|c| format!("lf.cap.{}.{}.>", c.as_str(), wire::PROTOCOL))
-        .collect::<Vec<_>>()
-        .join(",");
-    // Then the chat's subjects, which `tests/chat_store.rs` checks.
-    assert!(
-        wash.contains(&format!("subject-allow: {grant},chat.>\n")),
-        "{wash}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // A bus that answers like the protocol package's fake capabilities
 
@@ -1101,7 +1085,7 @@ fn a_capability_error_maps_to_its_code_and_status_with_the_portals_message() {
 // Layering
 
 /// `src/platform/` names only the kit, serde and `std`: never `axum`, the
-/// API types, the host or another module of the component. A lexical
+/// API types, the host or another module of the server. A lexical
 /// check on the code without its comments, until the module is a crate
 /// and Cargo checks it.
 #[test]
@@ -1110,8 +1094,9 @@ fn the_platform_module_stays_within_its_layer() {
     let refused = [
         "axum",
         "portal_api",
-        "wit_bindgen",
-        "wasmcloud",
+        "async_nats",
+        "tokio",
+        "hyper",
         "tower_service",
         "crate::http",
         "crate::host",

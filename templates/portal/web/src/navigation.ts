@@ -1,6 +1,6 @@
 /**
  * What the top navigation and the gear "Verwaltung" hold. An entry shows
- * only when the session lists its feature: the component names the screens
+ * only when the session lists its feature: the server names the screens
  * that have a source, so a screen without one never appears, and its route
  * is not found. Modules and extensions are switched on here as well and
  * disappear when they are taken out. Nothing is labelled "module" in the
@@ -21,7 +21,7 @@ export interface NavEntry {
   readonly origin: 'core' | 'module' | 'extension';
   /** One line: the tooltip and the empty state's text. */
   readonly summary: string;
-  /** The session feature that switches it on; the component lists it only when it has a source. */
+  /** The session feature that switches it on; the server lists it only when it has a source. */
   readonly feature: string;
   /** For an extension: the app that brings it. */
   readonly app?: string;

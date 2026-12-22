@@ -339,7 +339,7 @@ describe('optimistic writes', () => {
     expect(cache.read(OFFEN).data).toBe(base);
   });
 
-  test('a write that got no answer rolls back and reloads: the component may have applied it', async () => {
+  test('a write that got no answer rolls back and reloads: the server may have applied it', async () => {
     const { cache, load, base, first } = await loaded();
     const lost = await cache.mutate(OFFEN, without(first), () => Promise.resolve(failed(0)));
     expect(lost.ok).toBe(false);
@@ -464,7 +464,7 @@ describe('clearing', () => {
     expect(cache.read(PROJECTS).data).toBeUndefined();
   });
 
-  test('on logout, whatever the component answers', async () => {
+  test('on logout, whatever the server answers', async () => {
     for (const answer of [json(200, {}), json(503, {})]) {
       const client = createClient({ fetch: fakeFetch(answer).fetch, random: () => 0 });
       const cache = createCache();

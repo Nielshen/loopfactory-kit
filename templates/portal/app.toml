@@ -1,6 +1,7 @@
 # What the app asks the platform for; everything else is denied.
 # Checked by `bunx lf-manifest check` (@loopfactory/manifest).
 schema = 1
+kind = "service"
 
 [network]
 public = ["portal.example.com"]

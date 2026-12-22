@@ -128,7 +128,7 @@ describe('Roles, from the session', () => {
     expect(screen.queryAllByRole('button', { name: /^Antworten/ })).toHaveLength(0);
   });
 
-  test('a customer gets no platform: the component leaves it out of the projects', async () => {
+  test('a customer gets no platform: the server leaves it out of the projects', async () => {
     renderConsole('/projekte', as('jonas'));
     await signedIn('Jonas Falk');
     await screen.findByRole('heading', { name: 'Apps · 3' });

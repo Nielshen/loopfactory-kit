@@ -16,7 +16,7 @@ use crate::validate::{self, MAX_LIMIT, TEXT_MAX};
 
 /// What a channel is about. There is no direct-message channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ChannelKind {
     /// One per project.
@@ -27,7 +27,7 @@ pub enum ChannelKind {
 
 /// The channels the user can read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelList {
     pub items: Vec<Channel>,
@@ -35,7 +35,7 @@ pub struct ChannelList {
 
 /// A channel with its last sequence and my read cursor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Channel {
     pub id: ChannelId,
@@ -57,7 +57,7 @@ pub struct Channel {
 /// The query of `GET …/messages`: `after` for new messages, `before` for
 /// history, never both; neither gives the newest page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessagesQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,14 +82,14 @@ fn not_both(after: bool) -> impl FnOnce(&Option<Seq>, &()) -> garde::Result {
 
 /// A page of messages, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePage {
     pub items: Vec<Message>,
     /// The sequence to pass on to go on in the same direction.
     ///
     /// A page read with `after`, or the newest page, always carries it: the
-    /// sequence of the newest message the component included, or the
+    /// sequence of the newest message the server included, or the
     /// `after` it was given when there is nothing new. A client that drops
     /// a message of a later build still moves its cursor and its read mark
     /// past it. A page read with `before` (history) carries the sequence to
@@ -100,7 +100,7 @@ pub struct MessagePage {
 
 /// One message in a channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: MessageId,
@@ -118,7 +118,7 @@ pub struct Message {
 
 /// What a message says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
@@ -156,7 +156,7 @@ pub enum MessageBody {
 /// The body of `POST …/messages`. The message id is the
 /// `Idempotency-Key` header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendMessageRequest {
     /// 1 to 4000 characters, not blank.
@@ -176,7 +176,7 @@ pub struct SendMessageRequest {
 /// The body of `PUT …/read`: the last sequence I read. The later
 /// sequence wins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadCursorRequest {
     #[garde(custom(validate::seq))]
@@ -185,7 +185,7 @@ pub struct ReadCursorRequest {
 
 /// My read cursor after the write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ReadCursor {
     pub channel: ChannelId,
@@ -194,7 +194,7 @@ pub struct ReadCursor {
 
 /// The query of `GET /api/v1/chat/export`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Validate)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatExportQuery {
     /// The cursor of the previous page's `next` line; none on the first.
@@ -208,18 +208,15 @@ pub struct ChatExportQuery {
 /// `next` with the cursor of the following page, or `end` after the last.
 /// A page without its `next` or `end` line was cut off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
     rename_all_fields = "camelCase"
 )]
-#[cfg_attr(
-    not(target_arch = "wasm32"),
-    expect(
-        clippy::large_enum_variant,
-        reason = "a line is built, written and dropped one at a time; a box would only add an allocation"
-    )
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a line is built, written and dropped one at a time; a box would only add an allocation"
 )]
 pub enum ChatExportLine {
     /// A message as it was sent: a thread's position and reply count are

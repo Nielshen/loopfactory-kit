@@ -7,7 +7,7 @@ import { decode, errorEnvelope } from '@/api/guards';
 import { retryAfterMs } from '@/common/retry';
 
 /**
- * The component's closed list, and the client's own three: no answer at
+ * The server's closed list, and the client's own three: no answer at
  * all (`network`), an answer that is not the route's type (`malformed`),
  * and a request its caller aborted (`aborted`). The client's own time-out
  * reports `timeout`.
@@ -18,7 +18,7 @@ export interface ApiError {
   readonly code: ApiErrorCode;
   /** For logs and support, never shown: the server's message or the client's own. */
   readonly message: string;
-  /** The `Lf-Request-Id` to copy, when the component answered. */
+  /** The `Lf-Request-Id` to copy, when the server answered. */
   readonly requestId: string | null;
   /** For `invalid`: a message per field path. */
   readonly fields: Readonly<Record<string, string>>;

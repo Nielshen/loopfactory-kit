@@ -3,7 +3,7 @@
 //!
 //! The browser holds one long cookie, the session handle, and for the
 //! minutes of a sign-in a second one, the login id. Neither is a token:
-//! both are opaque ids that only `identity` can resolve. The component
+//! both are opaque ids that only `identity` can resolve. The server
 //! carries the handle from the cookie to the `Lf-Session` header of a
 //! capability call and never anywhere else: not into a log line, a URL, a
 //! response body or a `Debug` output.

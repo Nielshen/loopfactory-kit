@@ -39,13 +39,13 @@ describe('The route table', () => {
     expect(pathOf({ name: 'channel', channel: 'a/b' })).toBe('/chat/a%2Fb');
   });
 
-  test('a last id with a dot ends in /, so the component serves the page, not a 404', () => {
+  test('a last id with a dot ends in /, so the server serves the page, not a 404', () => {
     expect(pathOf({ name: 'project', project: 'shop.de', tab: 'ueberblick' })).toBe('/projekte/shop.de/');
     expect(pathOf({ name: 'project', project: 'shop.de', tab: 'monitoring' })).toBe('/projekte/shop.de/monitoring');
     expect(pathOf({ name: 'channel', channel: 'c', message: 'm.2' })).toBe('/chat/c/m.2/');
     expect(to('projekte/shop.de')).toBe('/projekte/shop.de/');
     expect(isConsolePath('/projekte/shop.de/')).toBe(true);
-    // The component's own rule: any dot in the last segment is a file.
+    // The server's own rule: any dot in the last segment is a file.
     expect(isConsolePath('/projekte/shop.de')).toBe(false);
   });
 
@@ -88,7 +88,7 @@ describe('return_to', () => {
 });
 
 describe('Navigation in the page', () => {
-  test('console paths stay in the page; the component serves the rest', () => {
+  test('console paths stay in the page; the server serves the rest', () => {
     expect(['/chat', '/projekte/shop', '/', '/verwaltung/team'].every(isConsolePath)).toBe(true);
     expect(['/auth/login', '/api/v1/session', '/theme.js', '/assets/index.css', '/auth'].some(isConsolePath)).toBe(false);
   });

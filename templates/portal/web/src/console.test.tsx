@@ -24,7 +24,7 @@ function behindLogin() {
   return { wrap, signIn: () => (signedIn = true) };
 }
 
-/** What the component does with `/auth/login?return_to=`: after the callback, the browser loads that path. */
+/** What the server does with `/auth/login?return_to=`: after the callback, the browser loads that path. */
 function returnToOf(link: HTMLElement): string {
   const url = new URL(link.getAttribute('href') ?? '', window.location.origin);
   expect(url.pathname).toBe('/auth/login');
@@ -78,7 +78,7 @@ describe('A deep link through the login', () => {
     expect(returnToOf(within(dialog).getByRole('link', { name: 'Neu anmelden' }))).toBe('/projekte/lager');
   });
 
-  test('a return_to the component would refuse is never offered', async () => {
+  test('a return_to the server would refuse is never offered', async () => {
     const login = behindLogin();
     // A path with two leading slashes would be another host as a return_to.
     renderConsole(`${window.location.origin}//evil.test/x`, { wrap: login.wrap });

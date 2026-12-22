@@ -6,7 +6,7 @@
  *
  * Written by hand until the Rust route table emits `api/gen/routes.ts`
  * (task K22). Until then `routes.test.ts` holds it to `routes.snapshot.json`:
- * every route the component serves there is here with the same method and
+ * every route the server serves there is here with the same method and
  * path, and every other route here is named as pending. The keys are the
  * names of the BFF fixtures (`fixtures/api/v1/default/<key>.json`).
  */
@@ -14,7 +14,7 @@ import type * as A from '@/api/gen';
 import * as G from '@/api/guards';
 import type { Decoder } from '@/api/guards';
 
-/** What crosses the wire for one route. `keyed`: a write the component deduplicates by `Idempotency-Key`. */
+/** What crosses the wire for one route. `keyed`: a write the server deduplicates by `Idempotency-Key`. */
 interface Io<Method extends string, Path extends string, Answer, Query = never, Body = never, Key = false> {
   method: Method;
   path: Path;
@@ -108,7 +108,7 @@ export type RequestOptions<K extends RouteKey> = {
   signal?: AbortSignal;
   /**
    * The last answer and its `ETag`: sent as `If-None-Match`, and the answer
-   * again on `304`. The component's tag names the build and the user, not
+   * again on `304`. The server's tag names the build and the user, not
    * the path: a cache must key it by the full URL (path, parameters and
    * query), and drop it on `session-expired` and on logout.
    */

@@ -12,7 +12,7 @@
 //! appear raw: the tag stays one valid `entity-tag`, splits back into its
 //! parts, and survives the comma-separated list of `If-None-Match`.
 //!
-//! - **The build** is in the tag because the component composes the
+//! - **The build** is in the tag because the server composes the
 //!   answer: a new build may answer the same revisions differently, so it
 //!   must not confirm an old build's body.
 //! - **The user** is in the tag because the browser's cache outlives a
@@ -39,7 +39,7 @@ use crate::settings::BUILD;
 /// for this user only and revalidates it every time.
 pub const CACHE_REVALIDATE_PRIVATE: &str = "private, no-cache";
 
-/// The longest `If-None-Match` the component reads; a longer one is
+/// The longest `If-None-Match` the server reads; a longer one is
 /// ignored, so a client cannot make it decode much.
 const IF_NONE_MATCH_MAX: usize = 4096;
 

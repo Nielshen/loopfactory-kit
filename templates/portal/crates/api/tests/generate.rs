@@ -74,7 +74,7 @@ macro_rules! export_all {
 /// tree then skip, since the write runs beside them.
 #[expect(
     clippy::disallowed_methods,
-    reason = "a native test, not the component: API_GEN is the switch that regenerates the committed tree"
+    reason = "a test, not the server: API_GEN is the switch that regenerates the committed tree"
 )]
 fn writing() -> bool {
     std::env::var("API_GEN").as_deref() == Ok("write")

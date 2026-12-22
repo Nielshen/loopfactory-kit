@@ -1,10 +1,11 @@
 # bun-app
 
-A CRUD app in **TypeScript on Bun** with Postgres and no runtime dependency,
-as an OCI image for a Kata microVM that sleeps when nobody asks. Adding a
-feature: [AGENTS.md](AGENTS.md).
+A CRUD app in **TypeScript on Bun** with Postgres and one runtime package (the
+client `postgres`), as an OCI image for a Kata microVM that sleeps when nobody
+asks. Adding a feature: [AGENTS.md](AGENTS.md).
 
 ```sh
+bun install        # commit the bun.lock it writes: the image installs from it
 bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
 bun test           # every test, each file with its own database
 bun run typecheck

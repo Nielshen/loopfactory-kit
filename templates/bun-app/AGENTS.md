@@ -27,9 +27,9 @@ One more endpoint on a resource is steps 2 and 4 only.
 ## Rules
 
 - **SQL** only as ``sql<Row>`... ${value}` ``. A value is always a parameter,
-  never a piece of SQL. Dates and JSON (`${object}::jsonb`) go in as they are, a
-  JSON string as `${JSON.stringify(text)}::jsonb`, a list as
-  `= any(${sql.array(ids, "UUID")})`. Cast a value that can be null.
+  never a piece of SQL. Dates and JSON (`${value}::jsonb`, without
+  `JSON.stringify`) go in as they are, a list as `= any(${ids}::uuid[])`. Cast a
+  value that can be null.
   `bigint` and `numeric` come back as strings: write `count(*)::int`.
 - **No session state:** the pooler changes connections between transactions. No
   `SET`, no `LISTEN`, no session lock.

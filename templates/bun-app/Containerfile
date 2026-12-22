@@ -1,4 +1,10 @@
 # Minimal native Bun OCI image for Kata microVMs and Kubernetes (non-root, read-only rootfs compatible).
+# The one runtime package, as bun.lock pins it; no install script runs.
+FROM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61 AS packages
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --production --frozen-lockfile --ignore-scripts
+
 FROM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61
 
 WORKDIR /app
@@ -7,6 +13,7 @@ WORKDIR /app
 # No --chmod on a directory: it would take away the right to enter it.
 # .dockerignore keeps the tests and the development database out.
 COPY --chown=0:0 --chmod=0444 package.json app.toml ./
+COPY --from=packages --chown=0:0 /app/node_modules ./node_modules
 COPY --chown=0:0 migrations ./migrations
 COPY --chown=0:0 src ./src
 

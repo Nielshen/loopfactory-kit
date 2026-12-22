@@ -237,6 +237,12 @@ Shipped to the browser:
 | `class-variance-authority`, `clsx`, `tailwind-merge` | class names for the shadcn/ui components |
 | `@uppy/core`, `@uppy/aws-s3` | resumable uploads to an S3-compatible store |
 
+Runs in a Bun server:
+
+| Package | Purpose |
+|---|---|
+| `postgres` | the Postgres client; see [the amendment](#amendment-2026-12-22-postgres) |
+
 Build and test only:
 
 | Package | Purpose |
@@ -290,3 +296,19 @@ server. `packages/files` tests with it already. Added for `templates/bun-app`:
 - `@electric-sql/pglite` `0.6.3`: a `dev` package, no dependencies of its own.
   `.dockerignore` keeps the two files that import it out of the image, and
   `scripts/templates.test.ts` checks that the server does not reach it.
+
+### Amendment 2026-12-22: postgres
+
+`templates/bun-app` first used Bun's own client, `Bun.SQL`. Measured with Bun
+1.4.2, it reports a transaction as saved after a statement in it failed, sends
+no cancel request, does not close a connection whose server is silent, and with
+`idleTimeout` or `maxLifetime` cuts a query that is still running. The template
+can work around each, with about 50 more lines of code. The package needs none
+of these workarounds:
+
+- `postgres` `4.3.0`: a `runtime` package, no dependencies of its own, no
+  install script, plain JavaScript, licence Unlicense. Only `src/kit/db.ts`
+  imports it.
+
+It is the first npm package in this server, so the image now installs packages,
+from the app's `bun.lock`.

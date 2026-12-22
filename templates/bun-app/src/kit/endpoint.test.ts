@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import postgres from "postgres";
 import { createClient } from "./client.ts";
 import { DatabaseUnavailable } from "./db.ts";
 import { createHandler, endpoints, HttpError } from "./endpoint.ts";
@@ -11,7 +12,7 @@ const fail = (error: () => unknown) =>
     throw error();
   });
 const postgresError = (state: string) =>
-  new Bun.SQL.PostgresError("duplicate key", { code: "ERR_POSTGRES_SERVER_ERROR", errno: state, detail: "Key (email)=(a@example.com) already exists." });
+  new postgres.PostgresError({ message: "duplicate key", code: state, detail: "Key (email)=(a@example.com) already exists." });
 
 const routes = {
   "GET /things/:id": endpoint(
@@ -195,7 +196,8 @@ test("nothing of the server is in the browser's bundle", async () => {
     target: "browser",
     files: {
       "./page.ts": `import type { Api } from "${import.meta.dir}/../routes.ts";
-        import { createClient } from "${import.meta.dir}/client.ts";
+        import postgres from "postgres";
+import { createClient } from "${import.meta.dir}/client.ts";
         createClient<Api>()("GET /api/items").then(console.log);`,
     },
   });

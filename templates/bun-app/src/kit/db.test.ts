@@ -25,23 +25,21 @@ describe("the environment", () => {
 
   test("another host is always verified; a weaker mode is refused", () => {
     const url = "postgres://web:p%40ss@pooler.example:5433/shop";
-    expect(options(url).tls).toEqual({ rejectUnauthorized: true });
+    expect(options(url).ssl).toEqual({ rejectUnauthorized: true });
     expect(options(`${url}?sslmode=verify-full`)).toMatchObject({
-      hostname: "pooler.example",
+      host: "pooler.example",
       port: 5433,
-      username: "web",
+      user: "web",
       password: "p@ss",
       database: "shop",
       prepare: false,
-      // Bun counts a running query as idle and cuts it.
-      idleTimeout: 0,
-      maxLifetime: 0,
     });
-    expect(options(url, { PGSSLROOTCERT: "/postgres/ca/ca.crt" }).tls).toMatchObject({ rejectUnauthorized: true, ca: expect.anything() });
+    expect(options(url, { PGSSLROOTCERT: import.meta.path }).ssl).toMatchObject({ rejectUnauthorized: true, ca: expect.stringContaining("import") });
+    expect(() => options(url, { PGSSLROOTCERT: "/none/ca.crt" })).toThrow("/none/ca.crt");
     for (const mode of ["disable", "prefer", "require", "verify-ca", "no-verify"]) {
       expect(() => options(`${url}?sslmode=${mode}`)).toThrow("sslmode=verify-full");
     }
-    expect(options("postgres://app@localhost/app").tls).toBe("disable");
+    expect(options("postgres://app@localhost/app").ssl).toBe(false);
   });
 });
 
@@ -62,7 +60,7 @@ describe("queries", () => {
     const at = new Date("2026-01-31T12:00:00.123Z");
     const [row] = await db.sql`select ${at}::timestamptz as at, ${{ a: [1, "x"] }}::jsonb as object, ${[1, { b: 2 }]}::jsonb as list,
       ${null}::text as nothing, ${undefined}::text as missing, ${true}::boolean as yes, ${"it's"}::text as text, ${1.5}::float8 as number,
-      'b' = any(${db.sql.array(["a", 'b"c', "b"], "TEXT")}) as found`;
+      'b' = any(${["a", 'b"c', "b"]}::text[]) as found`;
     expect(row).toEqual({ at, object: { a: [1, "x"] }, list: [1, { b: 2 }], nothing: null, missing: null, yes: true, text: "it's", number: 1.5, found: true });
   });
 
@@ -92,7 +90,9 @@ describe("queries", () => {
         if (careless) await again.catch(() => {});
         return "saved";
       });
-      expect(sqlState(await saved.catch((e: unknown) => e))).toBe("23505");
+      const error = await saved.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      if (careless) expect(sqlState(error)).toBe("23505");
       expect(await db.sql`select * from t where id = 20`).toEqual([]);
     }
   });
@@ -155,15 +155,15 @@ describe("a database that is gone", () => {
     const db = connect({ DATABASE_URL: postgres.url }, { max: 1, queryMs: 200 });
     await db.sql`create table t (id int)`;
     postgres.silent = true;
-    await expect(db.sql`select 1`).rejects.toThrow("within 200 ms");
-    // The one connection is stuck, so this waits for it, also only 200 ms.
+    await expect(db.sql`select 1`).rejects.toThrow("within query_timeout (0.2 seconds)");
+    // The silent connection was closed, and a new one gets no answer either.
     let ran = false;
     await expect(
       db.transaction(async ({ sql }) => {
         ran = true;
         await sql`insert into t values (1)`;
       }),
-    ).rejects.toThrow("within 200 ms");
+    ).rejects.toThrow(DatabaseUnavailable);
     postgres.silent = false;
     await Bun.sleep(2_200);
     expect(await db.sql`select * from t`).toEqual([]);
@@ -176,10 +176,11 @@ describe("a database that is gone", () => {
     const postgres = await startPostgres();
     const db = connect({ DATABASE_URL: postgres.url }, { queryMs: 300 });
     await db.sql`create table t (id int)`;
-    postgres.before = (request) => (request.includes("insert into t") ? Bun.sleep(600) : undefined);
+    // Longer than the limit and `cancel_timeout`; before that the true result would still be told.
+    postgres.before = (request) => (request.includes("insert into t") ? Bun.sleep(3_000) : undefined);
     const error = await db.sql`insert into t values (1)`.catch((e: unknown) => e);
     expect(error).toMatchObject({ name: "DatabaseUnavailable", outcomeUnknown: false });
-    await Bun.sleep(600);
+    await Bun.sleep(1_000);
     expect((await postgres.pglite.query("select * from t")).rows).toEqual([]);
     await db.close();
     await postgres.close();
@@ -215,13 +216,13 @@ describe("a database that is gone", () => {
     postgres.cut();
   }, 15_000);
 
-  test("a pool that is replaced finishes the other queries on it", async () => {
+  test("a stuck query does not end the others", async () => {
     const postgres = await startPostgres();
     const slow = connect({ DATABASE_URL: postgres.url }, { max: 2, queryMs: 2_500 });
-    // The first one is stuck before it begins: in PGlite's one session it would hold up the other.
+    // Stuck before it begins: in PGlite's one session it would hold up the other.
     let begun = 0;
     postgres.before = (request) => {
-      if (request.includes("BEGIN") && ++begun === 1) return Bun.sleep(8_000);
+      if (request.includes("begin") && ++begun === 1) return Bun.sleep(8_000);
       return request.includes("slow") ? Bun.sleep(2_200) : undefined;
     };
     const stuck = slow.sql`select 1`.catch((e: unknown) => e);
@@ -282,7 +283,7 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
   });
   test("another CA, another name and a missing file are refused", async () => {
     await expect(query("localhost", "other.crt")).rejects.toThrow("certificate");
-    await expect(query("127.0.0.1", "ca.crt")).rejects.toThrow("not for this host");
+    await expect(query("127.0.0.1", "ca.crt")).rejects.toThrow("does not match");
     await expect(query("localhost", "none.crt")).rejects.toThrow("none.crt");
   });
   test("a server without TLS is refused", async () => {

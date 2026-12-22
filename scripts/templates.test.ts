@@ -179,7 +179,7 @@ test("the protocol package's browser entry does not reach the fake", async () =>
   }
 });
 
-test('the bun-app template is a zero-dependency Bun service with Postgres, scale-to-zero and a hardened Containerfile', async () => {
+test('the bun-app template is a Bun service with Postgres as its one package, scale-to-zero and a hardened Containerfile', async () => {
   const { manifest: app } = await manifest('bun-app');
   expect(app.kind).toBe('service');
   expect(app.scaling).toEqual({ scale_to_zero: true, idle_seconds: 300, min_replicas: 0 });
@@ -189,7 +189,7 @@ test('the bun-app template is a zero-dependency Bun service with Postgres, scale
     dependencies?: Record<string, string>;
     scripts?: Record<string, string>;
   };
-  expect(pkg.dependencies ?? {}).toEqual({});
+  expect(pkg.dependencies ?? {}).toEqual({ postgres: '4.3.0' });
   expect(pkg.scripts?.['start']).toBe('bun src/server.ts');
   expect(pkg.scripts?.['test']).toBe('bun test');
 
@@ -198,7 +198,9 @@ test('the bun-app template is a zero-dependency Bun service with Postgres, scale
   expect(containerfile).not.toContain(':latest');
   const copies = containerfile.split('\n').filter((line) => line.startsWith('COPY '));
   expect(copies).toEqual([
+    'COPY package.json bun.lock ./',
     'COPY --chown=0:0 --chmod=0444 package.json app.toml ./',
+    'COPY --from=packages --chown=0:0 /app/node_modules ./node_modules',
     'COPY --chown=0:0 migrations ./migrations',
     'COPY --chown=0:0 src ./src',
   ]);
@@ -212,13 +214,13 @@ test('the bun-app template is a zero-dependency Bun service with Postgres, scale
   for (const entry of ['.git', '.env*', 'node_modules', ...tests]) expect(dockerignore).toContain(entry);
   expect(dockerignore).not.toContain('app.toml');
 
-  // Everything the server reaches is in the image and comes from Bun itself.
+  // Everything the server reaches is in the image: Bun, the one package and the app.
   const root = new URL('../templates/bun-app/', import.meta.url).pathname;
   const built = await Bun.build({ entrypoints: [`${root}src/server.ts`], target: 'bun', metafile: true });
   const inputs = Object.entries(built.metafile?.inputs ?? {});
   expect(inputs.length).toBeGreaterThan(5);
   for (const [path] of inputs) {
-    expect(path).not.toContain('node_modules');
+    if (path.includes('node_modules')) expect(path).toContain('/postgres@4.3.0/');
     expect(path).not.toMatch(/testing\.ts$|test-app\.ts$|dev\.ts$/);
   }
 });

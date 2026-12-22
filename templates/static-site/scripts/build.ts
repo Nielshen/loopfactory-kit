@@ -1,5 +1,6 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { checkPage, foreignInCss } from "./rules.ts";
 
 const DEFAULT_DIR = "dist";
 /** The platform serves everything below this path as immutable. */
@@ -96,39 +97,6 @@ async function bundle(srcDir: string, pages: string[]): Promise<Map<string, Blob
   return new Map(built.outputs.map((file) => [posix.normalize(file.path.split(sep).join("/")), file]));
 }
 
-/** The addresses in a `srcset`: each up to a space or the comma that ends it. */
-function srcsetUrls(value: string): string[] {
-  return [...value.matchAll(/([^\s,](?:\S*[^\s,])?)(?:\s+[\d.]+[wxh])*\s*(?:,|$)/g)].map((match) => match[1]!);
-}
-
-/**
- * Removes the empty script Bun adds to a page without one, and lists the files
- * the page loads that are not in the output. Those would be a 404 on the site.
- */
-function finishPage(page: string, html: string, files: Map<string, Blob>): { html: string; missing: string[] } {
-  const origin = "http://site.invalid";
-  const missing: string[] = [];
-  const rewriter = new HTMLRewriter().on("*", {
-    element(element) {
-      const single = element.tagName === "link" ? ["href"] : ["src", "poster"];
-      const values = [
-        ...single.map((name) => element.getAttribute(name)),
-        ...["srcset", "imagesrcset"].flatMap((name) => srcsetUrls(element.getAttribute(name) ?? "")),
-      ];
-      for (const value of values) {
-        if (value === null) continue;
-        const url = new URL(value, `${origin}/${page}`);
-        if (url.origin !== origin) continue;
-        const path = decodeURIComponent(url.pathname).slice(1);
-        const file = files.get(path === "" || path.endsWith("/") ? `${path}index.html` : path);
-        if (file === undefined) missing.push(`${page}: ${value}`);
-        else if (element.tagName === "script" && file.size === 0) element.remove();
-      }
-    },
-  });
-  return { html: rewriter.transform(html), missing };
-}
-
 /** Builds `src/` and `static/` into the directory `app.toml` names. */
 export async function buildStaticSite(root: string): Promise<BuildResult> {
   const rootDir = resolve(root);
@@ -159,12 +127,18 @@ export async function buildStaticSite(root: string): Promise<BuildResult> {
   }
 
   const missing: string[] = [];
+  const problems: string[] = [];
+  for (const [path, file] of output) {
+    if (path.endsWith(".css")) problems.push(...foreignInCss(await file.text()).map((problem) => `${path}: ${problem}`));
+  }
   for (const page of pages) {
-    const finished = finishPage(page, await output.get(page)!.text(), output);
-    missing.push(...finished.missing);
-    output.set(page, new Blob([finished.html]));
+    const checked = checkPage(page, await output.get(page)!.text(), output);
+    missing.push(...checked.missing);
+    problems.push(...checked.problems);
+    output.set(page, new Blob([checked.html]));
   }
   if (missing.length > 0) throw new Error(`static-site build failed: a page loads files that are not in the output:\n${missing.join("\n")}`);
+  if (problems.length > 0) throw new Error(`static-site build refused:\n${problems.join("\n")}`);
   for (const [path, file] of output) if (path.endsWith(".js") && file.size === 0) output.delete(path);
 
   await rm(outDir, { recursive: true, force: true });

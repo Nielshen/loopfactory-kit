@@ -11,16 +11,25 @@ platform serves the built files from object storage.
   `.well-known/`. Pages link them with a leading `/`. Any other dot name, such
   as `.env`, fails the build, because it would be public.
 - `scripts/build.ts`: the build, with Bun's bundler and no dependencies.
+- `scripts/rules.ts`: what each page must keep to, and the size budget.
 
 ## The build
 
 - It writes into the directory `[static] dir` names, the one the platform
   uploads. It empties that directory first, and refuses one whose files it did
-  not make: an empty `.static-site-build` marks its own.
+  not make: an empty `.static-site-build` marks its own. The platform publishes
+  no dot names except `.well-known/`, so the mark stays out.
 - Styles, scripts and images that pages in `src/` load go to `assets/` with a
   content hash in the name. The platform serves `/assets/` as immutable, so
   browsers do not ask for these files again. The build refuses any other file there.
-- A page that loads a file the output does not have fails the build.
+- The build fails for a page that
+  - loads a file the output does not have,
+  - loads a script, style or font from another host, which would learn of every
+    visitor. What a script loads later, the build cannot see,
+  - has no `lang`, no `<title>` or an image without `alt`,
+  - loads more than 500,000 bytes when it opens (`PAGE_BUDGET`).
+- The same commit must always build the same files: the platform never changes a
+  release once it is uploaded, and refuses a second build that differs.
 
 An unknown path is a 404. Set `spa = true` only for an app with client-side
 routes: unknown paths then answer 200 with `index.html`. A missing file below

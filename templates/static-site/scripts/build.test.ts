@@ -3,6 +3,7 @@ import { cp, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildStaticSite, staticDir } from "./build.ts";
+import { PAGE_BUDGET } from "./rules.ts";
 
 const template = join(import.meta.dir, "..");
 let root: string;
@@ -116,7 +117,7 @@ describe("assets/", () => {
 
   test("scripts are bundled and linked from every page", async () => {
     await write("src/app.ts", "document.title = 'x' as string;\n");
-    await write("src/docs/index.html", '<!doctype html><title>Docs</title><script type="module" src="../app.ts"></script>');
+    await write("src/docs/index.html", '<!doctype html><html lang="en"><title>Docs</title><script type="module" src="../app.ts"></script>');
     const { files } = await buildStaticSite(root);
     const script = files.find((path) => path.endsWith(".js"));
     expect(script).toMatch(/^assets\/index-[a-z0-9]{8}\.js$/);
@@ -164,6 +165,51 @@ describe("static/", () => {
   test("must not replace a page", async () => {
     await write("static/index.html", "x");
     await expect(buildStaticSite(root)).rejects.toThrow("both src/ and static/");
+  });
+});
+
+describe("a page", () => {
+  const head = async (html: string) => write("src/index.html", (await read("src/index.html")).replace("</head>", `${html}</head>`));
+
+  test.each([
+    '<script src="https://cdn.example.com/a.js"></script>',
+    '<script src="//cdn.example.com/a.js"></script>',
+    '<link rel="stylesheet" href="https://fonts.example.com/css?family=A">',
+    '<link rel="preconnect" href="https://fonts.example.com">',
+    '<style>@import "https://fonts.example.com/a.css";</style>',
+  ])("does not load from another host: %p", async (html) => {
+    await head(html);
+    await expect(buildStaticSite(root)).rejects.toThrow("from another host");
+  });
+
+  test.each(['@import url("https://fonts.example.com/a.css");', "@font-face { font-family: A; src: url(//fonts.example.com/a.woff2); }"])(
+    "nor do its styles: %p",
+    async (css) => {
+      await write("src/styles.css", css);
+      await expect(buildStaticSite(root)).rejects.toThrow("from another host");
+    },
+  );
+
+  test("may name another host where nothing is loaded", async () => {
+    await head('<link rel="canonical" href="https://site.example.com/">');
+    await addToPage('<a href="https://example.com/">Example</a>');
+    await buildStaticSite(root);
+  });
+
+  test("needs a language, a title and a text for each image", async () => {
+    await write("src/a.html", '<!doctype html><title> </title><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">');
+    const failed = buildStaticSite(root);
+    await expect(failed).rejects.toThrow("a.html: <html> has no lang");
+    await expect(failed).rejects.toThrow("a.html: the page has no <title>");
+    await expect(failed).rejects.toThrow("a.html: an image has no alt text");
+  });
+
+  test("stays within its budget, lazy images aside", async () => {
+    await Bun.write(join(root, "static/big.jpg"), new Uint8Array(PAGE_BUDGET));
+    await addToPage('<img src="/big.jpg" alt="" loading="lazy">');
+    await buildStaticSite(root);
+    await addToPage('<img src="/big.jpg" alt="">');
+    await expect(buildStaticSite(root)).rejects.toThrow(`the budget is ${PAGE_BUDGET}`);
   });
 });
 

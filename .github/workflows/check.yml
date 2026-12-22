@@ -250,9 +250,9 @@ jobs:
       - name: The image starts, answers and stops
         run: |
           docker run -d --name portal --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --memory 256m --cpus 0.5 -p 127.0.0.1:8080:8080 -e NATS_URL=nats://127.0.0.1:4222 portal:ci
+            --memory 256m --cpus 0.5 -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -e NATS_URL=nats://127.0.0.1:4222 portal:ci
           trap 'docker logs portal' EXIT
-          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/healthz
           curl -fsS -o /dev/null http://127.0.0.1:8080/
           test "$(docker inspect -f '{{.Config.User}}' portal)" = 1000:1000
           docker stop -t 20 portal

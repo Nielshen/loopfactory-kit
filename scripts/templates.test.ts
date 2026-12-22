@@ -115,12 +115,13 @@ test('the portal image is a static binary alone, not root, on pinned bases', asy
   expect(bases[2]).toBe('scratch');
   // The UI is built with the Bun the kit pins, as the bun-app template runs on.
   expect(await read('bun-app', 'Containerfile')).toContain(`FROM ${bases[0]}\n`);
-  // What ships: one file, one user, one port.
+  // What ships: one file, one user, the console's port and the probes'.
   expect(file.slice(file.indexOf('FROM scratch')).trim().split('\n')).toEqual([
     'FROM scratch',
     'COPY --from=server /out/server /server',
     'USER 1000:1000',
-    'EXPOSE 8080',
+    "# The console, and the health check for the platform's probes.",
+    'EXPOSE 8080 8081',
     'ENTRYPOINT ["/server"]',
   ]);
   const ignored = await read('portal', 'Containerfile.dockerignore');

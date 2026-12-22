@@ -37,6 +37,11 @@ async fn run(system: System) -> Result<Stopped, String> {
     let listener = server::listen(env.listen)
         .await
         .map_err(|e| format!("BIND and PORT cannot be listened on: {}", e.kind()))?;
+    let health = server::listen(env.health)
+        .await
+        .map_err(|e| format!("BIND and HEALTH_PORT cannot be listened on: {}", e.kind()))?;
+    // Answers to the end of the process, also while requests finish.
+    tokio::spawn(server::serve_health(health, Arc::new(system)));
     log::event(&system, Level::Info, "server.started");
     let stopped = server::serve(listener, Arc::new(host), ASSETS, Limits::default(), stop).await;
     log::event(&system, Level::Info, "server.stopped");

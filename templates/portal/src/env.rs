@@ -10,9 +10,13 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use crate::kit::{Config, KitError};
+use crate::settings::is_origin;
 
 /// The port without `PORT`: what the platform's container listens on.
 pub const DEFAULT_PORT: u16 = 8080;
+
+/// The port of the health check without `HEALTH_PORT`.
+pub const DEFAULT_HEALTH_PORT: u16 = 8081;
 
 /// A variable that is missing or malformed. Names the variable and says
 /// why, without its value.
@@ -74,6 +78,8 @@ pub struct NatsEnv {
 pub struct Env {
     /// `BIND` and `PORT`: where to listen.
     pub listen: SocketAddr,
+    /// `BIND` and `HEALTH_PORT`: where the platform's probes ask.
+    pub health: SocketAddr,
     /// The `NATS_…` variables.
     pub nats: NatsEnv,
     /// The keys [`Settings`](crate::settings::Settings) reads.
@@ -87,32 +93,54 @@ impl Env {
         let set = |name: &str| var(name).filter(|value| !value.is_empty());
         let mut config = BTreeMap::new();
         if let Some(origin) = set("ORIGIN") {
+            // Else the server would start, and every request fail.
+            if !is_origin(&origin) {
+                return Err(EnvError {
+                    name: "ORIGIN",
+                    why: "is not https://host[:port] in lower case, without a path or a slash at the end",
+                });
+            }
             config.insert("origin".to_owned(), origin);
         }
+        let bind = bind(set("BIND"))?;
+        let port = port("PORT", set("PORT"), DEFAULT_PORT)?;
+        let health = port_of_health(set("HEALTH_PORT"), port)?;
         Ok(Self {
-            listen: listen(set("BIND"), set("PORT"))?,
+            listen: SocketAddr::new(bind, port),
+            health: SocketAddr::new(bind, health),
             nats: nats(&set)?,
             config: EnvConfig(config),
         })
     }
 }
 
-fn listen(bind: Option<String>, port: Option<String>) -> Result<SocketAddr, EnvError> {
-    let bind = match bind {
-        None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        Some(bind) => bind.parse().map_err(|_malformed| EnvError {
+fn bind(value: Option<String>) -> Result<IpAddr, EnvError> {
+    value.map_or(Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED)), |value| {
+        value.parse().map_err(|_malformed| EnvError {
             name: "BIND",
             why: "is not an IP address",
-        })?,
-    };
-    let port = match port {
-        None => DEFAULT_PORT,
-        Some(port) => port.parse().map_err(|_malformed| EnvError {
-            name: "PORT",
+        })
+    })
+}
+
+fn port(name: &'static str, value: Option<String>, default: u16) -> Result<u16, EnvError> {
+    value.map_or(Ok(default), |value| {
+        value.parse().map_err(|_malformed| EnvError {
+            name,
             why: "is not a port",
-        })?,
-    };
-    Ok(SocketAddr::new(bind, port))
+        })
+    })
+}
+
+fn port_of_health(value: Option<String>, taken: u16) -> Result<u16, EnvError> {
+    let health = port("HEALTH_PORT", value, DEFAULT_HEALTH_PORT)?;
+    if health == taken {
+        return Err(EnvError {
+            name: "HEALTH_PORT",
+            why: "is the same port as PORT",
+        });
+    }
+    Ok(health)
 }
 
 /// Fails closed: a server that is not on this machine is reached only over
@@ -219,6 +247,7 @@ mod tests {
     fn the_platforms_variables_are_read() {
         let env = read(TLS, &[]).unwrap();
         assert_eq!(env.listen.to_string(), "0.0.0.0:8080");
+        assert_eq!(env.health.to_string(), "0.0.0.0:8081");
         assert_eq!(env.nats.servers, ["tls://nats.example.svc:4222"]);
         assert_eq!(env.nats.ca, Some("/ca/ca.crt".into()));
         assert_eq!(
@@ -265,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn anything_that_would_weaken_the_connection_stops_the_start() {
+    fn what_is_unsafe_or_malformed_stops_the_start() {
         for (changes, name) in [
             (&[("NATS_URL", "")][..], "NATS_URL"),
             (&[("NATS_URL", "nats://nats.example.svc:4222")], "NATS_URL"),
@@ -289,6 +318,13 @@ mod tests {
             (&[("PORT", "http")], "PORT"),
             (&[("PORT", "65536")], "PORT"),
             (&[("BIND", "localhost")], "BIND"),
+            (&[("HEALTH_PORT", "none")], "HEALTH_PORT"),
+            (&[("HEALTH_PORT", "8080")], "HEALTH_PORT"),
+            (&[("PORT", "8081")], "HEALTH_PORT"),
+            (&[("ORIGIN", "https://evil.example/")], "ORIGIN"),
+            (&[("ORIGIN", "https://Evil.example")], "ORIGIN"),
+            (&[("ORIGIN", "http://evil.example")], "ORIGIN"),
+            (&[("ORIGIN", "evil.example")], "ORIGIN"),
         ] {
             let error = read(TLS, changes).unwrap_err();
             assert_eq!(error.name, name, "{changes:?}");

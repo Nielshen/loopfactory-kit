@@ -23,7 +23,7 @@
 //!
 //! | Route | What |
 //! |---|---|
-//! | `GET`, `HEAD` of `/healthz` | `ok`, from [`server`] itself: the process serves requests |
+//! | `GET`, `HEAD` of `/healthz` | `ok`, from [`server`] itself: the process serves requests; the probes ask on `HEALTH_PORT` |
 //! | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `…/monitoring`, `…/deployments` | the console's read routes on the platform capabilities ([`http::routes`]) |
 //! | `GET /api/v1/offen`, `POST …/offen/{id}/actions`, `DELETE …/offen/{id}/actions/{actionId}` | Offen: the items that need the user, ✓, Ignorieren and Rückgängig ([`http::routes::offen`]) |
 //! | any other `/api`, `/api/*` | a JSON 404 or 405 |

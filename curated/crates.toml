@@ -92,9 +92,9 @@ note = "added 2026-12-22 with the console as a native server; hyper itself and n
 
 [[crate]]
 name = "hyper-util"
-purpose = "hyper on tokio: the timer, the I/O adapter, the graceful stop"
+purpose = "hyper on tokio: the timer and the I/O adapter"
 version = "=0.1.22"
-features = ["http1", "server-graceful", "tokio"]
+features = ["tokio"]
 use = "server"
 note = "added 2026-12-22 with hyper"
 

@@ -6,14 +6,20 @@
 //!
 //! - a request head, a body, an answer nobody reads and a handler each have
 //!   a time limit, and connections and running requests a count;
+//! - a request takes its place among the running ones once it is there
+//!   whole, so a client that sends slowly takes none from the others;
 //! - a body above [`MAX_BODY_BYTES`] is not read to its end;
+//! - the answers made for one request each, and not yet read, have a size
+//!   together; the files are shared by all;
 //! - a handler that panics answers 500, and the server lives on;
-//! - when `stop` resolves, no new connection is taken, and running requests
-//!   get [`Limits::drain`] to finish.
+//! - when `stop` resolves, no new connection is taken, one without a whole
+//!   request is closed, and running requests get [`Limits::drain`] to
+//!   finish.
 //!
-//! `GET /healthz` answers here, before every limit but the connections'
-//! and without the host: it says that this process serves requests, not
-//! that NATS is there. Restarting the server would not bring NATS back.
+//! `GET /healthz` answers here, without the host: it says that this process
+//! serves requests, not that NATS is there. Restarting the server would not
+//! bring NATS back. The platform's probes ask on a listener of their own
+//! ([`serve_health`]), which no client of the console can fill.
 
 #![expect(
     clippy::disallowed_types,
@@ -25,33 +31,42 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes, to_bytes};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{Method, Request, Response};
+use axum::http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::{GracefulShutdown, Watcher};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Sleep, sleep, timeout};
 
 use crate::assets::Asset;
-use crate::http::{BodyTooLarge, Malformed, Unserved};
+use crate::http::{BodyTooLarge, Malformed, SharedBody, Unserved};
 use crate::kit::Host;
 use crate::log::{self, Level};
 use crate::{Ambient, MAX_BODY_BYTES};
 
 /// Where the platform's probes ask whether the server serves requests.
 pub const HEALTH_PATH: &str = "/healthz";
+
+/// The longest request head. Cookies and a long query fit many times over.
+const MAX_HEAD_BYTES: usize = 16 * 1024;
+
+/// What a probe's connection may take from first to last.
+const HEALTH_WITHIN: Duration = Duration::from_secs(5);
+
+/// Probes at once.
+const HEALTH_CONNECTIONS: u32 = 64;
 
 /// How long to wait after the system refused a new connection, such as
 /// when it is out of file descriptors.
@@ -64,9 +79,14 @@ pub struct Limits {
     pub connections: u32,
     /// Requests at once; more are answered 503.
     pub requests: u32,
-    /// From an idle connection to a request's whole head. Longer than the
-    /// minute a proxy keeps an unused connection, so the proxy closes it
-    /// first and never sends a request into a closing one.
+    /// Bytes of the answers no client has read yet, all together, without
+    /// the files; an answer above it becomes a 503.
+    pub answers: u32,
+    /// From a new connection to the whole head of its first request.
+    pub first_head: Duration,
+    /// From an answer to the whole head of the next request. Longer than
+    /// the minute the Gateway keeps an unused connection, so the Gateway
+    /// closes it first and never sends a request into a closing one.
     pub head: Duration,
     /// For a request's whole body.
     pub body: Duration,
@@ -85,6 +105,8 @@ impl Default for Limits {
         Self {
             connections: 1024,
             requests: 128,
+            answers: 32 * 1024 * 1024,
+            first_head: Duration::from_secs(10),
             head: Duration::from_secs(75),
             body: Duration::from_secs(15),
             handler: Duration::from_secs(12),
@@ -117,9 +139,11 @@ pub async fn serve<H: Host + Ambient>(
         assets,
         limits,
         running: Arc::new(Semaphore::new(permits(limits.requests))),
+        answers: Arc::new(Semaphore::new(permits(limits.answers))),
     };
     let connections = Arc::new(Semaphore::new(permits(limits.connections)));
-    let graceful = GracefulShutdown::new();
+    // Every connection holds a receiver until it ends.
+    let (stopping, stopped) = watch::channel(false);
     let mut stop = std::pin::pin!(stop);
     loop {
         let (stream, slot) = tokio::select! {
@@ -127,11 +151,12 @@ pub async fn serve<H: Host + Ambient>(
             () = &mut stop => break,
             accepted = accept(&listener, &connections, &*app.host) => accepted,
         };
-        tokio::spawn(connection(app.clone(), stream, slot, graceful.watcher()));
+        tokio::spawn(connection(app.clone(), stream, slot, stopped.clone()));
     }
-    drop(listener);
+    drop((listener, stopped));
     let drained = timeout(limits.drain, async {
-        graceful.shutdown().await;
+        stopping.send_replace(true);
+        stopping.closed().await;
         // A client that hung up leaves its request running: it may be in the
         // middle of a write.
         drop(app.running.acquire_many(limits.requests).await);
@@ -140,6 +165,41 @@ pub async fn serve<H: Host + Ambient>(
         Ok(()) => Stopped::Drained,
         Err(_elapsed) => Stopped::Cut,
     }
+}
+
+/// Answers the platform's probes on a listener of their own, for as long as
+/// it is polled: neither the console's connections nor its requests can
+/// keep a probe from its answer. Not for the Gateway.
+pub async fn serve_health<H: Ambient>(listener: TcpListener, host: Arc<H>) -> ! {
+    let connections = Arc::new(Semaphore::new(permits(HEALTH_CONNECTIONS)));
+    loop {
+        let (stream, slot) = accept(&listener, &connections, &*host).await;
+        tokio::spawn(async move {
+            let service = service_fn(|request: Request<Incoming>| {
+                std::future::ready(Ok::<_, Infallible>(probed(&request)))
+            });
+            let connection = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .keep_alive(false)
+                .max_buf_size(MAX_HEAD_BYTES)
+                .serve_connection(TokioIo::new(stream), service);
+            drop(timeout(HEALTH_WITHIN, connection).await);
+            drop(slot);
+        });
+    }
+}
+
+fn probed(request: &Request<Incoming>) -> Response<Body> {
+    if is_probe(request) {
+        return healthy();
+    }
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
+}
+
+fn is_probe<B>(request: &Request<B>) -> bool {
+    request.uri().path() == HEALTH_PATH && matches!(*request.method(), Method::GET | Method::HEAD)
 }
 
 fn permits(count: u32) -> usize {
@@ -171,26 +231,61 @@ async fn connection<H: Host + Ambient>(
     app: App<H>,
     stream: TcpStream,
     slot: Option<OwnedSemaphorePermit>,
-    watcher: Watcher,
+    mut stop: watch::Receiver<bool>,
 ) {
     // Answers are written whole: waiting to fill a packet only delays them.
     // A socket that refuses the option still works.
     drop(stream.set_nodelay(true));
     let io = TokioIo::new(WriteDeadline::new(stream, app.limits.stalled_write));
-    let head = app.limits.head;
+    let Limits {
+        first_head, head, ..
+    } = app.limits;
+    let progress = Arc::new(Progress::default());
+    let of_requests = Arc::clone(&progress);
     let service = service_fn(move |request| {
-        let app = app.clone();
-        async move { Ok::<_, Infallible>(app.answer(request).await) }
+        let (app, progress) = (app.clone(), Arc::clone(&of_requests));
+        async move { Ok::<_, Infallible>(app.answer(request, &progress).await) }
     });
-    let connection = http1::Builder::new()
+    let served = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(head)
-        .max_buf_size(MAX_BODY_BYTES)
+        .max_buf_size(MAX_HEAD_BYTES)
         .serve_connection(io, service);
+    let mut served = std::pin::pin!(served);
     // An error is the client's: it hung up, was too slow or sent no HTTP.
     // Each request that was one has its own log line.
-    drop(watcher.watch(connection).await);
-    drop(slot);
+    tokio::select! {
+        biased;
+        _ended = served.as_mut() => {}
+        _stop = stop.changed() => {
+            // Without a whole request nobody waits for an answer.
+            if progress.whole.load(Ordering::SeqCst) {
+                served.as_mut().graceful_shutdown();
+                drop(served.await);
+            }
+        }
+        () = progress.nothing_within(first_head) => {}
+    }
+    drop((slot, stop));
+}
+
+/// How far a connection's client has come.
+#[derive(Debug, Default)]
+struct Progress {
+    /// The head of its first request is there.
+    begun: AtomicBool,
+    /// Its latest request is there whole, answered or not.
+    whole: AtomicBool,
+}
+
+impl Progress {
+    /// Resolves after `limit` if no request has begun by then.
+    async fn nothing_within(&self, limit: Duration) {
+        sleep(limit).await;
+        if self.begun.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 /// What every connection shares.
@@ -201,6 +296,8 @@ struct App<H> {
     limits: Limits,
     /// A permit per running request.
     running: Arc<Semaphore>,
+    /// A permit per byte of the answers that wait for their client.
+    answers: Arc<Semaphore>,
 }
 
 /// By hand: `H` itself need not be `Clone`.
@@ -211,44 +308,89 @@ impl<H> Clone for App<H> {
             assets: self.assets,
             limits: self.limits,
             running: Arc::clone(&self.running),
+            answers: Arc::clone(&self.answers),
         }
     }
 }
 
 impl<H: Host + Ambient> App<H> {
-    async fn answer(&self, request: Request<Incoming>) -> Response<Body> {
-        if request.uri().path() == HEALTH_PATH
-            && matches!(*request.method(), Method::GET | Method::HEAD)
-        {
+    async fn answer(&self, request: Request<Incoming>, progress: &Progress) -> Response<Body> {
+        progress.begun.store(true, Ordering::SeqCst);
+        progress.whole.store(false, Ordering::SeqCst);
+        let request = read(request, self.limits.body).await;
+        progress.whole.store(true, Ordering::SeqCst);
+        if is_probe(&request) {
             return healthy();
         }
-        let Ok(permit) = Arc::clone(&self.running).try_acquire_owned() else {
-            return self.unserved(outline(&request), Unserved::Overloaded).await;
-        };
-        let request = read(request, self.limits.body).await;
-        // What an answer to a failed handler needs of the request.
+        // What an answer in place of the handler's needs of the request.
         let outline = outline(&request);
-        // On a task of its own: a panic ends the task and not the server,
-        // and a client that hangs up does not stop a write halfway.
+        let answered = match self.run(request).await {
+            Ok(response) => self.hold(response).await,
+            Err(why) => Err(why),
+        };
+        match answered {
+            Ok(response) => response,
+            Err(why) => self.unserved(outline, why).await,
+        }
+    }
+
+    /// The handler's answer. On a task of its own: a panic ends the task
+    /// and not the server, and a client that hangs up does not stop a write
+    /// halfway.
+    async fn run(&self, request: Request<Body>) -> Result<Response<Body>, Unserved> {
+        let permit = Arc::clone(&self.running)
+            .try_acquire_owned()
+            .map_err(|_full| Unserved::Overloaded)?;
         let (host, assets) = (Arc::clone(&self.host), self.assets);
         let mut handler = tokio::spawn(async move {
             let _running = permit;
             crate::http::handle(host, assets, request).await
         });
         match timeout(self.limits.handler, &mut handler).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(_panicked)) => self.unserved(outline, Unserved::Panicked).await,
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(_panicked)) => Err(Unserved::Panicked),
             Err(_elapsed) => {
                 handler.abort();
-                self.unserved(outline, Unserved::Expired).await
+                Err(Unserved::Expired)
             }
         }
+    }
+
+    /// Counts an answer's bytes until the last of them is sent. One that
+    /// every client gets from the same memory costs nothing.
+    async fn hold(&self, response: Response<Body>) -> Result<Response<Body>, Unserved> {
+        if response.extensions().get::<SharedBody>().is_some() {
+            return Ok(response);
+        }
+        let (parts, body) = response.into_parts();
+        // The routes answer from memory, so nothing waits here.
+        let bytes = to_bytes(body, usize::MAX)
+            .await
+            .map_err(|_broken| Unserved::Panicked)?;
+        let size = u32::try_from(bytes.len()).map_err(|_huge| Unserved::Overloaded)?;
+        let room = Arc::clone(&self.answers)
+            .try_acquire_many_owned(size)
+            .map_err(|_full| Unserved::Overloaded)?;
+        let held = Bytes::from_owner(Held { bytes, _room: room });
+        Ok(Response::from_parts(parts, Body::from(held)))
     }
 
     /// The frame's answer to a request that no handler answered.
     async fn unserved(&self, mut request: Request<Body>, why: Unserved) -> Response<Body> {
         request.extensions_mut().insert(why);
         crate::http::handle(Arc::clone(&self.host), self.assets, request).await
+    }
+}
+
+/// An answer's bytes with their share of [`Limits::answers`].
+struct Held {
+    bytes: Bytes,
+    _room: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
     }
 }
 

@@ -20,7 +20,7 @@ use portal::ambient::fake::TestHost;
 use portal::assets::{Asset, Encoding, Inflated};
 use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, FakeStream};
 use portal::kit::{Bus, Host, KitError};
-use portal::server::{Limits, Stopped, listen, serve};
+use portal::server::{Limits, Stopped, listen, serve, serve_health};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::{Semaphore, oneshot};
@@ -189,6 +189,10 @@ impl Running {
     }
 }
 
+/// A request that the server waits for.
+const STALLED_BODY: &[u8] =
+    b"POST /api/v1/x HTTP/1.1\r\nhost: portal\r\ncontent-length: 9\r\n\r\n{";
+
 /// What arrives until the server closes the connection.
 async fn read_all(stream: &mut TcpStream) -> String {
     let mut bytes = Vec::new();
@@ -254,7 +258,7 @@ async fn one_connection_carries_many_requests() {
 }
 
 #[tokio::test]
-async fn the_health_check_needs_no_host_and_no_free_place() {
+async fn the_health_check_needs_no_free_place() {
     let limits = Limits {
         requests: 1,
         ..Limits::default()
@@ -279,6 +283,34 @@ async fn the_health_check_needs_no_host_and_no_free_place() {
     // Another method is an ordinary request, and finds no place.
     let post = get("/healthz").replacen("GET", "POST", 1);
     assert_envelope(&running.exchange(&post).await, 503, "unavailable");
+}
+
+#[tokio::test]
+async fn the_probes_listener_answers_when_the_other_is_full() {
+    let limits = Limits {
+        connections: 1,
+        ..Limits::default()
+    };
+    let running = Running::start(Call::Panics, limits).await;
+    let _only = running.connect().await;
+    sleep(SHORT).await;
+    let listener = listen("127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let probes = tokio::spawn(serve_health(listener, Arc::clone(&running.host)));
+    for (request, status) in [
+        (get("/healthz"), 200),
+        (get("/healthz").replacen("GET", "HEAD", 1), 200),
+        (get("/healthz").replacen("GET", "POST", 1), 404),
+        // Nothing of the console is here.
+        (get("/"), 404),
+        (get("/api/v1/session"), 404),
+    ] {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        assert_status(&read_all(&mut stream).await, status);
+    }
+    assert_eq!(running.host.inner.lines().len(), 0);
+    probes.abort();
 }
 
 #[tokio::test]
@@ -347,18 +379,61 @@ async fn a_handler_that_hangs_is_answered_504() {
 #[tokio::test]
 async fn a_slow_head_ends_the_connection() {
     let limits = Limits {
-        head: SHORT,
+        first_head: SHORT,
+        ..Limits::default()
+    };
+    let running = Running::start(Call::Panics, limits).await;
+    for begun in ["", "GET / HTTP/1.1\r\nhost: por"] {
+        let answer = running.exchange(begun).await;
+        assert!(!answer.contains(" 200 "), "{answer}");
+    }
+    assert_eq!(running.host.inner.lines().len(), 0);
+}
+
+/// Longer than the wait for the first request: the Gateway keeps its
+/// connections and sends the next request on them.
+#[tokio::test]
+async fn after_an_answer_a_connection_may_be_idle_for_longer() {
+    let limits = Limits {
+        first_head: SHORT,
+        head: SHORT * 6,
         ..Limits::default()
     };
     let running = Running::start(Call::Panics, limits).await;
     let mut stream = running.connect().await;
-    stream
-        .write_all(b"GET / HTTP/1.1\r\nhost: por")
-        .await
-        .unwrap();
-    let answer = read_all(&mut stream).await;
-    assert!(!answer.contains(" 200 "), "{answer}");
-    assert_eq!(running.host.inner.lines().len(), 0);
+    let first = "GET /theme.js HTTP/1.1\r\nhost: portal\r\n\r\n";
+    stream.write_all(first.as_bytes()).await.unwrap();
+    sleep(SHORT * 2).await;
+    stream.write_all(first.as_bytes()).await.unwrap();
+    // Then the server closes it, or this would run out of patience.
+    let answers = read_all(&mut stream).await;
+    assert_eq!(answers.matches("HTTP/1.1 200 ").count(), 2, "{answers}");
+}
+
+/// A client that sends slowly takes no place from the others: a request
+/// has one only once it is there whole.
+#[tokio::test]
+async fn a_body_that_stalls_takes_no_place() {
+    let limits = Limits {
+        requests: 1,
+        ..Limits::default()
+    };
+    let running = Running::start(Call::Panics, limits).await;
+    let mut stalled = Vec::new();
+    for _ in 0..8 {
+        let mut stream = running.connect().await;
+        stream.write_all(STALLED_BODY).await.unwrap();
+        stalled.push(stream);
+    }
+    sleep(SHORT).await;
+    assert_status(&running.exchange(&get("/theme.js")).await, 200);
+    // And each is answered once it is whole.
+    for mut stream in stalled {
+        stream.write_all(b"12345678").await.unwrap();
+        let mut answer = [0; 13];
+        stream.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 403 ");
+    }
 }
 
 #[tokio::test]
@@ -472,6 +547,89 @@ async fn a_client_that_reads_nothing_loses_its_connection() {
     assert_status(&whole, 200);
     assert!(whole.len() > LARGE.len(), "{} bytes", whole.len());
     drop(stalled);
+}
+
+/// Nobody waits for an answer to half a request.
+#[tokio::test]
+async fn a_stop_closes_what_is_no_whole_request_at_once() {
+    let mut running = Running::start(Call::Panics, Limits::default()).await;
+    let mut streams = Vec::new();
+    for begun in [b"GET / HTTP/1.1\r\nhost: por".as_slice(), STALLED_BODY, b""] {
+        let mut stream = running.connect().await;
+        stream.write_all(begun).await.unwrap();
+        streams.push(stream);
+    }
+    sleep(SHORT).await;
+    running.stop();
+    // Well below the time to drain, and to send a head or a body.
+    let stopped = timeout(Duration::from_secs(2), running.stopped()).await;
+    assert_eq!(stopped, Ok(Stopped::Drained));
+    for mut stream in streams {
+        assert_eq!(read_all(&mut stream).await, "");
+    }
+}
+
+/// `index.html` is made for each request, for its nonce: such answers are
+/// counted until they are sent. Files are not: all clients share them.
+static LARGE_INDEX: [Asset; 2] = [
+    Asset {
+        path: "/index.html",
+        content_type: "text/html; charset=utf-8",
+        body: &LARGE,
+        encoding: Encoding::Identity,
+        inflated: Inflated::new(),
+    },
+    Asset {
+        path: "/large.txt",
+        content_type: "text/plain; charset=utf-8",
+        body: &LARGE,
+        encoding: Encoding::Identity,
+        inflated: Inflated::new(),
+    },
+];
+
+#[tokio::test]
+async fn answers_nobody_reads_are_bounded_together() {
+    let limits = Limits {
+        answers: u32::try_from(LARGE.len()).unwrap() * 3 / 2,
+        ..Limits::default()
+    };
+    let running = Running::with_assets(Call::Panics, limits, &LARGE_INDEX).await;
+    let mut stalled = running.connect().await;
+    stalled.write_all(get("/").as_bytes()).await.unwrap();
+    // Its answer is on the way.
+    stalled.peek(&mut [0]).await.unwrap();
+
+    let refused = running.exchange(&get("/")).await;
+    assert_envelope(&refused, 503, "unavailable");
+    assert_status(&running.exchange(&get("/large.txt")).await, 200);
+    // Once it is gone, there is room again.
+    drop(stalled);
+    let again = async {
+        while !running
+            .exchange(&get("/"))
+            .await
+            .starts_with("HTTP/1.1 200 ")
+        {
+            sleep(SHORT).await;
+        }
+    };
+    timeout(PATIENCE, again).await.unwrap();
+}
+
+/// The length of the `GET`, on the wire too.
+#[tokio::test]
+async fn a_head_names_the_length_of_the_get() {
+    let running = Running::start(Call::Panics, Limits::default()).await;
+    for path in ["/", "/theme.js", "/missing.js", "/healthz"] {
+        let whole = running.exchange(&get(path)).await;
+        let head = get(path).replacen("GET", "HEAD", 1);
+        let head = running.exchange(&head).await;
+        let (_, body) = whole.split_once("\r\n\r\n").unwrap();
+        let length = format!("content-length: {}\r\n", body.len());
+        assert!(head.contains(&length), "{path}: {length} not in {head}");
+        assert!(head.ends_with("\r\n\r\n"), "{head}");
+    }
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@
 # platform's, and test/smoke.ts starts the fake capabilities on it. Needs
 # on PATH: nats-server, openssl, curl, bun, cargo (rustup reads
 # rust-toolchain.toml).
-# Uses 127.0.0.1:4222 and :8000; the fake login page and the tests take
+# Uses 127.0.0.1:4222, :8000 and :8081 (health); the fake login page and the tests take
 # free ports. The logs stay in artifacts/smoke/.
 #
 #   test/smoke.sh [--journeys]
@@ -55,7 +55,7 @@ cargo build --release --locked
 NATS_URL=nats://127.0.0.1:4222 BIND=127.0.0.1 PORT=8000 "$server" >"$logs/server.log" 2>&1 &
 server_pid=$!
 pids+=("$server_pid")
-if ! curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-connrefused "$app/healthz" >/dev/null; then
+if ! curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8081/healthz >/dev/null; then
   cat "$logs/server.log" >&2
   exit 1
 fi

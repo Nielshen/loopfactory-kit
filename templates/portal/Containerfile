@@ -32,5 +32,6 @@ RUN cd "${APP}" \
 FROM scratch
 COPY --from=server /out/server /server
 USER 1000:1000
-EXPOSE 8080
+# The console, and the health check for the platform's probes.
+EXPOSE 8080 8081
 ENTRYPOINT ["/server"]

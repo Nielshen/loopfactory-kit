@@ -17,9 +17,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use portal::env::{Credentials, NatsEnv};
+use portal::env::{Credentials, DEFAULT_INBOX_PREFIX, NatsEnv};
 use portal::kit::{Bus, Entry, KitError, Kv, Published, Stream};
-use portal::nats::{EventSink, INBOX_PREFIX, Nats};
+use portal::nats::{EventSink, Nats};
 use stub::{Stub, World, lock};
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -82,6 +82,7 @@ fn anonymous(address: impl std::fmt::Display) -> NatsEnv {
         servers: vec![format!("nats://{address}")],
         ca: None,
         credentials: None,
+        inbox_prefix: DEFAULT_INBOX_PREFIX.to_owned(),
     }
 }
 
@@ -379,17 +380,28 @@ async fn a_refused_write_ends_no_read_beside_it() {
     assert_eq!(reading, Err(KitError::Timeout));
 }
 
-/// The app's own inbox, and nothing else is subscribed to.
+/// The app's own inbox, and nothing else is subscribed to: the default one,
+/// and the one the platform names for an app that is not called `portal`.
 #[tokio::test]
 async fn replies_come_to_the_apps_own_inbox() {
+    for prefix in [DEFAULT_INBOX_PREFIX, "_INBOX_console"] {
+        replies_come_to(prefix).await;
+    }
+}
+
+async fn replies_come_to(prefix: &str) {
     let stub = Stub::start(world(), None).await;
-    let nats = connected(&anonymous(stub.address)).await;
+    let env = NatsEnv {
+        inbox_prefix: prefix.to_owned(),
+        ..anonymous(stub.address)
+    };
+    let nats = connected(&env).await;
     nats.request("svc.echo", b"x".to_vec(), PATIENCE)
         .await
         .unwrap();
     nats.bucket("state").put("a", b"1".to_vec()).await.unwrap();
     let subscribed = lock(&stub.world).subscribed.clone();
-    let own = format!("{INBOX_PREFIX}.");
+    let own = format!("{prefix}.");
     assert_ne!(subscribed, Vec::<String>::new());
     assert!(
         subscribed.iter().all(|subject| subject.starts_with(&own)),
@@ -401,10 +413,14 @@ async fn replies_come_to_the_apps_own_inbox() {
 #[tokio::test]
 async fn a_refused_inbox_is_named_in_the_log() {
     let mut world = world();
-    world.denied.push(format!("{INBOX_PREFIX}."));
+    world.denied.push("_INBOX_console.".to_owned());
     let stub = Stub::start(world, None).await;
     let (sink, seen) = recording();
-    let nats = Nats::connect(&anonymous(stub.address), sink).await.unwrap();
+    let env = NatsEnv {
+        inbox_prefix: "_INBOX_console".to_owned(),
+        ..anonymous(stub.address)
+    };
+    let nats = Nats::connect(&env, sink).await.unwrap();
     until("connected", || nats.is_connected()).await;
     let reply = nats.request("svc.echo", b"x".to_vec(), Duration::from_millis(200));
     assert_eq!(reply.await, Err(KitError::Timeout));
@@ -541,6 +557,7 @@ async fn what_trying_again_does_not_cure_stops_the_start() {
         servers: vec!["tls://127.0.0.1:1".to_owned()],
         ca: ca.cloned(),
         credentials,
+        inbox_prefix: DEFAULT_INBOX_PREFIX.to_owned(),
     };
     for (env, name) in [
         (env(Some(&missing), None), "NATS_CA"),
@@ -600,6 +617,7 @@ async fn tls_checks(dir: &Path, port: u16) {
         servers: vec![format!("tls://{host}:{port}")],
         ca: Some(dir.join(ca)),
         credentials: None,
+        inbox_prefix: DEFAULT_INBOX_PREFIX.to_owned(),
     };
     let nats = connected(&env("127.0.0.1", "ca.crt")).await;
     assert_eq!(nats.bucket("state").get("a").await, Ok(None));
@@ -719,7 +737,7 @@ accounts {{
     jetstream: enabled
     users: [
       {{ user: admin, password: admin }}
-      {{ user: portal, password: portal, permissions: {{ publish: [{granted}], subscribe: ["{INBOX_PREFIX}.>"] }} }}
+      {{ user: portal, password: portal, permissions: {{ publish: [{granted}], subscribe: ["{DEFAULT_INBOX_PREFIX}.>"] }} }}
     ]
   }}
 }}
@@ -790,6 +808,7 @@ async fn a_real_server_over_tls_needs_the_named_ca() {
         servers: vec![format!("tls://127.0.0.1:{}", server.port)],
         ca: Some(dir.0.join("ca.crt")),
         credentials: None,
+        inbox_prefix: DEFAULT_INBOX_PREFIX.to_owned(),
     };
     let nats = connected(&env).await;
     assert_eq!(

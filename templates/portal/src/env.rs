@@ -61,6 +61,11 @@ impl fmt::Debug for Credentials {
     }
 }
 
+/// Where replies come to without `NATS_INBOX_PREFIX`: the app's own and not
+/// the clients' default `_INBOX`, so that no other user of the account whose
+/// grant is `_INBOX.>` can listen to them.
+pub const DEFAULT_INBOX_PREFIX: &str = concat!("_INBOX_", env!("CARGO_PKG_NAME"));
+
 /// How to reach NATS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NatsEnv {
@@ -71,6 +76,9 @@ pub struct NatsEnv {
     pub ca: Option<PathBuf>,
     /// Always set with `tls://`; a server on this machine may take anyone.
     pub credentials: Option<Credentials>,
+    /// `NATS_INBOX_PREFIX`: replies come to `<prefix>.<random>.<n>`, to
+    /// which the app's NATS user must be allowed to subscribe.
+    pub inbox_prefix: String,
 }
 
 /// The whole environment, checked.
@@ -179,10 +187,29 @@ fn nats(set: &impl Fn(&str) -> Option<String>) -> Result<NatsEnv, EnvError> {
             why: "is not set, nor are NATS_JWT and NATS_NKEY_SEED",
         });
     }
+    let inbox_prefix = set("NATS_INBOX_PREFIX").unwrap_or_else(|| DEFAULT_INBOX_PREFIX.to_owned());
+    if !is_inbox_prefix(&inbox_prefix) {
+        return Err(EnvError {
+            name: "NATS_INBOX_PREFIX",
+            why: "is not a subject of letters, digits, _ and - with dots between",
+        });
+    }
     Ok(NatsEnv {
         servers,
         ca: ca.filter(|_| tls),
         credentials,
+        inbox_prefix,
+    })
+}
+
+/// Without a wildcard, or the server would take each reply's subject for a
+/// subscription to more than the app's own.
+fn is_inbox_prefix(prefix: &str) -> bool {
+    prefix.split('.').all(|token| {
+        !token.is_empty()
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
     })
 }
 
@@ -315,6 +342,10 @@ mod tests {
                 &[("NATS_CREDS", ""), ("NATS_NKEY_SEED", "SUSEED")],
                 "NATS_JWT",
             ),
+            (&[("NATS_INBOX_PREFIX", "_INBOX.>")], "NATS_INBOX_PREFIX"),
+            (&[("NATS_INBOX_PREFIX", "*")], "NATS_INBOX_PREFIX"),
+            (&[("NATS_INBOX_PREFIX", "_INBOX_a.")], "NATS_INBOX_PREFIX"),
+            (&[("NATS_INBOX_PREFIX", "a b")], "NATS_INBOX_PREFIX"),
             (&[("PORT", "http")], "PORT"),
             (&[("PORT", "65536")], "PORT"),
             (&[("BIND", "localhost")], "BIND"),
@@ -330,6 +361,17 @@ mod tests {
             assert_eq!(error.name, name, "{changes:?}");
             assert!(!error.to_string().contains("evil"), "{error}");
         }
+    }
+
+    #[test]
+    fn the_inbox_is_the_one_the_platform_names_and_else_the_apps_own() {
+        let prefix = |changes| read(TLS, changes).unwrap().nats.inbox_prefix;
+        assert_eq!(prefix(&[]), DEFAULT_INBOX_PREFIX);
+        assert_eq!(prefix(&[("NATS_INBOX_PREFIX", "")]), DEFAULT_INBOX_PREFIX);
+        assert_eq!(
+            prefix(&[("NATS_INBOX_PREFIX", "_INBOX_console")]),
+            "_INBOX_console"
+        );
     }
 
     #[test]

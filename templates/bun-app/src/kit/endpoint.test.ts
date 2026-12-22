@@ -1,0 +1,154 @@
+import { describe, expect, test } from "bun:test";
+import { ApiError, createClient } from "./client.ts";
+import { DatabaseUnavailable } from "./db.ts";
+import { createHandler, endpoints, HttpError } from "./endpoint.ts";
+import { OutboundError } from "./http.ts";
+import { s } from "./schema.ts";
+
+const endpoint = endpoints<{ user: string }>();
+const fail = (error: () => unknown) =>
+  endpoint({}, async () => {
+    throw error();
+  });
+const postgresError = (state: string) =>
+  new Bun.SQL.PostgresError("duplicate key", { code: "ERR_POSTGRES_SERVER_ERROR", errno: state, detail: "Key (email)=(a@example.com) already exists." });
+
+const routes = {
+  "GET /things/:id": endpoint(
+    { params: { id: s.int() }, query: { big: s.optional(s.boolean()) }, output: s.object({ id: s.int(), big: s.boolean(), user: s.string(), at: s.dateTime() }) },
+    async ({ params, query, user }) => ({ id: params.id, big: query.big ?? false, user, at: new Date(0), password_hash: "secret" }),
+  ),
+  "POST /things": endpoint(
+    { body: { name: s.string({ min: 1, max: 5 }), tags: s.optional(s.array(s.oneOf("a", "b"), { max: 2 })) }, output: s.string(), status: 201, maxBytes: 100 },
+    async ({ body }) => body.name,
+  ),
+  "DELETE /things/:id": endpoint({ params: { id: s.int() } }, async () => {}),
+  "GET /wrong": endpoint({ output: s.object({ id: s.uuid() }) }, async () => ({ id: "7" })),
+  "GET /crash": fail(() => new Error("password=hunter2")),
+  "GET /taken": fail(() => postgresError("23505")),
+  "GET /syntax": fail(() => postgresError("42601")),
+  "GET /gone": fail(() => new DatabaseUnavailable("10.0.0.7 refused")),
+  "GET /partner": fail(() => new OutboundError("timeout", "api.example.com gave no answer")),
+};
+
+const logged: Record<string, unknown>[] = [];
+const handler = createHandler(
+  routes,
+  (request) => {
+    if (request.headers.get("x-user") === "nobody") throw new HttpError(401, "unauthenticated");
+    return { user: request.headers.get("x-user") ?? "ann" };
+  },
+  (entry) => logged.push(entry),
+);
+const send = (path: string, init?: RequestInit) => handler(new Request(`http://app.test${path}`, init));
+const post = (body: string, headers: Record<string, string> = {}) =>
+  send("/things", { method: "POST", body, headers: { "content-type": "application/json", ...headers } });
+const api = createClient<typeof routes>("http://app.test", (url, init) => handler(new Request(url, init)));
+
+test("only the fields of `output` leave the server", async () => {
+  const thing = await api("GET /things/:id", { params: { id: 7 }, query: { big: true } });
+  expect(thing).toEqual({ id: 7, big: true, user: "ann", at: "1970-01-01T00:00:00.000Z" });
+  // @ts-expect-error: the client's types come from the server's `output`.
+  void thing.password_hash;
+  // @ts-expect-error: and a path parameter cannot be forgotten.
+  await expect(api("GET /things/:id", {})).rejects.toBeInstanceOf(ApiError);
+});
+
+test("every answer carries the security headers and a request id", async () => {
+  for (const path of ["/things/7", "/nope", "/crash", "/healthz"]) {
+    const { headers } = await send(path);
+    expect(headers.get("x-content-type-options")).toBe("nosniff");
+    expect(headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(headers.get("cache-control")).toBe("no-store");
+    expect(headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  }
+});
+
+describe("refused", () => {
+  test.each([
+    ["not JSON", () => post("{"), 400, "invalid_json"],
+    ["not UTF-8", () => send("/things", { method: "POST", body: new Uint8Array([34, 255, 34]), headers: { "content-type": "application/json" } }), 400, "invalid_json"],
+    ["no object", () => post("[]"), 400, "invalid_input"],
+    ["a form", () => post("name=a", { "content-type": "application/x-www-form-urlencoded" }), 415, "unsupported_media_type"],
+    ["too large", () => post(JSON.stringify({ name: "a".repeat(200) })), 413, "too_large"],
+    ["another site", () => post('{"name":"a"}', { "sec-fetch-site": "cross-site" }), 403, "cross_site"],
+    ["another site without a body", () => send("/things/7", { method: "DELETE", headers: { "sec-fetch-site": "same-site" } }), 403, "cross_site"],
+    ["an id that is none", () => send("/things/x"), 404, "not_found"],
+    ["a path that is none", () => send("/things/%ff"), 404, "not_found"],
+    ["an unknown query", () => send("/things/7?admin=1"), 400, "invalid_input"],
+    ["nobody, before the input is read", () => post("{", { "x-user": "nobody" }), 401, "unauthenticated"],
+  ])("%s", async (_name, request, status, error) => {
+    const response = await request();
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error });
+  });
+
+  test("a body that grows past the limit without a length", async () => {
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(60).fill(32));
+      },
+    });
+    const request = new Request("http://app.test/things", { method: "POST", body, headers: { "content-type": "application/json" } });
+    expect((await handler(request)).status).toBe(413);
+  });
+
+  test("a wrong method, with the ones that work", async () => {
+    const response = await send("/things/7", { method: "PUT" });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET, HEAD, DELETE");
+  });
+
+  test("each wrong field by name", async () => {
+    const wrong = await post('{"name":"abcdef","tags":["a","c"],"x":1}');
+    expect((await wrong.json()) as unknown).toEqual({
+      error: "invalid_input",
+      fields: [
+        { field: "body.x", message: "is not a known field" },
+        { field: "body.name", message: "must have at most 5 characters" },
+        { field: "body.tags[1]", message: "must be one of a, b" },
+      ],
+    });
+    expect((await post('{"name":"a\\u0000"}')).status).toBe(400);
+    expect((await post('{"name":"a","__proto__":{"x":1}}')).status).toBe(400);
+  });
+});
+
+test.each([
+  ["/crash", 500, "internal"],
+  ["/wrong", 500, "internal"],
+  ["/syntax", 500, "internal"],
+  ["/taken", 409, "conflict"],
+  ["/gone", 503, "unavailable"],
+  ["/partner", 502, "upstream_failed"],
+])("%s answers %i and tells nothing about the inside", async (path, status, error) => {
+  logged.length = 0;
+  const response = await send(path);
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ error });
+  const log = JSON.stringify(logged);
+  // The log has the reason under the id of the answer, but no values of a row.
+  if (status >= 500) expect(log).toContain(response.headers.get("x-request-id") ?? "(missing)");
+  expect(log).not.toContain("a@example.com");
+});
+
+test("a path parameter without a schema stops the start", () => {
+  expect(() => createHandler({ "GET /a/:id": endpoint({}, async () => {}) }, () => ({ user: "" }))).toThrow("GET /a/:id");
+});
+
+test("nothing of the server is in the browser's bundle", async () => {
+  const built = await Bun.build({
+    entrypoints: ["./page.ts"],
+    root: import.meta.dir,
+    target: "browser",
+    files: {
+      "./page.ts": `import type { Api } from "${import.meta.dir}/../routes.ts";
+        import { createClient } from "${import.meta.dir}/client.ts";
+        createClient<Api>()("GET /api/items").then(console.log);`,
+    },
+  });
+  const code = (await built.outputs[0]?.text()) ?? "";
+  expect(code).toContain("GET /api/items");
+  expect(code).not.toMatch(/select|insert into|Bun\./i);
+  expect(code.length).toBeLessThan(4_000);
+});

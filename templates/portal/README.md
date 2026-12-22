@@ -101,7 +101,9 @@ plan that a browser can check (AC-1, AC-3, AC-7, AC-11, AC-12; the test
 titles start with the id) and one per extra journey of its section 6.3:
 keyboard-only triage without a pointer event, the return from the login
 to a deep link, a second tab with a colleague's message, a new build
-while a tab is open, 200 % zoom and reduced motion. Each runs at 390 px
+while a tab is open, 200 % zoom and reduced motion; and one for apps that
+scale to zero and static websites (`at-rest.spec.ts`, on the protocol's
+scenario `asleep`). Each runs at 390 px
 and 1280 px, in the light and the dark theme, in Chromium, against the
 release server with the fake capabilities
 (`e2e/platform.setup.ts` starts them; every page's clock starts at the
@@ -725,6 +727,15 @@ and Architektur) is not drawn; its place comes back with its route.
   below the viewport shows a "N neue Nachrichten ↓" pill instead of
   moving the page. `j` and `k` move through the messages, `r` answers the
   focused one in its thread, Escape leaves the thread.
+- **At rest** (`src/lib/rest.ts`): an app without a replica because nobody
+  asks for it is healthy and says "schläft", in the colour of "gesund", and
+  its tile says that the next request starts it; while that happens it says
+  "wacht auf". "aus" is one that somebody switched off. A project sleeps
+  when its prod does. A fault beside it wins.
+- **A static website** is an app whose environments carry a release
+  (`site`) in place of an image: the same tile with commit, ref and address,
+  without a digest; its card names what prod serves and links the address.
+  The deploy history names images, so it has none for a website and says so.
 - **Projekte:** the group Plattform pinned on top (for those who may read
   it), then the apps, each with its prod state, version, how far prod is
   behind dev, what is open for me and its channel.

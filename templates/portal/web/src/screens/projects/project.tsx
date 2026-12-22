@@ -9,6 +9,7 @@ import { Forbidden } from '@/components/state/forbidden';
 import { Bone, Loading } from '@/components/state/skeleton';
 import { Stale } from '@/components/state/stale';
 import { Button } from '@/components/ui/button';
+import { projectRest } from '@/lib/rest';
 import { cn } from '@/lib/utils';
 import { hasFeature, useChannels, useOffen, useProject, useRetry } from '@/resources';
 import { href, to } from '@/router';
@@ -106,7 +107,7 @@ function Header({ project, snapshot, tab, session }: { project: Project; snapsho
         </Button>
         {project.kind === 'platform' ? <PlatformMark size="lg" /> : <Monogram name={project.name} size="lg" />}
         <h1 className="m-0 text-[22px] font-[650] tracking-tight md:text-[26px]">{project.name}</h1>
-        <HealthMark health={project.health} className="mx-1 text-sm" />
+        <HealthMark health={project.health} rest={projectRest(project)} className="mx-1 text-sm" />
         <Stale snapshot={snapshot} section="delivery" />
         {project.links.map((link) => (
           <JumpLink key={link.label} {...link} />

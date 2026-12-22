@@ -40,6 +40,26 @@ describe('HealthMark', () => {
     expect(shapes.every((d) => d !== undefined && d !== null)).toBe(true);
     expect(new Set(shapes).size).toBe(healths.length);
   });
+
+  test('an app at rest has a word and an icon of its own, in the colour of its health', () => {
+    render(
+      <ul>
+        <li>
+          <HealthMark health="ok" />
+        </li>
+        <li>
+          <HealthMark health="ok" rest="asleep" />
+        </li>
+        <li>
+          <HealthMark health="unknown" rest="waking" />
+        </li>
+      </ul>,
+    );
+    const marks = screen.getAllByRole('listitem').map((li) => li.firstElementChild as HTMLElement);
+    expect(marks.map((m) => m.textContent)).toEqual(['gesund', 'schläft', 'wacht auf']);
+    expect(new Set(marks.map((m) => m.querySelector('svg path')?.getAttribute('d'))).size).toBe(3);
+    expect(marks[1]?.className).toBe(marks[0]?.className ?? '');
+  });
 });
 
 describe('EnvTile', () => {
@@ -66,6 +86,52 @@ describe('EnvTile', () => {
     renderInRuntime(<EnvTile env={env({ status: { ready: false, reason: 'image-pull' } })} now={NOW} />);
     const mark = screen.getByText('nicht bereit: image-pull');
     expect(mark.getAttribute('data-health')).toBe('warn');
+  });
+
+  test('an app that sleeps is healthy, says so, and says how it wakes', async () => {
+    renderInRuntime(
+      <main>
+        <EnvTile env={env({ status: { ready: true, reason: 'asleep' } })} now={NOW} />
+      </main>,
+    );
+    expect(screen.getByText('schläft').getAttribute('data-health')).toBe('ok');
+    expect(screen.getByText('Startet beim nächsten Aufruf von selbst.')).toBeTruthy();
+    expect(screen.queryByText('gesund')).toBeNull();
+    expect(await a11yViolations()).toEqual([]);
+  });
+
+  test('waking, switched off and failing each say something else, none of them that it sleeps', () => {
+    const mark = (overrides: Partial<Environment>) => {
+      const { container, unmount } = renderInRuntime(<EnvTile env={env(overrides)} now={NOW} />);
+      const found = container.querySelector('[data-health]');
+      const said = [found?.textContent, found?.getAttribute('data-health')];
+      expect(screen.queryByText(/Startet beim/)).toBeNull();
+      unmount();
+      return said;
+    };
+    expect(mark({ health: 'unknown', status: { ready: false, reason: 'waking' } })).toEqual(['wacht auf', 'unknown']);
+    expect(mark({ health: 'off', status: { ready: false, reason: 'stopped' } })).toEqual(['aus', 'off']);
+    expect(mark({ health: 'bad', status: { ready: false, reason: 'failed' } })).toEqual(['nicht bereit: failed', 'bad']);
+    expect(mark({ health: 'warn', status: { ready: true, reason: 'asleep' } })).toEqual(['auffällig', 'warn']);
+  });
+
+  test('a static website has the same tile: release, address, no image and no replicas', async () => {
+    const { version: _, ...rest } = env({ url: 'https://website.example.com' });
+    const site: Environment = { ...rest, site: { commit: SHA, title: 'Neue Startseite', ref: 'v7' } };
+    renderInRuntime(
+      <main>
+        <EnvTile env={site} now={NOW} />
+      </main>,
+    );
+    const tile = within(screen.getByRole('article', { name: 'prod: Neue Startseite' }));
+    expect(tile.getByText('gesund')).toBeTruthy();
+    expect(tile.getByRole('button', { name: 'Commit 85b0f53 kopieren' })).toBeTruthy();
+    expect(tile.queryByRole('button', { name: /^Digest/ })).toBeNull();
+    expect(tile.getByText('statische Website')).toBeTruthy();
+    expect(tile.getByText('v7')).toBeTruthy();
+    expect(tile.getByRole('link', { name: 'website.example.com ↗' })).toBeTruthy();
+    expect(shortVersion(site)).toBe('85b0f53');
+    expect(await a11yViolations()).toEqual([]);
   });
 
   test('dev is "auf Stand"; one commit is singular; a sandbox is named by itself and shows when it ends', () => {

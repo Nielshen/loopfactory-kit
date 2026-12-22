@@ -1,0 +1,59 @@
+- main:
+  - heading "Projekte" [level=1]
+  - status
+  - region "Apps · 4":
+    - heading "Apps · 4" [level=2]
+    - article "Katalog":
+      - heading "Katalog" [level=3]:
+        - link "Katalog":
+          - /url: /projekte/katalog
+      - text: schläft
+      - term: Sandboxen
+      - definition: "0"
+      - term: dev
+      - definition: ad4e526
+      - term: prod
+      - definition: 1 hinter dev
+      - link "# katalog ↗":
+        - /url: /chat/c-katalog
+    - article "Kasse":
+      - heading "Kasse" [level=3]:
+        - link "Kasse":
+          - /url: /projekte/kasse
+      - text: wacht auf
+      - term: Sandboxen
+      - definition: "0"
+      - term: dev
+      - definition: /\d+/
+      - term: prod
+      - definition: auf Stand
+      - link "# kasse ↗":
+        - /url: /chat/c-kasse
+    - article "Archiv":
+      - heading "Archiv" [level=3]:
+        - link "Archiv":
+          - /url: /projekte/archiv
+      - text: aus
+      - term: Sandboxen
+      - definition: "0"
+      - term: dev
+      - definition: –
+      - term: prod
+      - definition: 18b4a3c
+      - link "# archiv ↗":
+        - /url: /chat/c-archiv
+    - article "Website":
+      - heading "Website" [level=3]:
+        - link "Website":
+          - /url: /projekte/website
+      - text: gesund
+      - term: Sandboxen
+      - definition: "0"
+      - term: dev
+      - definition: 8a5b201
+      - term: prod
+      - definition: 0766f05 · 2 hinter dev
+      - link "# website ↗":
+        - /url: /chat/c-website
+      - link "website.nordwerk.test ↗ (öffnet website.nordwerk.test)":
+        - /url: https://website.nordwerk.test

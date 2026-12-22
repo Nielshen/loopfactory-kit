@@ -107,6 +107,8 @@ test('the portal code uses the bucket and the stream its app.toml names', async 
 test('the portal image is a static binary alone, not root, on pinned bases', async () => {
   const file = await read('portal', 'Containerfile');
   const channel = /^channel = "([^"]+)"$/m.exec(await read('portal', 'rust-toolchain.toml'))?.[1] ?? '(missing)';
+  // Never a nightly: deny.toml ignores RUSTSEC-2026-0620 for that reason.
+  expect(channel).toMatch(/^\d+\.\d+\.\d+$/);
   const bases = [...file.matchAll(/^FROM (\S+)(?: AS \S+)?$/gm)].map((m) => m[1] ?? '');
   expect(bases).toHaveLength(3);
   expect(bases[0]).toMatch(/^oven\/bun:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/);

@@ -161,9 +161,22 @@ async function shapeFor(template: Template, config: string, app: string): Promis
   return template === 'portal' && config === 'deny.toml' ? forNativeServer(shaped) : shaped;
 }
 
-/** Keys a template sets beyond the shape: scripts that come with ring and two others, by their build.rs's checksum. */
-const beyondTheShape = (template: Template, config: string): readonly string[] =>
-  template === 'portal' && config === 'deny.toml' ? ['bans.build.bypass is not in the shape'] : [];
+/**
+ * What a template sets beyond the shape, as `drift` words it: the one
+ * advisory the portal ignores (its reason is in the file), and scripts that
+ * come with ring and two others, by their build.rs's checksum.
+ */
+function beyondTheShape(template: Template, config: string, own: string): readonly string[] {
+  if (template !== 'portal' || config !== 'deny.toml') return [];
+  const ignored = leaves(Bun.TOML.parse(own)).get('advisories.ignore');
+  expect(Array.isArray(ignored) ? ignored.map((entry: unknown) => (isRecord(entry) ? entry['id'] : entry)) : []).toEqual([
+    'RUSTSEC-2026-0620',
+  ]);
+  return [
+    `advisories.ignore is ${canonical(ignored)}; the shape sets []`,
+    'bans.build.bypass is not in the shape',
+  ];
+}
 
 const LEVELS = ['allow', 'warn', 'deny', 'forbid'];
 
@@ -228,7 +241,7 @@ for (const template of templates) {
     test(`the ${template} template's ${config} has every key and list entry of the harness shape`, async () => {
       const lists = listsOf(config);
       const own = await templateFile(template, config).text();
-      const beyond = [...beyondTheShape(template, config)];
+      const beyond = [...beyondTheShape(template, config, own)];
       expect(drift(await shapeFor(template, config, template), own, lists)).toEqual(beyond);
       // Renamed, the copy still meets the shape rendered for its name.
       expect(drift(await shapeFor(template, config, OTHER_APP), renamedTo(own, template, OTHER_APP), lists)).toEqual(beyond);

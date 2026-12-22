@@ -26,7 +26,7 @@
 //! file counts from the next one on; the server ends the connection when
 //! the old user expires. So is the CA file.
 //!
-//! **Replies** come to [`INBOX_PREFIX`], the app's own.
+//! **Replies** come to [`NatsEnv::inbox_prefix`], the app's own.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -58,13 +58,6 @@ pub const STORE_WITHIN: Duration = Duration::from_millis(2500);
 
 /// The name the server shows for this connection.
 const CLIENT_NAME: &str = "portal";
-
-/// Where replies come to: `<prefix>.<random>.<n>`. The app's own and not the
-/// clients' default `_INBOX`, so that no other user of the account whose
-/// grant is `_INBOX.>` can listen to them. The app's NATS user needs the
-/// permission to subscribe to it: `_INBOX_portal.>` here, and in a copy of
-/// the template the copy's crate name.
-pub const INBOX_PREFIX: &str = concat!("_INBOX_", env!("CARGO_PKG_NAME"));
 
 /// The header a NATS stream deduplicates on.
 const MSG_ID_HEADER: &str = "Nats-Msg-Id";
@@ -103,13 +96,14 @@ impl Nats {
     pub async fn connect(env: &NatsEnv, events: EventSink) -> Result<Self, EnvError> {
         let (violations, _) = broadcast::channel(VIOLATIONS);
         let reported = violations.clone();
+        let inbox = env.inbox_prefix.clone();
         let mut options = sign_in(env.credentials.clone())?
             .name(CLIENT_NAME)
-            .custom_inbox_prefix(INBOX_PREFIX)
+            .custom_inbox_prefix(&env.inbox_prefix)
             .retry_on_initial_connect()
             .reconnect_delay_callback(pause_before)
             .event_callback(move |event| {
-                on_event(&event, &reported, &events);
+                on_event(&event, &inbox, &reported, &events);
                 std::future::ready(())
             });
         if let Some(ca) = &env.ca {
@@ -291,7 +285,12 @@ fn section(creds: &str, name: &str) -> Option<String> {
 
 /// Passes a refused publish on to the calls and every other event to the
 /// log, by a fixed name: the server's text can hold subjects and addresses.
-fn on_event(event: &Event, violations: &broadcast::Sender<Arc<str>>, events: &EventSink) {
+fn on_event(
+    event: &Event,
+    inbox: &str,
+    violations: &broadcast::Sender<Arc<str>>,
+    events: &EventSink,
+) {
     match event {
         Event::Connected => events(Level::Info, "nats.connected"),
         Event::Disconnected => events(Level::Error, "nats.disconnected"),
@@ -303,7 +302,7 @@ fn on_event(event: &Event, violations: &broadcast::Sender<Arc<str>>, events: &Ev
             // Fails when no call is waiting: then nobody needs to know.
             Some(subject) => drop(violations.send(subject.into())),
             // Then no reply ever arrives: every call would be a timeout.
-            None if text.contains(INBOX_PREFIX) => events(Level::Error, "nats.inbox-refused"),
+            None if text.contains(inbox) => events(Level::Error, "nats.inbox-refused"),
             None => events(Level::Error, "nats.server-error"),
         },
         Event::ClientError(ClientError::Other(text)) => events(Level::Error, failed_attempt(text)),

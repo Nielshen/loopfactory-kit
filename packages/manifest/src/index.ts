@@ -15,5 +15,9 @@ export {
   outboundHost,
   parseAppManifest,
 } from "./parse.ts";
+export { renderCaddyfile } from "./caddyfile.ts";
 export { DEFAULT_APP_PORT, renderStandalone } from "./standalone.ts";
+export { standaloneBundle } from "./standalone-bundle.ts";
+export type { NeededSecret, StandaloneBundle } from "./standalone-bundle.ts";
+export { STANDALONE_SECRET_KEYS } from "./standalone-wiring.ts";
 export type * from "./types.ts";

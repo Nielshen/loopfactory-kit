@@ -1,0 +1,26 @@
+# Every field a service can ask for; no template uses them all.
+schema = 1
+kind = "service"
+
+[network]
+outbound = ["api.payments.example", "smtp.example.net:587"]
+public = ["shop.example.com", "www.example.com"]
+
+[scaling]
+min_replicas = 2
+max_replicas = 4
+
+[capabilities]
+postgres = true
+blobstore = true
+keyvalue = { buckets = ["sessions"] }
+messaging = { streams = ["orders"] }
+platform = ["identity"]
+
+[[call]]
+app = "billing"
+subject = "billing.invoice.create"
+
+[[service]]
+name = "pdf"
+runtime = "native"

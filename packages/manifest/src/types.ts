@@ -171,44 +171,129 @@ export interface StandaloneContext {
    * An RFC 1035 label, since it names the Service.
    */
   appName: string;
-  /** The port the app's container listens on; 8080 by default. */
+  /**
+   * The app's container image, best by digest. With it the result holds a
+   * Deployment; without it your own Deployment carries `podLabels`, `env`,
+   * `volumes` and `volumeMounts` from the result.
+   */
+  image?: string;
+  /** An existing `kubernetes.io/dockerconfigjson` Secret for a private registry. */
+  imagePullSecret?: string;
+  /**
+   * The app is a WebAssembly component, which no container image holds: no
+   * Deployment, whatever `image` says, and a warning.
+   */
+  component?: boolean;
+  /** The port the app's container listens on; 8080 by default. Given, it is also set as `PORT`. */
   port?: number;
+  /** The port that answers the probes on `/healthz`, when it is not `port`. Given, it is also set as `HEALTH_PORT`. */
+  healthPort?: number;
   /**
    * An existing Secret holding the Postgres connection string, wired as
-   * `DATABASE_URL`. `key` is `url` by default. Only used with `postgres`.
+   * `DATABASE_URL`. `key` is `url` by default. With `caKey`, that key holds
+   * the CA of the server's certificate, mounted as a file. Only used with
+   * `postgres`.
    */
-  postgresUrlSecret?: SecretKeyRef;
+  postgresUrlSecret?: SecretKeyRef & { caKey?: string };
+  /** The port the Postgres pods listen on; 5432 by default. As with `natsPort`, not the Service's. */
+  postgresPort?: number;
   /**
    * The NATS server, wired as `NATS_URL`, such as `nats://nats.nats:4222`.
    * Must not carry credentials. Only used with `keyvalue`, `messaging` or
-   * `[[call]]`.
+   * `[[call]]`. Not together with `natsSecret`.
    */
   natsUrl?: string;
   /**
+   * An existing Secret with the keys `url`, `ca.crt` and `creds`: a NATS
+   * server with TLS and a user for the app. Used like `natsUrl`.
+   */
+  natsSecret?: SecretRef;
+  /**
    * The port the NATS pods listen on, when it differs from the URL's port
-   * (a Service port mapped to another target port). A NetworkPolicy
-   * matches the pod's port, not the Service's.
+   * (a Service port mapped to another target port), or from 4222 with
+   * `natsSecret`. A NetworkPolicy matches the pod's port, not the Service's.
    */
   natsPort?: number;
   /**
-   * The ingress controller's namespace. With it, only pods there reach the
-   * app port; without it, pods of every namespace do.
+   * An existing Secret with the keys `region`, `bucket`, `access-key-id`,
+   * `secret-access-key` and, for any store but AWS, `endpoint`; wired as the
+   * `FILES_S3_*` variables `@loopfactory/files` reads. Only used with
+   * `blobstore`.
+   */
+  s3Secret?: SecretRef;
+  /**
+   * An existing Secret with the keys `issuer`, `client-id` and, for a
+   * confidential client, `client-secret`; wired as `OIDC_ISSUER`,
+   * `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. `app.toml` has no field for
+   * it, so it is wired whenever it is given.
+   */
+  oidcSecret?: SecretRef;
+  /** Further variables, in clear text in the result: never a secret. */
+  env?: Readonly<Record<string, string>>;
+  /** Outside addresses the app may reach, such as a managed database's. */
+  allowEgress?: readonly EgressRule[];
+  /**
+   * Opens the ports of `outbound`, and 443 for S3 and OIDC, to every public
+   * address, since a plain NetworkPolicy cannot name hosts. `false` by
+   * default: they stay closed.
+   */
+  openOutbound?: boolean;
+  /**
+   * The Gateway that serves the `public` domains: they become an
+   * `HTTPRoute`. Without it they become an `Ingress`.
+   */
+  gateway?: GatewayRef;
+  /**
+   * The namespace of the pods that send the requests: the Gateway's proxy or
+   * the ingress controller. With it, only pods there reach the app port;
+   * without it, pods of every namespace do.
    */
   ingressNamespace?: string;
   /** The Ingress's class; without it, the cluster's default class serves it. */
   ingressClassName?: string;
 }
 
-export interface SecretKeyRef {
+export interface SecretRef {
   name: string;
+}
+
+export interface SecretKeyRef extends SecretRef {
   key?: string;
+}
+
+/** A Gateway of the Gateway API, by the names an `HTTPRoute` attaches to. */
+export interface GatewayRef {
+  name: string;
+  /** The Gateway's namespace; the app's without it. */
+  namespace?: string;
+  /** One listener of the Gateway; all of them without it. */
+  sectionName?: string;
+}
+
+export interface EgressRule {
+  /** `203.0.113.7/32` or `2001:db8::/48`. */
+  cidr: string;
+  /** A TCP port. */
+  port: number;
 }
 
 export type StandaloneEnvVar =
   | { name: string; value: string }
-  | { name: string; valueFrom: { secretKeyRef: { name: string; key: string } } };
+  | { name: string; valueFrom: { secretKeyRef: { name: string; key: string; optional?: true } } };
 
-/** A plain Kubernetes object: `NetworkPolicy`, `Service` or `Ingress`. */
+/** A volume with one Secret's files, for the app's pod. */
+export interface StandaloneVolume {
+  name: string;
+  secret: { secretName: string; defaultMode: number; items: { key: string; path: string }[] };
+}
+
+export interface StandaloneVolumeMount {
+  name: string;
+  mountPath: string;
+  readOnly: true;
+}
+
+/** A plain Kubernetes object: `NetworkPolicy`, `Service`, `Deployment`, `HTTPRoute` or `Ingress`. */
 export interface KubeObject {
   apiVersion: string;
   kind: string;
@@ -218,17 +303,23 @@ export interface KubeObject {
 
 export type StandaloneWarningCode =
   | "outbound-not-enforced"
+  | "egress-closed"
+  | "variable-missing"
   | "postgres-unwired"
   | "nats-unwired"
+  | "nats-resources-not-created"
+  | "call-needs-app"
   | "blobstore-unsupported"
   | "service-not-rendered"
   | "platform-capability-not-available"
   | "static-not-in-cluster"
-  | "scaling-not-rendered";
+  | "scaling-not-rendered"
+  | "image-not-pinned"
+  | "component-not-rendered";
 
 export interface StandaloneWarning {
   code: StandaloneWarningCode;
-  /** Field path in `app.toml`, such as `network.outbound[0]`. */
+  /** Field path in `app.toml`, such as `network.outbound[0]`; a context field for `image`. */
   path: string;
   message: string;
 }
@@ -247,6 +338,10 @@ export interface StandaloneResult {
   podLabels: Record<string, string>;
   /** Environment entries for the app's container. */
   env: StandaloneEnvVar[];
+  /** Files the `env` entries point at; absent when there are none. */
+  volumes?: StandaloneVolume[];
+  volumeMounts?: StandaloneVolumeMount[];
+  /** In the order to apply them: the policy stands before the first pod. */
   objects: KubeObject[];
   /** What the standalone target does not render or cannot enforce. */
   warnings: StandaloneWarning[];

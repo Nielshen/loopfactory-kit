@@ -1,6 +1,7 @@
 # @loopfactory/manifest
 
-The schema of an app's `app.toml`, its parser and `lf-manifest check`.
+The schema of an app's `app.toml`, its parser, `lf-manifest check`, and
+`lf-manifest standalone`, which renders it for any Kubernetes cluster.
 `app.toml` lives next to the app and names what the app asks the
 platform for; everything it does not name is denied. The platform renders
 network rules, roles and routes from it after checking each request
@@ -107,7 +108,8 @@ service names.
 ## Use
 
 ```sh
-bunx lf-manifest check [dir]    # reads dir/app.toml; exit 0 valid, 1 invalid, 2 usage
+bunx lf-manifest check [dir]         # reads dir/app.toml; exit 0 valid, 1 invalid, 2 usage
+bunx lf-manifest standalone --help   # plain Kubernetes YAML from it, see below
 ```
 
 ```ts
@@ -125,74 +127,96 @@ if ("errors" in result) {
 
 `renderStandalone(manifest, ctx)` renders the same `app.toml` into plain
 Kubernetes objects, so a kit app runs on any cluster without the
-platform. It needs no platform component and renders no Deployment: your
-Deployment carries the returned `podLabels` and `env`.
+platform. It is a pure function and needs no platform component. The guide
+for a person who leaves is [`docs/leaving.md`](../../docs/leaving.md); the
+command is `lf-manifest standalone`, and `standaloneBundle(manifest, ctx)`
+returns the files it writes, for tools of your own.
 
 ```ts
 import { parseAppManifest, renderStandalone } from "@loopfactory/manifest";
 
 const parsed = parseAppManifest(text);
 if ("errors" in parsed) throw new Error("invalid app.toml");
-const { podLabels, env, objects, warnings } = renderStandalone(parsed.manifest, {
+const { objects, warnings } = renderStandalone(parsed.manifest, {
   namespace: "shop",
   appName: "web",                               // an RFC 1035 label: it names the Service
-  port: 8080,                                   // the container port, 8080 by default
-  postgresUrlSecret: { name: "web-db" },        // key "url" by default
-  natsUrl: "nats://nats.nats:4222",             // no credentials in the URL
-  natsPort: 4222,                               // the NATS pods' port, if not the URL's
-  ingressNamespace: "ingress-nginx",            // only the controller reaches the app
-  ingressClassName: "nginx",                    // else the cluster's default class
+  image: "registry.example.com/web@sha256:…",   // without it: no Deployment
+  port: 8080,                                   // the container port, 8080 by default; given, also set as PORT
+  gateway: { name: "public", namespace: "edge" }, // else an Ingress, ingressClassName names its class
+  ingressNamespace: "edge",                     // only the proxy's pods reach the app
+  postgresUrlSecret: { name: "web-postgres" },  // key "url" by default; caKey for a CA of your own
+  natsSecret: { name: "web-nats" },             // or natsUrl, for a server without TLS and user
+  s3Secret: { name: "web-s3" },
+  allowEgress: [{ cidr: "203.0.113.7/32", port: 5432 }],
 });
 ```
 
 | `app.toml` | Rendered |
 | --- | --- |
-| always | a `NetworkPolicy` for the pods with `app.kubernetes.io/name: <appName>`: ingress closed, egress DNS only (`kube-dns` in `kube-system`, port 53) |
-| `public` | ingress on the app port from pods in `ingressNamespace`, or in every namespace without it; a `Service` on port 80 and an `Ingress` with one rule per domain and TLS from the Secret `<appName>-tls`, which you provide |
-| `postgres` with `postgresUrlSecret` | `DATABASE_URL` from the Secret by `secretKeyRef`; egress on TCP 5432 to pods in the cluster |
-| `keyvalue`, `messaging` or `[[call]]` with `natsUrl` | `NATS_URL`; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default) |
-| `outbound` | nothing: each entry stays closed and becomes a warning |
-| `blobstore`, `[[service]]` | nothing, with a warning |
+| always | a `NetworkPolicy` for the pods with `app.kubernetes.io/name: <appName>`, which denies them everything but what this table names: ingress closed, egress DNS only (`kube-dns` in `kube-system`, port 53) |
+| always, with `image` | a `Deployment` that meets the Pod Security Standard `restricted`: user 1000, read-only root, `/tmp` as an `emptyDir`, probes on `/healthz`. Without `image`, your own Deployment carries `podLabels`, `env`, `volumes` and `volumeMounts` from the result |
+| `public` | ingress on the app port from pods in `ingressNamespace`, or in every namespace without it; a `Service` on port 80; with `gateway` an `HTTPRoute`, whose TLS is the Gateway's; else an `Ingress` with one rule per domain and TLS from the Secret `<appName>-tls`, which you provide |
+| `postgres` with `postgresUrlSecret` | `DATABASE_URL` from the Secret by `secretKeyRef`; with `caKey` the CA as a file, named by `PGSSLROOTCERT` and `NODE_EXTRA_CA_CERTS`; egress to pods in the cluster on `postgresPort` (5432 by default) |
+| `keyvalue`, `messaging` or `[[call]]` | with `natsSecret`: `NATS_URL`, and `NATS_CA` and `NATS_CREDS` as files, `NATS_INBOX_PREFIX` as `_INBOX_<appName>`; with `natsUrl`: `NATS_URL` alone; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default). Buckets, streams and called apps become warnings: you create them |
+| `blobstore` with `s3Secret` | the `FILES_S3_*` variables of `@loopfactory/files`; without it a warning |
+| `outbound` | each entry becomes a warning; closed, or with `openOutbound` its port open to every public address |
 | `platform` | nothing: each entry becomes a warning with code `platform-capability-not-available` |
-| `[scaling]` | nothing: warning with code `scaling-not-rendered` (plain Kubernetes has no HTTP scale-to-zero; the KEDA HTTP add-on brings it) |
-| `kind = "static"` | no cluster objects (`objects: []`, `podLabels: {}`), `staticSite` metadata (`dir`, `spa`, `hosts`) and a `static-not-in-cluster` note |
+| `[[service]]` | nothing, with a warning |
+| `[scaling]` | `min_replicas`, at least 1; warning with code `scaling-not-rendered` (plain Kubernetes has no HTTP scale-to-zero; the KEDA HTTP add-on brings it) |
+| `kind = "static"` | no cluster objects (`objects: []`, `podLabels: {}`), `staticSite` metadata (`dir`, `spa`, `hosts`) and a `static-not-in-cluster` note; `renderCaddyfile(staticSite)` serves it |
+
+`oidcSecret` is wired whenever it is given, since `app.toml` has no field
+for it: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`. `env` adds
+further variables in clear text. The keys of the Secrets are
+`STANDALONE_SECRET_KEYS`.
 
 Connection strings only ever come from Secrets you reference; the result
 holds no secret value, and a `natsUrl` with credentials is refused. A
 capability without its context entry stays closed with a warning, and a
 context entry without its capability is not wired. Postgres and NATS are
-opened only to pods inside the cluster, not to outside addresses: for a
-managed database outside the cluster, add a policy of your own. An
-ingress controller on the host network may need one too.
+opened only to pods inside the cluster: for a managed one outside it, add
+its address to `allowEgress`. S3 and OIDC are HTTPS, usually outside, so
+they need a rule for 443 in `allowEgress`, or `openOutbound`. A warning
+stays until such a rule is there, since the address stands in a Secret: a
+store on another port or at a private address needs a rule of its own.
 
 Assumptions about the cluster:
 
+- **Kubernetes 1.30 or later**, for the `preStop` sleep, with a network
+  plugin that enforces `NetworkPolicy`.
 - **DNS** is CoreDNS with the label `k8s-app: kube-dns` in `kube-system`.
   NodeLocal DNSCache, or a distribution with other DNS labels or
   namespaces, needs a DNS rule of your own.
 - **Ports** in a `NetworkPolicy` match the pod's port, not the Service's.
   If the NATS Service maps its port to another target port, pass that
-  target port as `natsPort`. Postgres is assumed on 5432, since the
-  connection string stays in the Secret.
-- **Ingress:** without `ingressNamespace`, every pod in the cluster
-  reaches the app port, not only the ingress controller; name the
-  controller's namespace to narrow it. Without `ingressClassName`, the
-  cluster needs a default `IngressClass`.
+  target port as `natsPort`. Postgres is assumed on 5432, or
+  `postgresPort`, since the connection string stays in the Secret.
+- **Requests** come from pods. Without `ingressNamespace`, every pod in the
+  cluster reaches the app port; name the proxy's namespace to narrow it. A
+  proxy on the host network, or Cilium's own Gateway, is no pod to a
+  `NetworkPolicy` and may need a policy of your own. Without `gateway` and
+  `ingressClassName`, the cluster needs a default `IngressClass`.
 - **Names:** `namespace` is an RFC 1123 label, `appName` an RFC 1035
   label (it starts with a letter), and Secret and class names RFC 1123
   subdomains. An invalid context throws.
 
+A WebAssembly component is no container image: with `component: true` there
+is no `Deployment` and a warning. The command sees it by the app's
+`.wash/config.yaml`, since `app.toml` does not say it.
+
+The golden bundles in [`golden/`](golden) show the output for each template
+and for an `app.toml` that uses every field. The tests hold the objects to a
+hand-written list of the fields Kubernetes knows, not to an API server.
+
 **Why `outbound` stays closed.** A plain `NetworkPolicy` matches IP
 blocks, not host names, and the addresses behind a name change. The
-standalone target could open TCP 443 to every address, which lets the app
-reach any host, or keep egress closed, which breaks an app that needs its
-outside hosts until the operator opens them. It keeps egress closed: a
-manifest never opens more on a plain cluster than it names. Each
-`outbound` entry comes back as a warning with code
-`outbound-not-enforced`, so you can open it with a policy of your own or
-a CNI that filters by name (Cilium's `toFQDNs`, for instance). This
-choice is open for review; the platform's own renderer enforces the
-hosts by name.
+standalone target keeps egress closed by default: a manifest never opens
+more on a plain cluster than it names. An app that needs its outside hosts
+then fails until the operator opens them, so each `outbound` entry comes
+back as a warning with code `outbound-not-enforced`. There are three ways:
+`allowEgress` for an address that does not change, `openOutbound` for the
+declared ports to every public address (never a private one), or a CNI that
+filters by name (Cilium's `toFQDNs`, for instance), as the platform does.
 
 **Why `platform` renders nothing.** The platform capabilities are
 services the platform runs, scoped to the tenant and the app; a plain

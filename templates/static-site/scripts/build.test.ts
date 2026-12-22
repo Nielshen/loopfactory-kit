@@ -67,6 +67,9 @@ describe("the output directory", () => {
         await expect(buildStaticSite(root)).rejects.toThrow("static-site build refused");
       }
       expect(await Bun.file(join(outside, "out/keep.txt")).text()).toBe("mine");
+      await symlink(join(root, "src"), join(root, "pages"));
+      await setDir("pages/new");
+      await expect(buildStaticSite(root)).rejects.toThrow("must not be in src/");
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
@@ -135,7 +138,7 @@ describe("static/", () => {
     expect(await read("dist/index.html")).toContain('href="/favicon.ico"');
   });
 
-  test.each(["static/.env", "static/.well-known/.env", "static/.git/config"])("refuses %p, which would be public", async (path) => {
+  test.each(["static/.env", "src/.drafts/a.html", "static/.well-known/.env", "static/.git/config"])("refuses %p, which would be public", async (path) => {
     await write(path, "x");
     await expect(buildStaticSite(root)).rejects.toThrow("would be public");
   });

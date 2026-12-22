@@ -32,16 +32,13 @@ async function assertSafeOutDir(rootDir: string, dir: string): Promise<string> {
   if (fromRoot === "" || fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
     throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} must stay strictly inside ${rootDir}`);
   }
-  // Lower case: macOS treats `SRC` and `src` as one directory.
-  const top = fromRoot.split(sep)[0]!.toLowerCase();
-  if (top.startsWith(".") || RESERVED.includes(top)) {
-    throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} must not be in ${top}/`);
-  }
+  assertNotReserved(dir, fromRoot);
   const existing = await nearestExisting(out);
   const real = relative(await realpath(rootDir), await realpath(existing === out ? dirname(out) : existing));
   if (real === ".." || real.startsWith(`..${sep}`) || isAbsolute(real)) {
     throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} leads out of ${rootDir} through a link`);
   }
+  assertNotReserved(dir, real);
   if (existing !== out) return out;
   if (!(await lstat(out)).isDirectory()) {
     throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} is not a directory`);
@@ -51,6 +48,14 @@ async function assertSafeOutDir(rootDir: string, dir: string): Promise<string> {
     throw new Error(`static-site build refused: ${out} holds files this build did not make; move them or delete the directory`);
   }
   return out;
+}
+
+function assertNotReserved(dir: string, fromRoot: string): void {
+  // Lower case: macOS treats `SRC` and `src` as one directory.
+  const top = fromRoot.split(sep)[0]!.toLowerCase();
+  if (top.startsWith(".") || RESERVED.includes(top)) {
+    throw new Error(`static-site build refused: [static] dir ${JSON.stringify(dir)} must not be in ${top}/`);
+  }
 }
 
 /** The path itself, or its nearest parent that exists. */
@@ -142,9 +147,9 @@ export async function buildStaticSite(root: string): Promise<BuildResult> {
     throw new Error(`static-site build refused: ${unhashed} has no content hash, so it must not be in ${ASSETS}/`);
   }
 
-  const hidden = fixed.find((path) => path.split("/").some((name) => name.startsWith(".") && name !== PUBLIC_DOT_NAME));
+  const hidden = [...pages, ...fixed].find((path) => path.split("/").some((name) => name.startsWith(".") && name !== PUBLIC_DOT_NAME));
   if (hidden !== undefined) {
-    throw new Error(`static-site build refused: static/${hidden} would be public; of the dot names only ${PUBLIC_DOT_NAME}/ may be`);
+    throw new Error(`static-site build refused: ${hidden} would be public; of the dot names only ${PUBLIC_DOT_NAME}/ may be`);
   }
 
   const output = await bundle(srcDir, pages);

@@ -64,8 +64,8 @@ by building and running the console.
 | RPC | `connectrpc`, `prost` | instead of the `tonic` transport; the runtime is still open |
 | Async helpers | `tokio` | only `rt`, `sync`, `time`, `macros`, `io-util`; a native server also `net`, `rt-multi-thread`, `signal` |
 | HTTP server, native server only | `hyper`, `hyper-util`, `http-body-util` | in the one module that accepts connections (`use = "server"`). See [the amendment](#amendment-2026-12-22-a-native-server) |
-| NATS client, native server only | `async-nats` | in the one module that implements the kit traits (`use = "server"`); app code uses `kit::bus` and `kit::kv`. See [the amendment](#amendment-2026-12-22-a-native-server) |
-| Tests of the NATS client, tests only | `nkeys`, `tokio-rustls` | dev-dependencies only (`use = "dev"`), at the versions `async-nats` brings |
+| NATS client, native server only | `async-nats`, `nkeys` | in the one module that implements the kit traits (`use = "server"`); app code uses `kit::bus` and `kit::kv`. See [the amendment](#amendment-2026-12-22-a-native-server) |
+| Tests of the NATS client, tests only | `tokio-rustls` | a dev-dependency only (`use = "dev"`), at the version `async-nats` brings |
 | Serialisation | `serde`, `serde_json` | |
 | Validation | `garde`, `validator` | `garde` first, with its `derive` feature only |
 | TypeScript types, OpenAPI | `ts-rs`, `utoipa` | `ts-rs` in tests only, never compiled into what ships; its output is committed |
@@ -204,10 +204,13 @@ traits. Added, with `use = "server"`:
 - `async-nats` `=0.53.0`, without default features: core, JetStream and
   key-value, TLS through `rustls` with `ring`. No websockets, no object
   store.
+- `nkeys` `=0.4.5`, already in the tree of `async-nats`: the server signs in
+  with the creds file as it is at each connection, so a rotated one needs
+  no restart. `async-nats` reads the file once.
 - `tokio`'s features `net`, `rt-multi-thread` and `signal`.
 
-And for its tests, as dev-dependencies: `nkeys` `=0.4.5` and `tokio-rustls`
-`=0.26.6`, both already in the tree of `async-nats`.
+And for its tests, as a dev-dependency: `tokio-rustls` `=0.26.6`, already in
+the tree of `async-nats`.
 
 Their transitive crates come with them, at the versions of
 [`templates/portal/Cargo.lock`](../templates/portal/Cargo.lock). The

@@ -59,9 +59,10 @@ insta = { version = "=1.49.0", default-features = false }
 # (a child process per case) and no `timeout`.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
-# Tests only, at the versions `async-nats` brings anyway: a user key to sign in
-# with, and the server side of a TLS connection.
+# The key of the app's NATS user, for `src/nats.rs` only: it signs in with the
+# creds file as it is at each connection. At the version `async-nats` brings.
 nkeys = "=0.4.5"
+# Tests only, at the version `async-nats` brings: the server side of TLS.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 [dependencies]
@@ -75,6 +76,7 @@ getrandom.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+nkeys.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -90,7 +92,6 @@ proptest.workspace = true
 # The tests of `src/server.rs` speak HTTP over a plain socket, those of
 # `src/nats.rs` run a small NATS server of their own (`tests/common/nats.rs`),
 # with TLS and the check of a user key's signature.
-nkeys.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tokio-rustls.workspace = true
 

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use portal::env::{Credentials, NatsEnv};
 use portal::kit::{Bus, Entry, KitError, Kv, Published, Stream};
-use portal::nats::{EventSink, Nats};
+use portal::nats::{EventSink, INBOX_PREFIX, Nats};
 use stub::{Stub, World, lock};
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -281,6 +281,14 @@ async fn what_cannot_go_on_the_wire_is_denied(nats: &Nats) {
             .await;
     }
     assert_denied(nats.bucket("no.bucket").get("a")).await;
+    let kv = nats.bucket("state");
+    for key in ["", ".a", "a.", "a..b", "a b", "a.*", ">"] {
+        assert_denied(kv.get(key)).await;
+        assert_denied(kv.put(key, b"x".to_vec())).await;
+        assert_denied(kv.create(key, b"x".to_vec())).await;
+        assert_denied(kv.update(key, b"x".to_vec(), 1)).await;
+        assert_denied(kv.delete(key)).await;
+    }
 }
 
 async fn every_check(nats: &Nats) {
@@ -349,6 +357,91 @@ async fn a_write_beside_one_in_flight_is_a_revision_mismatch() {
     kv.update("a", b"2".to_vec(), first).await.unwrap();
 }
 
+/// On one bucket and even one key: the refused write ends as `Denied`, and
+/// the read that may take place goes on.
+#[tokio::test]
+async fn a_refused_write_ends_no_read_beside_it() {
+    let mut world = world();
+    let read = "$JS.API.DIRECT.GET.KV_readonly.$KV.readonly.slow";
+    world.silent.push(read.to_owned());
+    let stub = Stub::start(world, None).await;
+    let nats = connected(&anonymous(stub.address)).await;
+    let kv = nats.bucket("readonly");
+    assert_eq!(kv.get("open").await, Ok(None));
+    let (reading, written) = tokio::join!(kv.get("slow"), async {
+        until("read", || {
+            lock(&stub.world).sent.iter().any(|(on, ..)| on == read)
+        })
+        .await;
+        kv.put("slow", b"x".to_vec()).await
+    });
+    assert!(matches!(written, Err(KitError::Denied(_))), "{written:?}");
+    assert_eq!(reading, Err(KitError::Timeout));
+}
+
+/// The app's own inbox, and nothing else is subscribed to.
+#[tokio::test]
+async fn replies_come_to_the_apps_own_inbox() {
+    let stub = Stub::start(world(), None).await;
+    let nats = connected(&anonymous(stub.address)).await;
+    nats.request("svc.echo", b"x".to_vec(), PATIENCE)
+        .await
+        .unwrap();
+    nats.bucket("state").put("a", b"1".to_vec()).await.unwrap();
+    let subscribed = lock(&stub.world).subscribed.clone();
+    let own = format!("{INBOX_PREFIX}.");
+    assert_ne!(subscribed, Vec::<String>::new());
+    assert!(
+        subscribed.iter().all(|subject| subject.starts_with(&own)),
+        "{subscribed:?}"
+    );
+}
+
+fn creds_file(jwt: &str, seed: &str) -> String {
+    format!(
+        "-----BEGIN NATS USER JWT-----\n{jwt}\n------END NATS USER JWT------\n\n-----BEGIN USER NKEY SEED-----\n{seed}\n------END USER NKEY SEED------\n"
+    )
+}
+
+/// The platform replaces the file; the next connection signs in with the
+/// new user, and the old one is refused by then.
+#[tokio::test]
+async fn a_rotated_creds_file_counts_from_the_next_connection_on() {
+    let dir = TempDir::new("rotated");
+    let file = dir.0.join("user.creds");
+    let user = |jwt: &str| {
+        let key = nkeys::KeyPair::new_user();
+        std::fs::write(&file, creds_file(jwt, &key.seed().unwrap())).unwrap();
+        Some((jwt.to_owned(), key.public_key()))
+    };
+    let mut world = world();
+    world.user = user("old.user.jwt");
+    let mut stub = Stub::start(world, None).await;
+    let env = NatsEnv {
+        credentials: Some(Credentials::File(file.clone())),
+        ..anonymous(stub.address)
+    };
+    let (sink, seen) = recording();
+    let nats = Nats::connect(&env, sink).await.unwrap();
+    until("connected", || nats.is_connected()).await;
+
+    // Half way through, the file cannot be read: out, but trying again.
+    lock(&stub.world).user = user("new.user.jwt");
+    let rotated = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "").unwrap();
+    stub.stop().await;
+    until("disconnected", || !nats.is_connected()).await;
+    stub.restart().await;
+    until("refused", || {
+        lock(&seen).contains(&"nats.credentials-refused")
+    })
+    .await;
+    std::fs::write(&file, rotated).unwrap();
+    until("connected again", || nats.is_connected()).await;
+    let reply = nats.request("svc.echo", b"x".to_vec(), PATIENCE).await;
+    assert_eq!(reply, Ok(b"x".to_vec()));
+}
+
 #[tokio::test]
 async fn it_starts_without_nats_and_comes_back_when_nats_does() {
     let mut stub = Stub::start(world(), None).await;
@@ -404,13 +497,7 @@ async fn it_signs_in_with_a_creds_file_or_its_two_values() {
     let stub = Stub::start(world, None).await;
     let dir = TempDir::new("creds");
     let file = dir.0.join("user.creds");
-    std::fs::write(
-        &file,
-        format!(
-            "-----BEGIN NATS USER JWT-----\n{jwt}\n------END NATS USER JWT------\n\n-----BEGIN USER NKEY SEED-----\n{seed}\n------END USER NKEY SEED------\n"
-        ),
-    )
-    .unwrap();
+    std::fs::write(&file, creds_file(jwt, &seed)).unwrap();
     let with = |credentials| NatsEnv {
         credentials,
         ..anonymous(stub.address)
@@ -617,7 +704,7 @@ accounts {{
     jetstream: enabled
     users: [
       {{ user: admin, password: admin }}
-      {{ user: portal, password: portal, permissions: {{ publish: [{granted}], subscribe: ["_INBOX.>"] }} }}
+      {{ user: portal, password: portal, permissions: {{ publish: [{granted}], subscribe: ["{INBOX_PREFIX}.>"] }} }}
     ]
   }}
 }}

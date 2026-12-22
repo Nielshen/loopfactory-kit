@@ -39,6 +39,8 @@ pub(crate) struct World {
     pub user: Option<(String, String)>,
     /// Every message sent: subject, headers as text, body.
     pub sent: Vec<(String, String, Vec<u8>)>,
+    /// Every subject subscribed to.
+    pub subscribed: Vec<String>,
     log: Vec<Record>,
 }
 
@@ -166,9 +168,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
                     welcome = self.may_connect(&serde_json::from_str(options).unwrap());
                 }
                 ["PING"] => self.write(b"PONG\r\n").await?,
-                ["SUB", subject, .., id] => self
-                    .subscriptions
-                    .push(((*subject).to_owned(), (*id).to_owned())),
+                ["SUB", subject, .., id] => {
+                    lock(&self.world).subscribed.push((*subject).to_owned());
+                    self.subscriptions
+                        .push(((*subject).to_owned(), (*id).to_owned()));
+                }
                 ["PUB" | "HPUB", subject, rest @ ..] => {
                     let headers = *words.first().unwrap() == "HPUB";
                     self.publish(subject, rest, headers).await?;

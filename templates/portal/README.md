@@ -224,7 +224,9 @@ or an exploit. Allow DNS and the NATS servers, and nothing else.
 **The Gateway must limit what one client takes.** Behind it every
 connection has the Gateway's address, so the server counts all clients
 together: one could take all 1024 connections, all 128 requests, or, with
-a session, the room for large answers and the two places for exports.
+a session, the two places for exports and the room for unread answers,
+large or small. 270 unread connections with pages of 63 KB fill the small
+one: the API then answers `503`, while the page itself (`/`) still loads.
 Limit per client:
 
 - the connections, and the requests running at once;
@@ -238,13 +240,15 @@ no HTTP/2, no upgrade.
 **Ingress to 8080 from the Gateway alone.** The limits above, TLS and HSTS
 are the Gateway's, and another pod would pass them by.
 
-**At least 256 MB of memory.** The process takes about 8 MB when nothing
-happens, and what clients can make it hold adds up: 16 MiB each for the
-small and the large answers, two exports of 4 MiB with what they are made
-from, and 64 KiB of a body on each of 1024 connections, with buffers and
-the allocator's share. Measured: 1000 clients with such a body, in chunks
-of one byte, take the process to 135 MB; answers and exports come on top.
-With less memory, slow clients could end the process.
+**A memory limit of 512 MB, never below 256.** The process takes about
+8 MB when nothing happens, and what clients can make it hold adds up:
+16 MiB each for the small and the large answers, two exports of 4 MiB with
+what they are made from, and 64 KiB of a body on each of 1024 connections,
+with buffers and the allocator's share. Measured on macOS: 1000 clients
+with such a body, in chunks of one byte, take the process to about 160 MB,
+and everything together to 188 MB. Linux also counts the buffers of the
+pod's sockets towards its limit, which that number does not hold. With too
+little memory, slow clients could end the process.
 
 **An open-file limit well above 1100:** 1024 connections, 64 for probes,
 NATS, the listeners and the runtime's own. 4096 is enough. At the limit the

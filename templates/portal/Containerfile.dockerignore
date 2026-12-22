@@ -1,0 +1,9 @@
+# What never goes into the image's build: history, installs, build output.
+.git
+**/.DS_Store
+**/node_modules
+**/target
+**/artifacts
+**/dist
+**/dist-demo
+**/.env*

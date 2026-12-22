@@ -98,6 +98,29 @@ test('the portal code uses the bucket and the stream its app.toml names', async 
   expect(typeof messaging === 'object' ? messaging.streams : []).toEqual([constant('STREAM') ?? '(missing)']);
 });
 
+test('the portal image is a static binary alone, not root, on pinned bases', async () => {
+  const file = await read('portal', 'Containerfile');
+  const channel = /^channel = "([^"]+)"$/m.exec(await read('portal', 'rust-toolchain.toml'))?.[1] ?? '(missing)';
+  const bases = [...file.matchAll(/^FROM (\S+)(?: AS \S+)?$/gm)].map((m) => m[1] ?? '');
+  expect(bases).toHaveLength(3);
+  expect(bases[0]).toMatch(/^oven\/bun:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/);
+  expect(bases[1]).toMatch(new RegExp(`^rust:${RegExp.escape(channel)}-alpine@sha256:[0-9a-f]{64}$`));
+  expect(file).toContain(`RUSTUP_TOOLCHAIN=${channel} `);
+  expect(bases[2]).toBe('scratch');
+  // The UI is built with the Bun the kit pins, as the bun-app template runs on.
+  expect(await read('bun-app', 'Containerfile')).toContain(`FROM ${bases[0]}\n`);
+  // What ships: one file, one user, one port.
+  expect(file.slice(file.indexOf('FROM scratch')).trim().split('\n')).toEqual([
+    'FROM scratch',
+    'COPY --from=server /out/server /server',
+    'USER 1000:1000',
+    'EXPOSE 8080',
+    'ENTRYPOINT ["/server"]',
+  ]);
+  const ignored = await read('portal', 'Containerfile.dockerignore');
+  for (const entry of ['.git', '**/node_modules', '**/target', '**/.env*']) expect(ignored.split('\n')).toContain(entry);
+});
+
 test('the portal has the dev commands: dev, dev:ui and verify', async () => {
   const pkg = JSON.parse(await read('portal', 'package.json')) as { scripts?: Record<string, string> };
   expect(pkg.scripts).toEqual({

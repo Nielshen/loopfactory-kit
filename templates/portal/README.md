@@ -168,20 +168,71 @@ built server and `web/dist` hold none of it.
 
 The server reads these once, when it starts. A missing or malformed one
 ends the start with exit code 1 and one log line that names it, never its
-value. A change needs a restart, new credentials too.
+value. A change needs a restart. The two files are the exception: what
+`NATS_CREDS` and `NATS_CA` hold is read again for each connection.
 
 | Variable | Value | Default |
 |---|---|---|
 | `NATS_URL` | `tls://host:port`, several separated by commas; `nats://` only to 127.0.0.1, `[::1]` or `localhost` | required |
 | `NATS_CA` | path of a PEM file with the CA of the NATS servers. No other CA is trusted, not even the system's | required with `tls://` |
 | `NATS_CREDS` | path of the creds file of the app's NATS user | required with `tls://`, or the next two |
-| `NATS_JWT`, `NATS_NKEY_SEED` | the same user as two values | |
-| `ORIGIN` | the console's public origin, `https://host`. Needed only for browsers without Fetch Metadata | none |
+| `NATS_JWT`, `NATS_NKEY_SEED` | the same user as two values; a new user then needs a restart | |
+| `ORIGIN` | the console's public origin, `https://host[:port]` in lower case, without a slash at the end. Needed only for browsers without Fetch Metadata | none |
 | `PORT` | the port to listen on | `8080` |
-| `BIND` | the address to listen on | `0.0.0.0` |
+| `HEALTH_PORT` | the port of the health check, another than `PORT` | `8081` |
+| `BIND` | the address both listen on | `0.0.0.0` |
 
 `LF_BUILD`, the build's id in the header `Lf-Build`, is read when the
 server is built, not when it runs.
+
+**Rotating the NATS user:** mount the creds file as a volume (not with
+`subPath`, which never updates) and replace it before the old user
+expires. The server signs in with the new one at its next connection,
+which NATS forces when the old user expires or is revoked. While the file
+is missing or half written, it logs `nats.credentials-refused` and tries
+again.
+
+## What the platform must do
+
+**Tenants are kept apart by the permissions of the NATS account alone.**
+The server publishes on whatever subject its code names, and nothing in
+the process stops it: a user with a grant too many reaches another
+tenant's data. So the account holds one tenant, and its user gets exactly
+this:
+
+| | Subjects |
+|---|---|
+| publish | `lf.cap.identity.v1.>`, `lf.cap.delivery.v1.>`, `lf.cap.insight.v1.>` |
+| publish | `$JS.API.STREAM.INFO.KV_chat-state`, `$JS.API.DIRECT.GET.KV_chat-state.>`, `$KV.chat-state.>` |
+| publish | `chat.>`, `$JS.API.DIRECT.GET.chat` |
+| subscribe | `_INBOX_portal.>` |
+
+`_INBOX_portal` is the app's own prefix for replies (`INBOX_PREFIX` in
+`src/nats.rs`: `_INBOX_` and the crate's name, so a copy of the template
+has its own). With the
+clients' default `_INBOX`, every other user of the account that may
+subscribe to `_INBOX.>` could read the answers, sessions among them.
+Without the grant no answer arrives: each call is a timeout, and the log
+says `nats.inbox-refused`.
+
+**The pod needs an egress policy.** A wasm component could reach only what
+its WIT world imports. This is an ordinary process: code in it can open a
+connection to any address the pod can reach. Clippy and
+`tests/seam.rs` keep that out of the source, but not out of a dependency
+or an exploit. Allow DNS and the NATS servers, and nothing else.
+
+**The Gateway must limit the connections of one client.** The server
+counts connections (1024) but not whose they are: behind the Gateway every
+one has the Gateway's address. Without a limit there, one client can take
+them all, and the others wait.
+
+**Probes** go to `HEALTH_PORT`, which only the kubelet needs to reach; no
+route leads there.
+
+**A short pause before the stop,** as `preStop` with `sleep` (the image
+has no shell): 5 s. A pod gets SIGTERM while the Gateway may still send it
+requests, and the server stops listening at once. The grace period must
+cover the pause and the 15 s below; the default of 30 s does.
 
 ## The server's limits
 
@@ -190,31 +241,35 @@ the Gateway in front allows:
 
 | What | Limit | Then |
 |---|---|---|
-| a request's head, and an idle connection | 75 s; longer than the 60 s a proxy commonly keeps an idle connection, so the proxy closes first | the connection closes |
+| the head of a connection's first request | 10 s, 16 KiB | the connection closes; `431` |
+| the next request on a connection | 75 s; longer than the 60 s a proxy commonly keeps an idle connection, so the proxy closes first | the connection closes |
 | a request's body | 64 KiB, 15 s | `413`, `408` |
 | a handler | 12 s, above the 8 s of its calls together | `504` |
-| requests at once | 128 | `503` with `Retry-After` |
+| requests at once; one counts from when it is there whole | 128 | `503` with `Retry-After` |
+| answers no client has read yet, together; the files do not count, since all clients share them | 32 MiB | `503` with `Retry-After` |
 | connections at once | 1024 | the next one waits |
 | an answer the client does not read | 30 s without a byte | the connection closes |
 | running requests after SIGTERM | 15 s | they are cut, exit code 1 |
 
-- **Health:** `GET /healthz` answers `200 ok` as long as the process serves
-  requests. It does not ask NATS, takes no place among the 128 and writes
-  no log line. Use it for the readiness and the liveness probe: a restart
-  would not bring NATS back.
+- **Health:** `GET /healthz` on `HEALTH_PORT` answers `200 ok` as long as
+  the process serves requests, also while the console's port has no
+  connection free and during the stop. It does not ask NATS and writes no
+  log line. Use it for the readiness and the liveness probe: a restart
+  would not bring NATS back. The console's port answers it too, within the
+  limit on connections: not for probes.
 - **NATS:** the server starts without NATS and connects in the background.
   While the connection is down, calls fail at once and routes answer
   `503`; it comes back by itself, with 100 ms to 4 s between attempts.
 - **A panic** in a handler answers `500` and logs `server.panic` with file
   and line. The process lives on.
-- **SIGTERM or SIGINT:** no new connection, the running requests finish,
-  exit code 0.
+- **SIGTERM or SIGINT:** no new connection; one without a whole request is
+  closed at once; the running requests finish; exit code 0.
 - **Events in the log**, beside the line per request: `server.started`,
   `server.not-started`, `server.stopped`, `server.cut`, `server.panic`,
   `server.accept-failed`, `nats.connected`, `nats.disconnected`,
   `nats.not-reached` (also a certificate from another CA than `NATS_CA`),
   `nats.tls-failed` (a wrong name in the certificate, for one),
-  `nats.credentials-refused`, `nats.server-stops`, `nats.server-error`,
+  `nats.credentials-refused`, `nats.inbox-refused`, `nats.server-stops`, `nats.server-error`,
   `nats.slow-consumer`, `nats.client-error`, `nats.closed`.
 
 ## The image
@@ -236,7 +291,7 @@ docker build -f apps/<name>/Containerfile --build-arg APP=apps/<name> .      # i
 
 | Route | What |
 |---|---|
-| `GET`, `HEAD` of `/healthz` | `ok`; the process serves requests |
+| `GET`, `HEAD` of `/healthz` | `ok`; the process serves requests. The probes ask on `HEALTH_PORT` |
 | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `/projects/{id}/monitoring?env&range`, `/projects/{id}/deployments?env&after&limit` | the read routes, see below; behind the CSRF rules below |
 | any other `/api`, `/api/*` | a JSON 404 or 405, `no-store` |
 | `GET /auth/login?return_to=<path>` | starts a sign-in through `identity`: `303` to the login provider, sets `__Host-lf_login` |
@@ -286,7 +341,8 @@ shrinks (`web/scripts/compress.ts`, Bun's zlib at level 9), except
 `index.html`, which gets its nonce per response. The server embeds
 only the gzip and serves it as it is, with `Content-Encoding: gzip`, to a
 client whose `Accept-Encoding` allows gzip; any other client gets it
-inflated with `flate2`, byte for byte the original. Both answers carry
+inflated with `flate2`, byte for byte the original; the first such client
+inflates it, and the others share the result. Both answers carry
 `Vary: Accept-Encoding`. Brotli would save more but needs a decoder that
 is not on the curated list. The platform's Gateway does not compress for
 the portal: it is Cilium's Gateway API implementation (Envoy), Gateway API
@@ -401,7 +457,8 @@ lints the kit denied before the shape existed stay `deny`
 (`disallowed_methods`, `disallowed_types`, `disallowed_macros`); the rest
 warn in the file and fail under CI's `-D warnings`.
 
-`clippy.toml` is the shape's: it lets tests unwrap, expect, panic, index
+`clippy.toml` is the shape's, with tokio's sockets added to what the app
+never uses: it lets tests unwrap, expect, panic, index
 and print; caps a function at 60 lines, 5 arguments, a nesting depth of
 4, a cognitive complexity of 15 and a type complexity of 200; and lists
 what the app never calls itself (the clocks and the environment outside the
@@ -420,6 +477,8 @@ template's expectations:
 | Where | Lint | Why |
 |---|---|---|
 | `src/host.rs` (`System`), `src/main.rs` (`variable`) | `clippy::disallowed_methods` | the seams: the one place that reads the clocks, and the one that reads the environment |
+| `src/server.rs`; `tests/server.rs`, `tests/common/nats.rs` | `clippy::disallowed_types` | the seam: the one module that opens sockets; its tests, and the tests' own NATS server |
+| `src/assets.rs` (`Inflated`) | `clippy::disallowed_types` | a file is inflated once, and its bytes never change after that |
 | `build.rs` | `clippy::disallowed_macros`, `clippy::disallowed_methods` | a build script speaks to cargo on stdout and reads the environment cargo sets; the shape's copy, unchanged |
 | `src/lib.rs`, `platform` | `missing_docs` | the capability protocol's wire types: the protocol package documents each field, variant and op |
 | `crates/api/src/lib.rs` | `missing_docs` | the API's wire types: a field has a comment where its name and type do not say it all, and `ts-rs` copies it into the TypeScript |

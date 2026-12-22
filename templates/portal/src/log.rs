@@ -12,7 +12,8 @@
 //! carry one, `cause` is a `&'static str`, and `op` is made of the op
 //! table's own names.
 
-use std::fmt;
+use std::sync::Arc;
+use std::{fmt, panic};
 
 use axum::http::Method;
 use portal_api::ErrorCode;
@@ -116,6 +117,18 @@ pub fn event<H: Ambient + ?Sized>(host: &H, level: Level, event: &'static str) {
 /// missing variable. Never a value, a host's text or a client's.
 pub fn event_with<H: Ambient + ?Sized>(host: &H, level: Level, event: &'static str, detail: &str) {
     write_event(host, level, event, Some(detail));
+}
+
+/// From now on logs where a panic happened, on any thread, as a line like
+/// every other. Not its message: that can hold a value.
+pub fn panics<H: Ambient>(host: Arc<H>) {
+    panic::set_hook(Box::new(move |info| {
+        let place = info.location().map_or_else(
+            || "unknown".to_owned(),
+            |place| format!("{}:{}", place.file(), place.line()),
+        );
+        event_with(&*host, Level::Error, "server.panic", &place);
+    }));
 }
 
 #[derive(Serialize)]

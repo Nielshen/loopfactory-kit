@@ -1,7 +1,6 @@
 //! The server's process: environment, log, signals, exit code. Everything
 //! else is in the library.
 
-use std::panic;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -15,7 +14,7 @@ use tokio::signal::unix::{SignalKind, signal};
 #[tokio::main]
 async fn main() -> ExitCode {
     let system = System::start();
-    log_panics(system);
+    log::panics(Arc::new(system));
     match run(system).await {
         Ok(Stopped::Drained) => ExitCode::SUCCESS,
         Ok(Stopped::Cut) => {
@@ -64,16 +63,4 @@ fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send> {
             _ = interrupt.recv() => {}
         }
     })
-}
-
-/// Logs where a panic happened, as a JSON line like every other. Not its
-/// message: that can hold a value.
-fn log_panics(system: System) {
-    panic::set_hook(Box::new(move |info| {
-        let place = info.location().map_or_else(
-            || "unknown".to_owned(),
-            |place| format!("{}:{}", place.file(), place.line()),
-        );
-        log::event_with(&system, Level::Error, "server.panic", &place);
-    }));
 }

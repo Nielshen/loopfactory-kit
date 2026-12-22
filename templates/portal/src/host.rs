@@ -130,3 +130,36 @@ impl Ambient for Native {
         self.system.pause(ns).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ids, the nonces and the login's `state` rest on this.
+    #[test]
+    fn random_bytes_are_filled_whole_and_never_the_same() {
+        let system = System::start();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut each = [0_u8; 32];
+        for _ in 0..64 {
+            let mut bytes = [0_u8; 32];
+            assert_eq!(system.fill_random(&mut bytes), Ok(()));
+            for (all, byte) in each.iter_mut().zip(bytes) {
+                *all |= byte;
+            }
+            assert!(seen.insert(bytes), "{bytes:?} twice");
+        }
+        // No place stays zero: 64 random bytes have every bit but by a
+        // chance of 1 in 2^64.
+        assert_eq!(each, [0xff; 32]);
+    }
+
+    #[test]
+    fn the_clocks_run() {
+        let system = System::start();
+        let (wall, from) = (system.now_unix_ms(), Ambient::monotonic_ns(&system));
+        // 2026-01-01, before this was written.
+        assert!(wall > 1_767_225_600_000, "{wall}");
+        assert!(Ambient::monotonic_ns(&system) >= from);
+    }
+}

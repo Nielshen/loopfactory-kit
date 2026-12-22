@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { cp, mkdtemp, realpath, rm } from "node:fs/promises";
+import { cp, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildStaticSite, staticDir } from "./build.ts";
@@ -48,7 +48,32 @@ describe("the output directory", () => {
     expect(() => staticDir("[static]\ndir = 1\n")).toThrow("must be a string");
   });
 
+  test.each(["app.toml", "package.json", "docs"])("%p is refused, because the build did not make it", async (dir) => {
+    await write("package.json", "{}");
+    await write("docs/notes.md", "mine");
+    await setDir(dir);
+    await expect(buildStaticSite(root)).rejects.toThrow("static-site build refused");
+    expect(await read("package.json")).toBe("{}");
+    expect(await read("docs/notes.md")).toBe("mine");
+  });
+
+  test("a link does not lead the build out of the project", async () => {
+    const outside = await realpath(await mkdtemp(join(tmpdir(), "static-site-outside-")));
+    try {
+      await Bun.write(join(outside, "out/keep.txt"), "mine");
+      await symlink(outside, join(root, "web"));
+      for (const dir of ["web/out", "web/new", "web"]) {
+        await setDir(dir);
+        await expect(buildStaticSite(root)).rejects.toThrow("static-site build refused");
+      }
+      expect(await Bun.file(join(outside, "out/keep.txt")).text()).toBe("mine");
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   test("holds no file of an earlier build, and a failed build leaves it alone", async () => {
+    await buildStaticSite(root);
     await write("dist/old.html", "old");
     await addToPage('<img src="./missing.png" alt="">');
     await expect(buildStaticSite(root)).rejects.toThrow("missing.png");
@@ -108,6 +133,19 @@ describe("static/", () => {
     await write("src/index.html", (await read("src/index.html")).replace("</head>", '<link rel="icon" href="/favicon.ico"></head>'));
     expect((await buildStaticSite(root)).files).toEqual(expect.arrayContaining([".well-known/security.txt", "favicon.ico"]));
     expect(await read("dist/index.html")).toContain('href="/favicon.ico"');
+  });
+
+  test.each(["static/.env", "static/.well-known/.env", "static/.git/config"])("refuses %p, which would be public", async (path) => {
+    await write(path, "x");
+    await expect(buildStaticSite(root)).rejects.toThrow("would be public");
+  });
+
+  test("a missing file in a srcset fails the build", async () => {
+    await write("static/a.png", "x");
+    await addToPage('<img src="/a.png" srcset="/a.png 1x, /b.png 2x, https://images.example.com/c.png 3x" alt="">');
+    await expect(buildStaticSite(root)).rejects.toThrow("index.html: /b.png");
+    await write("static/b.png", "x");
+    await buildStaticSite(root);
   });
 
   test("is optional", async () => {

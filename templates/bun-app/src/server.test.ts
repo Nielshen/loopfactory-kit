@@ -154,6 +154,29 @@ describe("registerShutdown", () => {
     }
   });
 
+  test("exits 1 when stop(true) resolves the pending stop(false) first, as Bun does", async () => {
+    let drained = () => {};
+    const exits: number[] = [];
+    const cleanup = registerShutdown(
+      {
+        stop(force) {
+          if (force) return drained();
+          return new Promise<void>((resolve) => {
+            drained = resolve;
+          });
+        },
+      },
+      { timeoutMs: 15, onExit: (code) => exits.push(code) },
+    );
+    try {
+      process.emit("SIGTERM");
+      await Bun.sleep(40);
+      expect(exits).toEqual([1]);
+    } finally {
+      cleanup();
+    }
+  });
+
   test("drain timeout force-stops with stop(true) and exits 1", async () => {
     const calls: (boolean | undefined)[] = [];
     const exits: number[] = [];

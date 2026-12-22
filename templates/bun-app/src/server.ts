@@ -101,6 +101,7 @@ export function registerShutdown(server: Stoppable, options: ShutdownOptions = {
   const onExit = options.onExit ?? ((code: number) => process.exit(code));
   let shuttingDown = false;
   let exited = false;
+  let forced = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const finish = (code: number) => {
@@ -110,10 +111,12 @@ export function registerShutdown(server: Stoppable, options: ShutdownOptions = {
       clearTimeout(timer);
       timer = undefined;
     }
-    onExit(code);
+    // stop(true) also resolves a pending stop(false), which would report 0.
+    onExit(forced ? 1 : code);
   };
 
   const forceStop = () => {
+    forced = true;
     Promise.resolve()
       .then(() => server.stop(true))
       .then(

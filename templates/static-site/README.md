@@ -8,13 +8,15 @@ platform serves the built files from object storage.
 - `app.toml`: `kind = "static"` with `[static] dir = "dist"` and `spa = false`.
 - `src/`: the pages and everything they load. Each `.html` file becomes a page.
 - `static/`: files that keep their name, such as `robots.txt`, `favicon.ico` or
-  `.well-known/`. Pages link them with a leading `/`.
+  `.well-known/`. Pages link them with a leading `/`. Any other dot name, such
+  as `.env`, fails the build, because it would be public.
 - `scripts/build.ts`: the build, with Bun's bundler and no dependencies.
 
 ## The build
 
 - It writes into the directory `[static] dir` names, the one the platform
-  uploads. It empties that directory first.
+  uploads. It empties that directory first, and refuses one whose files it did
+  not make: an empty `.static-site-build` marks its own.
 - Styles, scripts and images that pages in `src/` load go to `assets/` with a
   content hash in the name. The platform serves `/assets/` as immutable, so
   browsers do not ask for these files again. The build refuses any other file there.

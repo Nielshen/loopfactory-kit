@@ -2,16 +2,17 @@
  * Runs the SQL files of `migrations/` in the order of their numbers, each
  * once. Forward only: a mistake is corrected by the next file.
  *
- * On the platform a job runs these files before each release, as the role that
- * owns the app's schema; here they run at the start and in tests. Either way
- * everything pending runs in one transaction. Here it holds a lock that ends
- * with it, so two starts at once run it once. A file cannot hold what Postgres
- * refuses in a transaction (`CREATE INDEX CONCURRENTLY`).
+ * They run at the start, if the app's role may change the schema, and in
+ * tests. Planned: a job of the platform runs them before each release, as the
+ * role that owns the app's schema. Either way everything pending runs in one
+ * transaction. Here it holds a lock that ends with it, so two starts at once
+ * run it once. A file cannot hold what Postgres refuses in a transaction
+ * (`CREATE INDEX CONCURRENTLY`).
  *
  *   bun src/kit/migrate.ts    with the DATABASE_URL of a role that owns the schema
  */
 import { readdir } from "node:fs/promises";
-import { ConfigError, connect, type Database, sqlState } from "./db.ts";
+import { ConfigError, connect, type Database, sqlState, type Transaction } from "./db.ts";
 
 export const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url).pathname;
 const FILE = /^(\d{4})_[a-z0-9_]+\.sql$/;
@@ -50,11 +51,13 @@ export async function migrate(db: Database, options: { dir?: string; app?: strin
         const now = pending(files, await tx.sql<Applied>`select name, checksum from app_migrations where app = ${app}`);
         for (const { name, checksum, text } of now) {
           try {
+            const before = await session(tx);
             // Postgres itself refuses a COMMIT or END inside EXECUTE, so no file can leave our transaction.
             await tx.sql`select set_config('app.migration', ${text}, true)`;
             await tx.sql`do $$ begin execute current_setting('app.migration'); end $$`;
+            const after = await session(tx);
+            if (after !== before) throw new Error(`it leaves ${after} behind, not ${before}. Name the schema in the statements, or \`reset\` it at the end`);
           } catch (error) {
-            if (sqlState(error) === "42501") throw error;
             throw new Error(`migration ${name} failed, nothing was changed: ${reason(error)}`, { cause: error });
           }
           await tx.sql`insert into app_migrations (app, name, checksum) values (${app}, ${name}, ${checksum})`;
@@ -72,12 +75,25 @@ export async function migrate(db: Database, options: { dir?: string; app?: strin
   }
 }
 
+/** What would change the meaning of the files after it. */
+async function session({ sql }: Transaction): Promise<string> {
+  const [row] = await sql<{ text: string }>`
+    select format('role %s and search_path %s', current_user, current_setting('search_path')) as text`;
+  return row?.text ?? "";
+}
+
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 async function applied(db: Database, app: string): Promise<Applied[]> {
   const [table] = await db.sql<{ there: boolean }>`select to_regclass('app_migrations') is not null as there`;
   if (table?.there !== true) return [];
-  return db.sql<Applied>`select name, checksum from app_migrations where app = ${app}`;
+  try {
+    return await db.sql<Applied>`select name, checksum from app_migrations where app = ${app}`;
+  } catch (error) {
+    if (sqlState(error) !== "42501") throw error;
+    const [me] = await db.sql<{ role: string }>`select quote_ident(current_user) as role`;
+    throw new ConfigError(`this role cannot see which migrations ran. As the owner of the table: grant select on app_migrations to ${me?.role}`);
+  }
 }
 
 /** The files that are not applied yet. Throws when history was changed. */

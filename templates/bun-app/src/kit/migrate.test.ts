@@ -94,6 +94,32 @@ test.each(["create extension pgcrypto;", "create function f() returns int langua
   },
 );
 
+test.each(["set search_path = ''; create table public.x (id int);", "set role web;", "select set_config('search_path', 'other', false);"])(
+  "a file that leaves another role or search_path behind is named: %s",
+  async (text) => {
+    await postgres.pglite.exec("create role web");
+    await write("0001_a.sql", "create table a (id int);");
+    await write("0002_b.sql", text);
+    await expect(run()).rejects.toThrow("0002_b.sql failed, nothing was changed: it leaves");
+    expect((await postgres.pglite.query("select to_regclass('public.a') as a")).rows).toEqual([{ a: null }]);
+    await write("0002_b.sql", "set role web; reset role;");
+    expect(await run()).toEqual(["0001_a.sql", "0002_b.sql"]);
+  },
+);
+
+test("a file that Postgres does not permit is named, and not taken for a role that may not migrate", async () => {
+  await postgres.pglite.exec("create table theirs (id int); create role web; grant create on schema public to web; set role web");
+  await write("0001_a.sql", "alter table theirs add column more int;");
+  await expect(run()).rejects.toThrow("0001_a.sql failed, nothing was changed: must be owner of table theirs");
+});
+
+test("a role that may not read the history says which right is missing", async () => {
+  await write("0001_a.sql", "create table a (id int);");
+  await run();
+  await postgres.pglite.exec("create role web; set role web");
+  await expect(run()).rejects.toThrow("grant select on app_migrations to web");
+});
+
 test("an older version of the app starts on a newer schema", async () => {
   await write("0001_a.sql", "create table a (id int);");
   await write("0002_b.sql", "create table b (id int);");

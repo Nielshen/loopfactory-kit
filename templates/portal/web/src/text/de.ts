@@ -61,7 +61,8 @@ export const de = {
     emptyTitle: 'Noch keine App',
     emptyText: 'Hier stehen die Apps deiner Organisation mit ihrem Zustand, sobald die erste auf der Plattform läuft.',
     worksWithout: 'Chat und Offen funktionieren weiter.',
-    notReady: (reason?: string) => (reason === undefined ? 'nicht bereit' : `nicht bereit: ${reason}`),
+    /** `unknown` is no reason: the platform cannot say how the app is. */
+    notReady: (reason?: string) => (reason === undefined ? 'nicht bereit' : reason === 'unknown' ? 'Zustand gerade nicht bekannt' : `nicht bereit: ${reason}`),
     /** What an environment says in place of its health's word (`lib/rest.ts`). */
     rest: { asleep: 'schläft', waking: 'wacht auf' },
     asleepHint: 'Startet beim nächsten Aufruf von selbst.',

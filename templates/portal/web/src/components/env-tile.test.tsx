@@ -112,6 +112,7 @@ describe('EnvTile', () => {
     expect(mark({ health: 'unknown', status: { ready: false, reason: 'waking' } })).toEqual(['wacht auf', 'unknown']);
     expect(mark({ health: 'off', status: { ready: false, reason: 'stopped' } })).toEqual(['aus', 'off']);
     expect(mark({ health: 'bad', status: { ready: false, reason: 'failed' } })).toEqual(['nicht bereit: failed', 'bad']);
+    expect(mark({ health: 'unknown', status: { ready: false, reason: 'unknown' } })).toEqual(['Zustand gerade nicht bekannt', 'unknown']);
     expect(mark({ health: 'warn', status: { ready: true, reason: 'asleep' } })).toEqual(['auffällig', 'warn']);
   });
 

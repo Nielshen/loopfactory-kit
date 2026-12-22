@@ -731,7 +731,8 @@ and Architektur) is not drawn; its place comes back with its route.
   asks for it is healthy and says "schläft", in the colour of "gesund", and
   its tile says that the next request starts it; while that happens it says
   "wacht auf". "aus" is one that somebody switched off. A project sleeps
-  when its prod does. A fault beside it wins.
+  when its prod does, also while dev wakes. A fault beside it wins. An app
+  whose state the platform cannot tell says "Zustand gerade nicht bekannt".
 - **A static website** is an app whose environments carry a release
   (`site`) in place of an image: the same tile with commit, ref and address,
   without a digest; its card names what prod serves and links the address.

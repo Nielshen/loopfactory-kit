@@ -44,6 +44,11 @@ describe('projectRest', () => {
     expect(projectRest({ health: 'unknown', environments: [] })).toBeUndefined();
   });
 
+  test('while only dev wakes, prod decides: it sleeps', () => {
+    expect(projectRest({ health: 'unknown', environments: [waking('dev'), asleep('prod')] })).toBe('asleep');
+    expect(projectRest({ health: 'unknown', environments: [env('dev', 'unknown', false, 'progressing'), asleep('prod')] })).toBeUndefined();
+  });
+
   test('its own fault is never covered: an alert on a sleeping app stays one', () => {
     for (const health of ['warn', 'bad', 'off'] as const) expect(projectRest({ health, environments: [asleep('prod')] })).toBeUndefined();
   });

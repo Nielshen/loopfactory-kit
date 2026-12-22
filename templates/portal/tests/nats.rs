@@ -397,6 +397,21 @@ async fn replies_come_to_the_apps_own_inbox() {
     );
 }
 
+/// The one wrong grant that no call can name: the log must.
+#[tokio::test]
+async fn a_refused_inbox_is_named_in_the_log() {
+    let mut world = world();
+    world.denied.push(format!("{INBOX_PREFIX}."));
+    let stub = Stub::start(world, None).await;
+    let (sink, seen) = recording();
+    let nats = Nats::connect(&anonymous(stub.address), sink).await.unwrap();
+    until("connected", || nats.is_connected()).await;
+    let reply = nats.request("svc.echo", b"x".to_vec(), Duration::from_millis(200));
+    assert_eq!(reply.await, Err(KitError::Timeout));
+    until("named", || lock(&seen).contains(&"nats.inbox-refused")).await;
+    assert!(!lock(&seen).contains(&"nats.server-error"));
+}
+
 fn creds_file(jwt: &str, seed: &str) -> String {
     format!(
         "-----BEGIN NATS USER JWT-----\n{jwt}\n------END NATS USER JWT------\n\n-----BEGIN USER NKEY SEED-----\n{seed}\n------END USER NKEY SEED------\n"

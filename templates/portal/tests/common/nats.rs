@@ -27,7 +27,7 @@ const TIME: &str = "2026-12-18T09:30:00.25Z";
 /// What the stub refuses, holds and has seen.
 #[derive(Default)]
 pub(crate) struct World {
-    /// Publishing on a subject that starts so is refused.
+    /// Publishing on or subscribing to a subject that starts so is refused.
     pub denied: Vec<String>,
     /// Subjects someone subscribes to and never answers on.
     pub silent: Vec<String>,
@@ -168,6 +168,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
                     welcome = self.may_connect(&serde_json::from_str(options).unwrap());
                 }
                 ["PING"] => self.write(b"PONG\r\n").await?,
+                ["SUB", subject, ..] if lock(&self.world).refuses(subject) => {
+                    let error = format!(
+                        "-ERR 'Permissions Violation for Subscription to \"{subject}\"'\r\n"
+                    );
+                    self.write(error.as_bytes()).await?;
+                }
                 ["SUB", subject, .., id] => {
                     lock(&self.world).subscribed.push((*subject).to_owned());
                     self.subscriptions
@@ -282,8 +288,12 @@ impl World {
         }
     }
 
+    fn refuses(&self, subject: &str) -> bool {
+        self.denied.iter().any(|prefix| subject.starts_with(prefix))
+    }
+
     fn receive(&mut self, subject: &str, headers: String, body: Vec<u8>) -> Answer {
-        if self.denied.iter().any(|prefix| subject.starts_with(prefix)) {
+        if self.refuses(subject) {
             return Answer::Refused;
         }
         self.sent

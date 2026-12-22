@@ -178,6 +178,8 @@ describe("a page", () => {
     '<link rel="preconnect" href="https://fonts.example.com">',
     '<style>@import "https://fonts.example.com/a.css";</style>',
     '<style>@import/**/"https://fonts.example.com/a.css";</style>',
+    String.raw`<style>@\69mport "https://fonts.example.com/a.css";</style>`,
+    '<noscript><link rel="stylesheet" href="https://fonts.example.com/a.css"></noscript>',
     '<script type="module">import { a } from "https://cdn.example.com/a.js"; a();</script>',
     '<script type="importmap">{ "imports": { "a": "https://cdn.example.com/a.js" } }</script>',
     '<svg><script href="https://cdn.example.com/a.js"></script></svg>',
@@ -232,6 +234,25 @@ describe("a page", () => {
     await head('<link rel="canonical" href="https://site.example.com/">');
     await addToPage('<a href="https://example.com/">Example</a>');
     await buildStaticSite(root);
+  });
+
+  test("with an address that is none is named", async () => {
+    await addToPage('<img src="/100%.png" alt="">');
+    await expect(buildStaticSite(root)).rejects.toThrow("index.html: /100%.png is no valid address");
+    await cp(join(template, "src"), join(root, "src"), { recursive: true });
+    await write("static/a.html", '<img src="100%.png" alt="">');
+    await expect(buildStaticSite(root)).rejects.toThrow("a.html: 100%.png is no valid address");
+    await rm(join(root, "static/a.html"));
+    await write("static/b.html", '<script src="https://[x"></script>');
+    await expect(buildStaticSite(root)).rejects.toThrow("b.html: https://[x is no valid address");
+  });
+
+  test("may keep a lazy image in noscript, but not a missing one", async () => {
+    await write("static/a.png", "x");
+    await addToPage('<noscript><img src="/a.png" alt=""></noscript>');
+    await buildStaticSite(root);
+    await addToPage('<noscript><img src="/gone.png" alt=""></noscript>');
+    await expect(buildStaticSite(root)).rejects.toThrow("index.html: /gone.png");
   });
 
   test("needs a language, a title and a text for each image", async () => {

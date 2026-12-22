@@ -41,6 +41,8 @@ export function checkPage(page: string, source: string, files: Map<string, Blob>
     .on("base", { element: () => void problems.push("<base> changes where every other address leads, so nothing here could be checked; remove it") })
     .on("iframe[srcdoc]", { element: () => void problems.push("a frame with srcdoc is a page nobody checks; make it a page of its own and use src") })
     .on("style", { element: () => void inline.push({ kind: "css", text: "" }), ...collect })
+    // To the parser its content is text, as it is to a browser that runs scripts.
+    .on("noscript", { element: () => void inline.push({ kind: "html", text: "" }), ...collect })
     .on("script", { element: (element) => void inline.push({ kind: (element.getAttribute("type") ?? "").trim().toLowerCase(), text: "" }), ...collect })
     .on("*", {
       element(element) {
@@ -62,12 +64,20 @@ export function checkPage(page: string, source: string, files: Map<string, Blob>
         ];
         for (const { value, opens } of values) {
           if (value === null) continue;
-          const url = new URL(value, `${ORIGIN}/${page}`);
+          const url = URL.parse(value, `${ORIGIN}/${page}`);
+          if (url === null) {
+            problems.push(`${value} is no valid address`);
+            continue;
+          }
           if (url.origin !== ORIGIN) {
             if ((tag === "script" || linkLoads) && url.protocol.startsWith("http")) problems.push(foreign(value));
             continue;
           }
-          const path = decodeURIComponent(url.pathname).slice(1);
+          const path = decoded(url.pathname)?.slice(1);
+          if (path === undefined) {
+            problems.push(`${value} is no valid address: write a "%" in a file name as "%25"`);
+            continue;
+          }
           const name = path === "" || path.endsWith("/") ? `${path}index.html` : path;
           const file = files.get(name);
           if (file === undefined) missing.push(`${page}: ${value}`);
@@ -84,6 +94,11 @@ export function checkPage(page: string, source: string, files: Map<string, Blob>
   }
   for (const { kind, text } of inline) {
     if (kind === "css") problems.push(...foreignInCss(text));
+    else if (kind === "html") {
+      const inner = checkPage(page, text, new Map([...files, [page, new Blob()]]));
+      missing.push(...inner.missing);
+      problems.push(...inner.problems.map((problem) => problem.slice(page.length + 2)));
+    }
     else if (kind === "importmap") problems.push(...[...text.matchAll(/"((?:https?:)?\/\/[^"]+)"/gi)].map((match) => foreign(match[1]!)));
     else if (RUNS.includes(kind)) problems.push(...foreignInScript(text));
   }
@@ -95,7 +110,7 @@ export function checkPage(page: string, source: string, files: Map<string, Blob>
 /** The styles and fonts a stylesheet loads from another host. Its images may, as those of a page. */
 export function foreignInCss(source: string): string[] {
   // Comments go, strings stay: one may hold the start of a comment.
-  const css = source.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\*[\s\S]*?(?:\*\/|$)/g, (_, text?: string) => text ?? " ");
+  const css = unescaped(source).replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\*[\s\S]*?(?:\*\/|$)/g, (_, text?: string) => text ?? " ");
   const imports = css.matchAll(/@import\s*(?:url\(\s*)?["']?((?:https?:)?\/\/[^"')\s;]+)/gi);
   const fonts = [...css.matchAll(/@font-face\s*\{([^}]*)\}/gi)].flatMap(([, face = ""]) => [...face.matchAll(/url\(\s*["']?((?:https?:)?\/\/[^"')\s]+)/gi)]);
   return [...imports, ...fonts].map((match) => foreign(match[1]!));
@@ -109,6 +124,19 @@ export function foreignInScript(source: string): string[] {
   } catch {
     // Not a module, so it has no import statement either.
     return [];
+  }
+}
+
+/** CSS may write any letter as its number: `@\69mport`. */
+function unescaped(css: string): string {
+  return css.replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex: string) => String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff)));
+}
+
+function decoded(path: string): string | undefined {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return undefined;
   }
 }
 

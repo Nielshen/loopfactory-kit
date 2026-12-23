@@ -46,10 +46,14 @@ migration may hold), and `testing.ts` and `dev.ts`, which never reach the image.
   the next request waits for the start, about 1 to 4 s (an estimate). Keep
   nothing in memory that must survive.
 - **Migrations:** the start runs what is missing in `migrations/`, in one
-  transaction. If its role may not change the schema, it stops with the names of
-  the files; run `bun run migrate` as the owner then. Planned, not there yet: a
-  job of the platform runs the files before each release, as a role that owns
-  only this app's schema, and the app's own role never changes it.
+  transaction, and refuses psql commands, `CREATE EXTENSION` and `SECURITY
+  DEFINER`. All other rules are only in `bun run migrate check`, so run that
+  before a release: a file that ran cannot be corrected, and an empty database
+  must still take it. If the app's role may not change the schema, the start
+  stops with the names of the files; run `bun run migrate` as the owner then.
+  Planned, not there yet: a job of the platform runs the files before each
+  release, as a role that owns only this app's schema, and the app's own role
+  never changes it.
 
 ## Not here yet
 

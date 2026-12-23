@@ -10,10 +10,10 @@
  * (`CREATE INDEX CONCURRENTLY`).
  *
  *   bun src/kit/migrate.ts          with the DATABASE_URL of a role that owns the schema
- *   bun src/kit/migrate.ts check    reads the files only; the rules are in lint.ts
+ *   bun src/kit/migrate.ts check    reads the files only, with every rule of lint.ts
  */
 import { ConfigError, connect, type Database, sqlState, type Transaction } from "./db.ts";
-import { lint } from "./lint.ts";
+import { AT_START, lint } from "./lint.ts";
 import { checkMigrations, describeFinding, type Migration, MIGRATIONS_DIR, readMigrations } from "./migrations.ts";
 
 /** Long enough for a table of moderate size; a lock on a table in use gives up sooner. */
@@ -114,9 +114,9 @@ async function read(dir: string): Promise<Migration[]> {
   return files;
 }
 
-/** Only for files that have not run: a rule that comes later must not stop an app that is in use. */
+/** Better known here than from Postgres or at the release. Not every rule: see `AT_START`. */
 function refuse(files: readonly Migration[]): void {
-  const findings = files.flatMap(({ name, text }) => lint(name, text)).filter(({ contract }) => !contract);
+  const findings = files.flatMap(({ name, text }) => lint(name, text)).filter(({ rule }) => AT_START.includes(rule));
   if (findings.length > 0) throw new ConfigError(findings.map(describeFinding).join("\n"));
 }
 

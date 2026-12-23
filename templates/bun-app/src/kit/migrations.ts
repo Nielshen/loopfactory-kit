@@ -19,8 +19,7 @@ export interface Migration {
 
 /** The files in their order, and which names do not fit. */
 export async function readMigrations(dir: string): Promise<{ files: Migration[]; problems: Finding[] }> {
-  // Any case: a `.SQL` that is silently left out would be worse.
-  const names = (await readdir(dir)).filter((name) => /\.sql$/i.test(name)).toSorted();
+  const names = (await readdir(dir)).filter((name) => name.endsWith(".sql")).toSorted();
   const files: Migration[] = [];
   const problems: Finding[] = [];
   let last = 0;
@@ -47,7 +46,16 @@ export async function readMigrations(dir: string): Promise<{ files: Migration[];
 /** Everything `bun run migrate check` finds, without a database. */
 export async function checkMigrations(dir: string): Promise<{ count: number; findings: Finding[] }> {
   const { files, problems } = await readMigrations(dir);
-  return { count: files.length, findings: [...problems, ...files.flatMap(({ name, text }) => lint(name, text))] };
+  const strays = (await readdir(dir)).filter((name) => /\.sql$/i.test(name) && !name.endsWith(".sql")).toSorted();
+  const unread = strays.map((file) => ({
+    file,
+    line: 1,
+    rule: "file-name",
+    what: "never runs, because its name does not end in .sql",
+    instead: "Rename it, or move it elsewhere.",
+    contract: false,
+  }));
+  return { count: files.length, findings: [...unread, ...problems, ...files.flatMap(({ name, text }) => lint(name, text))] };
 }
 
 export const describeFinding = ({ file, line, rule, what, instead }: Finding) => `migrations/${file}:${line}: ${rule}: ${what}. ${instead}`;

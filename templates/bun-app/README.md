@@ -9,13 +9,16 @@ bun install        # from bun.lock, like the image: commit it with every change 
 bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
 bun test           # every test, each file with its own database
 bun run typecheck
+bun run migrate check   # what may stand in migrations/; needs no database
+bun run check           # all three
 bun run migrate    # migrations/ with the DATABASE_URL of the schema's owner
 bun run start      # the production server
 ```
 
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
-`schema.ts` (server), `client.ts` (browser), `db.ts`, `migrate.ts`, `http.ts`,
-and `testing.ts` and `dev.ts`, which never reach the image.
+`schema.ts` (server), `client.ts` (browser), `db.ts`, `http.ts`, `migrate.ts` with
+`migrations.ts` (names, order, checksums), `lint.ts` and `sql.ts` (what a
+migration may hold), and `testing.ts` and `dev.ts`, which never reach the image.
 
 ## What the platform gives, and what the app must keep
 
@@ -43,10 +46,15 @@ and `testing.ts` and `dev.ts`, which never reach the image.
   the next request waits for the start, about 1 to 4 s (an estimate). Keep
   nothing in memory that must survive.
 - **Migrations:** the start runs what is missing in `migrations/`, in one
-  transaction. If its role may not change the schema, it stops with the names of
-  the files; run `bun run migrate` as the owner then. Planned, not there yet: a
-  job of the platform runs the files before each release, as a role that owns
-  only this app's schema, and the app's own role never changes it.
+  transaction, and refuses psql commands, `CREATE EXTENSION` and `SECURITY
+  DEFINER`, but does not see them in SQL that a file makes at run time
+  (`EXECUTE` in a `DO` block). All other rules are only in `bun run migrate check`, so run that
+  before a release: a file that ran cannot be corrected, and an empty database
+  must still take it. If the app's role may not change the schema, the start
+  stops with the names of the files; run `bun run migrate` as the owner then.
+  Planned, not there yet: a job of the platform runs the files before each
+  release, as a role that owns only this app's schema, and the app's own role
+  never changes it.
 
 ## Not here yet
 

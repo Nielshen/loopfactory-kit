@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { HtmlValidate } from 'html-validate';
 import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
 import { outboundHosts } from '../templates/bun-app/src/kit/http.ts';
+import { checkMigrations } from '../templates/bun-app/src/kit/migrations.ts';
 import { staticDir } from '../templates/static-site/scripts/build.ts';
 
 const allTemplates = ['wasm-app', 'portal', 'bun-app', 'static-site'] as const;
@@ -192,6 +193,7 @@ test('the bun-app template is a Bun service with Postgres as its one package, sc
   expect(pkg.dependencies ?? {}).toEqual({ postgres: '4.3.0' });
   expect(pkg.scripts?.['start']).toBe('bun src/server.ts');
   expect(pkg.scripts?.['test']).toBe('bun test');
+  expect(pkg.scripts?.['check']).toBe('bun run migrate check && bun run typecheck && bun test');
 
   const containerfile = await read('bun-app', 'Containerfile');
   expect(containerfile).toMatch(/^FROM oven\/bun:[0-9]+\.[0-9]+\.[0-9]+-slim@sha256:[0-9a-f]{64}$/m);
@@ -228,6 +230,12 @@ test('the bun-app template is a Bun service with Postgres as its one package, sc
   for (const [path] of inputs) {
     if (path.includes('node_modules')) expect(path).toContain('/postgres@4.3.0/');
     expect(path).not.toMatch(/testing\.ts$|test-app\.ts$|dev\.ts$/);
+  }
+});
+
+test("the migrations of bun-app, and those a package gives it, pass its check", async () => {
+  for (const dir of ['templates/bun-app/migrations', 'packages/files/migrations']) {
+    expect([dir, await checkMigrations(new URL(`../${dir}`, import.meta.url).pathname)]).toEqual([dir, { count: 1, findings: [] }]);
   }
 });
 

@@ -10,19 +10,38 @@ for it is `createApp` in `src/server.ts`, see the README.
 ## Add a resource
 
 1. `migrations/0002_create_<name>.sql`: the next number, plain SQL. Never edit
-   a file that has run; write the next one. Only add what the version still
-   running can live with, and remove columns one release later. All files run
-   in one transaction, later by a job of the platform (planned): no `BEGIN` or
-   `COMMIT`, no `SET ROLE` or `search_path`, no psql command (`\copy`), no
-   `CREATE EXTENSION`, no `SECURITY DEFINER`, no `CREATE INDEX CONCURRENTLY`.
+   a file that has run; write the next one. `bun run migrate check` names what
+   may not stand in one, such as `COMMIT` or `CREATE EXTENSION`, and what to do
+   instead.
 2. `src/<name>.ts`: copy `src/items.ts`. Each entry is one endpoint:
    `"PATCH /api/items/:id": endpoint({ params, query, body, output, status }, handler)`.
 3. `src/routes.ts`: import it and spread it into `routes`.
 4. `src/<name>.test.ts`: copy `src/items.test.ts`. `app.api(...)` is the typed
    client against the real server and a real Postgres.
-5. `bun test && bun run typecheck`
+5. `bun run check`
 
 One more endpoint on a resource is steps 2 and 4 only.
+
+## Change a table: expand, then contract
+
+The version before keeps running on the new schema, during a release and after a
+rollback. So a file only adds, and what the old code still uses goes in a later
+release. To rename `note` to `remark`:
+
+1. Release 1, `0003_add_remark.sql`: `alter table items add column remark text;`.
+   The code writes both columns and reads `coalesce(remark, note)`.
+2. Release 2, `0004_fill_remark.sql`: `update items set remark = note where
+   remark is distinct from note;`. The code uses `remark` only.
+3. Release 3, `0005_drop_note.sql`, with the reason the check asks for:
+
+   ```sql
+   -- contract: no code uses note since release 2
+   alter table items drop column note;
+   ```
+
+The check wants that line for `DROP`, `RENAME`, a new type and `NOT NULL` without
+a default. Write it only when it is true: the check catches mistakes, not intent,
+and does not see SQL made at run time (`EXECUTE` in a `DO` block).
 
 ## Rules
 

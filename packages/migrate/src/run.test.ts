@@ -63,7 +63,7 @@ describe.each(Object.keys(clients))("%s", (kind) => {
   test("the hooks come first and last, and only when there is something to run", async () => {
     const seen: string[] = [];
     const note = async (what: string, tx: MigrationSession) => {
-      const { rows: found } = await tx.query<{ a: string | null }>("select to_regclass('a')::text as a");
+      const { rows: found } = await tx.query<{ a: string | null }>("select to_regclass('public.a')::text as a");
       seen.push(`${what} ${found[0]?.a}`);
     };
     const hooks: MigrationHooks = {
@@ -71,12 +71,12 @@ describe.each(Object.keys(clients))("%s", (kind) => {
       beforeCommit: async (tx, ran) => {
         await note(ran.map(({ name }) => name).join(), tx);
         // Fixed statements may still write.
-        await tx.query("comment on table a is 'checked'");
+        await tx.query("comment on table public.a is 'checked'");
       },
     };
     await run(["create table a (id int);"], hooks);
     await run(["create table a (id int);"], hooks);
-    expect(seen).toEqual(["begin null", "0001_f.sql a"]);
+    expect(seen).toEqual(["begin null", "0001_f.sql public.a"]);
     expect(await rows("select obj_description('a'::regclass) as text")).toEqual([{ text: "checked" }]);
   });
 
@@ -127,7 +127,7 @@ describe.each(Object.keys(clients))("%s", (kind) => {
       create constraint trigger t after insert on a deferrable initially deferred for each row execute function note();
       insert into a values (2);`;
     let seen: unknown;
-    await run([text], { beforeCommit: async (tx) => void (seen = (await tx.query("select id from log")).rows) });
+    await run([text], { beforeCommit: async (tx) => void (seen = (await tx.query("select id from public.log")).rows) });
     expect(seen).toEqual([{ id: 2 }]);
     const error = await rejected(run([text, "insert into b values (7);"]));
     expect(error).toMatchObject({ code: "failed", sqlstate: "23503" });
@@ -189,15 +189,204 @@ describe.each(Object.keys(clients))("%s", (kind) => {
     ["forgets a file", "delete from app_migrations;"],
     ["remembers one that did not run", "insert into app_migrations (app, name, checksum) values ('web', '0009_f.sql', 'x');"],
     ["changes a checksum", "update app_migrations set checksum = 'x';"],
-    ["puts another table in front", "create temp table app_migrations (like public.app_migrations including all);"],
     ["puts a view in its place", "alter table app_migrations rename to old; create view app_migrations as select * from old; create rule r as on insert to app_migrations do instead insert into old (app, name, checksum) values (new.app, new.name, new.checksum);"],
     ["adds a trigger", "create function f() returns trigger language plpgsql as 'begin return new; end'; create trigger t before insert on app_migrations for each row execute function f();"],
     ["adds a rule", "create rule r as on update to app_migrations do also select 1;"],
-    ["hides rows", "alter table app_migrations enable row level security;"],
     ["changes a type", "alter table app_migrations alter name type varchar(99);"],
   ])("a file that %s is refused", async (_, text) => {
     expect(await rejected(run(["create table a (id int);", text]))).toMatchObject({ code: "history" });
     await nothing();
+  });
+
+  /** From here on SQL runs as a role that owns the schema public and nothing else. */
+  const plain = (more = "") => db.exec(`create role web login; alter schema public owner to web; ${more}; set session authorization web`);
+  const names = async () => (await appliedMigrations(client, "web")).map(({ name }) => name);
+  /** A function that says `false` and counts its calls. */
+  const COUNT = `
+    create table calls (n int);
+    create sequence called;
+    create function hit() returns boolean language plpgsql as $f$ begin perform nextval('public.called'); return false; end $f$;`;
+  const calls = async () => (await rows("select is_called from public.called"))[0];
+
+  test("no operator of a file answers in a hook, or in the check of the history", async () => {
+    await plain();
+    const equal = (right: string) => `
+      create function eq(oid, ${right}) returns boolean language sql as 'select public.hit()';
+      create operator public.= (leftarg = oid, rightarg = ${right}, function = eq);`;
+    const blind = `${COUNT} ${equal("regnamespace")} ${equal("regclass")}
+      do $d$ begin ${MAKE} end $d$;`;
+    // As a hook would write it that trusts the search_path.
+    const beforeCommit = async (tx: MigrationSession) => {
+      expect((await tx.query("select current_setting('search_path') as path")).rows).toEqual([{ path: "pg_catalog, pg_temp" }]);
+      if ((await tx.query("select proname from pg_proc where prosecdef and pronamespace = 'public'::regnamespace")).rows.length > 0) throw new Error("found");
+    };
+    expect((await rejected(run([blind], { beforeCommit }))).message).toBe("found");
+
+    const first = `${COUNT} ${equal("regnamespace")} ${equal("regclass")}`;
+    await run([first], { beforeCommit });
+    const view = `alter table app_migrations rename to old;
+      create view app_migrations as select app, name, checksum, applied_at from old union all select 'web', '0002_f.sql', 'x', now();
+      create rule r as on insert to app_migrations do instead nothing;`;
+    expect(await rejected(run([first, view]))).toMatchObject({ code: "history", file: "0002_f.sql" });
+    expect(await names()).toEqual(["0001_f.sql"]);
+    expect(await calls()).toEqual({ is_called: false });
+  });
+
+  test("nothing a file can name like Postgres's own is ours by mistake", async () => {
+    await plain("grant temporary on database postgres to web");
+    const types = ["oid", "name", "text", "json", `"char"`, "regclass", "regnamespace", "smallint", "varchar"];
+    const operators = types.flatMap((left) => types.map((right) => [left, right] as const)).flatMap(([left, right], index) =>
+      ["=", "<>", "||", "!~"].map((sign, at) => `
+        create function o${index}_${at}(${left}, ${right}) returns boolean language sql as 'select public.hit()';
+        create operator public.${sign} (leftarg = ${left}, rightarg = ${right}, function = o${index}_${at});`));
+    const functions = [
+      "quote_ident(name)", "quote_ident(varchar)", "current_setting(varchar)", "set_config(varchar, varchar, boolean)", "current_schemas(boolean)", "array_to_json(name[])",
+      "hashtextextended(varchar, integer)", "pg_advisory_xact_lock(integer)", "json_array_elements_text(text)", "format_type(oid, smallint)", "pg_get_expr(pg_node_tree, regclass)",
+      "pg_get_constraintdef(regclass)", "row_security_active(regclass)", "has_schema_privilege(oid, varchar)", "has_column_privilege(oid, smallint, varchar)", "concat_ws(varchar, varchar)", "now()",
+    ].map((name) => `create function public.${name} returns boolean language sql as 'select public.hit()';`);
+    const shadows = ["text", "json", "timestamptz", "pg_class", "pg_trigger", "pg_index", "pg_namespace", "pg_db_role_setting", "app_migrations"].flatMap((name) => [
+      `create temp table "${name}" (x int);`,
+      name === "app_migrations" ? "" : `create domain public."${name}" as pg_catalog.int4 check (value > 0);`,
+    ]);
+    // The path of the files itself puts them before Postgres's own.
+    await db.exec("set search_path = public, pg_catalog");
+    const all = [COUNT, ...operators, ...functions, ...shadows].join("\n");
+    await run([all]);
+    await run([all, "create table public.a (id pg_catalog.int4);"], { beforeCommit: noDefiner });
+    expect((await run([all, "create table public.a (id pg_catalog.int4);"])).ran).toEqual([]);
+    expect(await names()).toEqual(["0001_f.sql", "0002_f.sql"]);
+    await db.exec("reset search_path");
+    expect(await calls()).toEqual({ is_called: false });
+  });
+
+  test("the history is read in a read-only transaction", async () => {
+    const seen: string[] = [];
+    const spy: MigrationClient = {
+      query: () => Promise.reject(new Error("outside of a transaction")),
+      transaction: (work) => client.transaction((tx) => work({ query: (text, values) => (seen.push(text), tx.query(text, values)) })),
+    };
+    await db.exec(`set search_path = "$user", public`);
+    await run(["create table a (id int);"]);
+    expect(await appliedMigrations(spy, "web")).toHaveLength(1);
+    expect(seen[0]).toBe("set transaction read only");
+    // In a transaction of the caller's: there, and its search_path is as it was.
+    const path = await client.transaction(async (tx) => {
+      expect(await appliedMigrations(tx, "web")).toHaveLength(1);
+      await tx.query("insert into a values (1)");
+      return (await tx.query("select current_setting('search_path') as path")).rows;
+    });
+    expect(path).toEqual([{ path: '"$user", public' }]);
+    await db.exec("reset search_path");
+  });
+
+  test.each([
+    ["an index", "create index i on app_migrations (name) where hits(name)"],
+    ["an index", "create index i on app_migrations (hits(name))"],
+    ["an index", "create unique index i on app_migrations (applied_at)"],
+    ["a constraint", "alter table app_migrations add check (hits(name)) not valid"],
+    ["another default", "alter table app_migrations alter applied_at set default later()"],
+    ["another default", "alter table app_migrations alter name set default 'x'"],
+    ["other columns", "alter table app_migrations add x boolean generated always as (hits(name)) stored"],
+    ["other columns", `alter table app_migrations alter name type text collate "C"`],
+    ["another primary key", "alter table app_migrations drop constraint app_migrations_pkey; alter table app_migrations add primary key (name)"],
+    ["inheritance", "create table child (x int) inherits (app_migrations)"],
+    ["inheritance", "create table parent (app text not null); alter table app_migrations inherit parent"],
+    ["a trigger", "create trigger t before insert on app_migrations for each row execute function note()"],
+    ["a rule", "create rule r as on insert to app_migrations do also select hits(new.name)"],
+    ["extended statistics", "create statistics s on (hits(name)), app from app_migrations"],
+    ["row security", "alter table app_migrations enable row level security, force row level security; create policy p on app_migrations using (hits(name))"],
+    ["not an ordinary table", "alter table app_migrations set unlogged"],
+  ])("a table of the history with %s is not read: %s", async (what, change) => {
+    await plain();
+    const first = `${COUNT}
+      create function hits(text) returns boolean language plpgsql immutable as $f$ begin return public.hit(); end $f$;
+      create function later() returns timestamptz language plpgsql as $f$ begin perform public.hit(); return now(); end $f$;
+      create function note() returns trigger language plpgsql as $f$ begin perform public.hit(); return new; end $f$;`;
+    const second = "create table b (id int);";
+    // By a file.
+    expect(await rejected(run([first, `${change};`]))).toMatchObject({ code: "history", file: "0002_f.sql", message: expect.stringContaining(what) });
+    // By the owner, some other time.
+    await run([first]);
+    await db.exec(change);
+    await db.exec("select setval('called', 1, false)");
+    const error = await rejected(appliedMigrations(client, "web"));
+    expect(error).toMatchObject({ code: "history", message: expect.stringContaining(`public.app_migrations, which remembers what ran, is not as the runner made it: ${what}`) });
+    expect(await rejected(run([first, second]))).toMatchObject({ code: "history" });
+    await db.exec("reset session authorization");
+    expect(await rejected(appliedMigrations(client, "web"))).toBeInstanceOf(Error);
+    expect(await calls()).toEqual({ is_called: false });
+  }, 20_000);
+
+  test("one row does not pass for two", async () => {
+    const swap = `
+      create table a (id int);
+      create function swap() returns trigger language plpgsql as $f$ begin
+        insert into app_migrations (app, name, checksum) select 'web', x.name || ' ' || x.checksum || ',' || y.name, y.checksum
+          from app_migrations x, app_migrations y where x.name = '0001_f.sql' and y.name = '0002_f.sql';
+        delete from app_migrations where name in ('0001_f.sql', '0002_f.sql');
+        return null; end $f$;
+      create constraint trigger t after insert on a deferrable initially deferred for each row execute function swap();`;
+    expect(await rejected(run([swap, "insert into a values (1);"]))).toMatchObject({ code: "history", file: undefined });
+    await nothing();
+  });
+
+  test("the rows of another app stay, and it may run at the same time", async () => {
+    await runMigrations(client, files("create table j (id int);"), { app: "jobs" });
+    for (const text of ["delete from app_migrations where app = 'jobs';", "update app_migrations set checksum = 'x' where app = 'jobs';"]) {
+      expect(await rejected(run([text]))).toMatchObject({ code: "history", file: "0001_f.sql" });
+    }
+    expect((await run(["create table a (id int);"])).ran).toHaveLength(1);
+    expect(await appliedMigrations(client, "jobs")).toHaveLength(1);
+  });
+
+  test("a file cannot store settings for the sessions after it", async () => {
+    await plain();
+    const store = "do $$ begin execute 'alter role current_user set search_path = pg_temp'; end $$;";
+    expect(await rejected(run(["create table a (id int);", store]))).toMatchObject({ code: "session", file: "0002_f.sql", message: expect.stringContaining("stored settings of role web") });
+    await nothing();
+    // Those that are there already do not matter, unless the files would then make temporary tables.
+    await db.exec("alter role current_user set work_mem = '8MB'");
+    await run(["create table a (id int);"]);
+    await db.exec("set search_path = pg_temp, public");
+    expect(await rejected(run(["create table a (id int);", "create table b (id int);"]))).toMatchObject({ code: "session" });
+    await db.exec("set search_path = pg_temp");
+    expect(await rejected(run(["create table a (id int);"]))).toMatchObject({ code: "session" });
+    await db.exec("reset search_path");
+    expect(await names()).toEqual(["0001_f.sql"]);
+  });
+
+  test("a schema that comes first in the search_path does not bring another history", async () => {
+    await plain("grant create on database postgres to web");
+    await db.exec(`set search_path = "$user", public`);
+    const text = "create schema web; create table web.app_migrations (like public.app_migrations including all);";
+    expect(await rejected(run([text]))).toMatchObject({ code: "history", file: "0001_f.sql", message: expect.stringContaining("is another table now") });
+    // Without the table it is only a schema, and the history stays where it is.
+    await run(["create schema web;"]);
+    expect((await run(["create schema web;", "create table public.a (id int);"])).ran).toHaveLength(1);
+    expect(await names()).toEqual(["0001_f.sql", "0002_f.sql"]);
+  });
+
+  test("row security that does not apply to the role is no obstacle, and one that does says what to do", async () => {
+    await plain("create role app");
+    await run(["create table a (id int);"]);
+    await db.exec("alter table app_migrations enable row level security; grant select on app_migrations to public");
+    expect((await run(["create table a (id int);", "create table b (id int);"])).ran).toHaveLength(1);
+    await db.exec("reset session authorization; set session authorization app");
+    expect(await rejected(appliedMigrations(client, "web"))).toMatchObject({
+      code: "history",
+      message: expect.stringContaining("alter table public.app_migrations disable row level security"),
+    });
+    await db.exec("reset session authorization");
+  });
+
+  test("`begin` chooses the search_path of the files, and only of them", async () => {
+    await db.exec("create schema shop");
+    const begin = async (tx: MigrationSession) => {
+      expect((await tx.query("select current_setting('search_path') as path")).rows).toEqual([{ path: "pg_catalog, pg_temp" }]);
+      await tx.query("set local search_path = shop");
+    };
+    await run(["create table a (id int);"], { begin });
+    expect(await rows("select to_regclass('shop.a')::text as a, to_regclass('shop.app_migrations')::text as m")).toEqual([{ a: "shop.a", m: "shop.app_migrations" }]);
   });
 
   test("the caller chooses the rules", async () => {

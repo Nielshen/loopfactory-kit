@@ -14,25 +14,26 @@ import {
 } from "./index.ts";
 import { AT_START, lint } from "./lint.ts";
 
-/** What ran for `app` so far, or nothing where the table is not there yet. */
-export async function appliedMigrations(db: MigrationSession, app: string): Promise<AppliedMigration[]> {
-  const { rows } = await db.query<{ there: boolean }>("select pg_catalog.to_regclass('app_migrations') is not null as there");
-  if (rows[0]?.there !== true) return [];
-  try {
-    return await history(db, app);
-  } catch (error) {
-    if (sqlState(error) !== "42501") throw error;
-    const me = await db.query<{ role: string }>("select pg_catalog.quote_ident(current_user) as role");
-    throw new MigrationError(
-      "unreadable-history",
-      `this role cannot see which migrations ran. As the owner of the table: grant select on app_migrations to ${me.rows[0]?.role}`,
-      { cause: error, sqlstate: "42501" },
-    );
+/**
+ * What ran for `app` so far, or nothing where the table is not there yet.
+ * With a client it reads in a read-only transaction of its own, otherwise in
+ * the transaction it is given. Nothing of what a file made runs while it
+ * reads; still, never read with a login that may do more than the files' own.
+ */
+export async function appliedMigrations(db: MigrationSession | MigrationClient, app: string): Promise<AppliedMigration[]> {
+  if ("transaction" in db) {
+    return db.transaction(async (tx) => {
+      await tx.query("set transaction read only");
+      return appliedMigrations({ query: (text, values) => tx.query(text, values) }, app);
+    });
   }
+  const { path, schemas } = await session(db);
+  await set(db, "search_path", OURS);
+  const table = await look(db, schemas);
+  const rows = table?.oid == null ? [] : of(app, await history(db, usable(table)));
+  await set(db, "search_path", path);
+  return rows;
 }
-
-const history = async (db: MigrationSession, app: string) =>
-  (await db.query<AppliedMigration>("select name, checksum from app_migrations where app = $1 order by name", [app])).rows;
 
 /** What is still to run. Throws `changed` or `order` when the files do not continue what ran. */
 export function planMigrations(files: readonly Migration[], applied: readonly AppliedMigration[]): MigrationPlan {
@@ -67,7 +68,7 @@ export async function runMigrations(client: MigrationClient, { files, problems }
     const now = planMigrations(files, await appliedMigrations(client, app));
     if (now.pending.length === 0) return { app, ran: [], unknown: now.unknown };
     const names = now.pending.map(({ name }) => name);
-    throw new MigrationError("not-allowed", `migrations are missing (${names.join(", ")}) and this role may not change the schema (${reason(error.cause)})`, {
+    throw new MigrationError("not-allowed", `migrations are missing (${names.join(", ")}) and this role may not change the schema (${error.message})`, {
       cause: error.cause,
       sqlstate: "42501",
       pending: names,
@@ -81,47 +82,72 @@ function refuse(code: "file-name" | "refused", findings: readonly Finding[]): vo
 
 /** On one connection, between `begin` and `commit`. */
 async function transaction(tx: MigrationSession, files: readonly Migration[], { app, hooks = {}, waitMs = 60_000, lockMs = 5_000 }: MigrationOptions): Promise<MigrationRun> {
+  const { path: given } = await session(tx);
+  await set(tx, "search_path", OURS);
   await hooks.begin?.(tx);
+  const { path: begun } = await session(tx);
+  const path = begun === OURS ? given : begun;
+
   await set(tx, "lock_timeout", `${waitMs}ms`);
-  await tx.query("select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))", [`migrations:${app}`]);
+  await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`migrations:${app}`]);
   // Waiting longer for a table would hold up every query behind us.
   await set(tx, "lock_timeout", `${lockMs}ms`);
-  try {
-    await tx.query(`create table if not exists app_migrations (
-      app text not null, name text not null, checksum text not null,
-      applied_at timestamptz not null default now(), primary key (app, name))`);
-  } catch (error) {
-    // The transaction has failed: outside of it, runMigrations looks what is missing.
-    throw sqlState(error) === "42501" ? new MigrationError("not-allowed", reason(error), { cause: error }) : error;
-  }
-  // Another run may have been first.
-  const before = await history(tx, app);
-  const { pending, unknown } = planMigrations(files, before);
+  await set(tx, "search_path", path);
   const start = await session(tx);
+  await set(tx, "search_path", OURS);
+  const table = await own(tx, start);
+  const settings = await stored(tx);
+
+  // Another run may have been first.
+  const before = await history(tx, table);
+  const { pending, unknown } = planMigrations(files, of(app, before));
   const ran: { name: string; checksum: string; ms: number }[] = [];
+
+  /** After SQL of a file ran: everything is as it was, but for what the file is for. From here on the search_path is ours again. */
+  const verify = async (what: string, file?: string) => {
+    const now = await session(tx);
+    await set(tx, "search_path", OURS);
+    const refuse = (code: "session" | "history", why: string) => new MigrationError(code, `${what}: ${why}`, file === undefined ? {} : { file });
+    if (now.role !== start.role || now.path !== start.path) {
+      const text = ({ role, path: at }: Session) => `role ${role} and search_path ${at}`;
+      throw refuse("session", `it leaves ${text(now)} behind, not ${text(start)}. Name the schema in the statements`);
+    }
+    if ((await stored(tx)) !== settings) {
+      throw refuse("session", `it changes the stored settings of role ${start.role} or of the database (ALTER ROLE ... SET), which later sessions start with`);
+    }
+    // Looked up again: it must also be the table that the next run will find.
+    const found = await look(tx, now.schemas);
+    if (found?.oid !== table.oid) throw refuse("history", "app_migrations, which remembers what ran, is another table now");
+    if (found.odd !== "") throw refuse("history", `it changed app_migrations, which remembers what ran: ${found.odd}`);
+    if (!holds(await history(tx, table), before, app, ran)) throw refuse("history", "it changed the rows of app_migrations, which remember what ran");
+  };
+
   for (const { name, checksum, text } of pending) {
     const from = performance.now();
+    const what = `migration ${name} failed, nothing was changed`;
     try {
-      // Postgres itself refuses a COMMIT or END inside EXECUTE, so no file can leave the transaction.
       await set(tx, "app.migration", text);
+      await set(tx, "search_path", path);
+      // Postgres itself refuses a COMMIT or END inside EXECUTE, so no file can leave the transaction.
       await tx.query("do $$ begin execute pg_catalog.current_setting('app.migration'); end $$");
     } catch (error) {
-      throw failed(`migration ${name} failed, nothing was changed`, error, name);
+      throw failed(what, error, name);
     }
-    await unchanged(tx, start, `migration ${name} failed, nothing was changed`, name);
-    await tx.query("insert into app_migrations (app, name, checksum) values ($1, $2, $3)", [app, name, checksum]);
+    await verify(what, name);
+    await tx.query(`insert into ${table.name} (app, name, checksum) values ($1, $2, $3)`, [app, name, checksum]);
     ran.push({ name, checksum, ms: Math.round(performance.now() - from) });
   }
 
   // What the files deferred to the commit runs now, so that the checks see its effects.
+  const what = "a deferred trigger or constraint of the migrations failed, nothing was changed";
   try {
+    await set(tx, "search_path", path);
     await tx.query("set constraints all immediate");
     await tx.query("close all");
   } catch (error) {
-    throw failed("a deferred trigger or constraint of the migrations failed, nothing was changed", error);
+    throw failed(what, error);
   }
-  await unchanged(tx, start, "a deferred trigger of the migrations failed, nothing was changed");
-  await verify(tx, app, [...before, ...ran]);
+  await verify(what);
   await hooks.beforeCommit?.(tx, pending);
   // The last statement, for two reasons. A trigger can defer itself again, up
   // to the commit: it can no longer write then, and cannot take this back. And
@@ -131,39 +157,152 @@ async function transaction(tx: MigrationSession, files: readonly Migration[], { 
   return { app, ran, unknown };
 }
 
+/**
+ * The search_path of every statement of ours. A file can make an operator or a
+ * function that fits our arguments better than the one of Postgres, and a
+ * temporary table or type is found before all others, unless pg_temp is named.
+ * The files, and what they deferred, run with the caller's.
+ */
+const OURS = "pg_catalog, pg_temp";
+
 /** For this transaction only. */
 const set = (tx: MigrationSession, name: string, value: string) => tx.query("select pg_catalog.set_config($1, $2, true)", [name, value]);
 
 interface Session {
   readonly role: string;
   readonly path: string;
+  /** The schemas of the path that are there, as JSON. */
+  readonly schemas: string;
 }
 
-/** What would change the meaning of whatever comes next. No name here depends on the search_path. */
-const session = async (tx: MigrationSession) =>
-  (await tx.query<Session>("select current_user as role, pg_catalog.current_setting('search_path') as path")).rows[0];
-
-async function unchanged(tx: MigrationSession, start: Session | undefined, what: string, file?: string): Promise<void> {
-  const now = await session(tx);
-  if (now?.role === start?.role && now?.path === start?.path) return;
-  const text = (each: Session | undefined) => `role ${each?.role} and search_path ${each?.path}`;
-  throw new MigrationError("session", `${what}: it leaves ${text(now)} behind, not ${text(start)}. Name the schema in the statements`, file === undefined ? {} : { file });
+/** Asked with the search_path of a file, so nothing here may depend on it: no operator, and each name with its schema. */
+async function session(tx: MigrationSession): Promise<Session> {
+  const { rows } = await tx.query<Session>(`select current_user as role, pg_catalog.current_setting('search_path') as path,
+    pg_catalog.array_to_json(pg_catalog.current_schemas(false))::pg_catalog.text as schemas`);
+  if (rows[0] === undefined) throw new Error("the database client returned no row");
+  return rows[0];
 }
 
-/** The table is the plain one made above, so that reading it runs no code of a file, and it holds what ran. */
-async function verify(tx: MigrationSession, app: string, expected: readonly AppliedMigration[]): Promise<void> {
-  const { rows } = await tx.query<{ columns: string }>(`
-    select pg_catalog.string_agg(a.attname, ',' order by a.attnum) as columns
-    from pg_catalog.pg_class c join pg_catalog.pg_attribute a on a.attrelid = c.oid
-    where c.oid = pg_catalog.to_regclass('app_migrations')
-      and c.relkind = 'r' and c.relpersistence = 'p' and not c.relhasrules and not c.relhastriggers and not c.relrowsecurity
-      and a.attname in ('app', 'name', 'checksum') and a.atttypid = 'pg_catalog.text'::pg_catalog.regtype`);
-  const key = ({ name, checksum }: AppliedMigration) => `${name} ${checksum}`;
-  if (rows[0]?.columns === "app,name,checksum") {
-    const found = (await history(tx, app)).map(key).toSorted();
-    if (found.join() === expected.map(key).toSorted().join()) return;
+/** What later sessions of this role start with, as one text. */
+async function stored(tx: MigrationSession): Promise<string> {
+  const { rows } = await tx.query<{ text: string }>(`
+    select coalesce(string_agg(concat_ws(' ', s.setdatabase, s.setrole, s.setconfig), ' ' order by s.setdatabase, s.setrole), '') as text
+    from pg_db_role_setting s
+    where s.setrole in (select r.oid from pg_roles r where r.rolname in (current_user, session_user))
+      or s.setrole = 0 and s.setdatabase = (select d.oid from pg_database d where d.datname = current_database())`);
+  return rows[0]?.text ?? "";
+}
+
+interface Table {
+  /** With its schema, quoted. */
+  readonly name: string;
+  readonly schema: string;
+  /** Null: not there yet. */
+  readonly oid: string | null;
+  readonly role: string;
+  /** May this role make tables in the schema, and read the columns? */
+  readonly creates: boolean;
+  readonly reads: boolean | null;
+  /** What it has and the runner did not make: it could run code or hide rows while we read. Empty if nothing. */
+  readonly odd: string;
+}
+
+const COLUMNS = "app text not null, applied_at timestamp with time zone not null, checksum text not null, name text not null";
+
+/** Where `app_migrations` is, or will be, by the catalog alone: the table itself is not touched. */
+async function look(tx: MigrationSession, schemas: string): Promise<Table | undefined> {
+  const { rows } = await tx.query<Table>(
+    `with t as (
+      select n.oid as schema_oid, n.nspname, c.oid, c.relkind, c.relpersistence
+      from json_array_elements_text($1::text::json) with ordinality s(name, place)
+      join pg_namespace n on n.nspname = s.name and n.nspname <> 'pg_catalog' and n.oid <> pg_my_temp_schema()
+      left join pg_class c on c.relnamespace = n.oid and c.relname = 'app_migrations'
+      order by c.oid is null, s.place limit 1
+    )
+    select quote_ident(nspname) || '.app_migrations' as name, quote_ident(nspname) as schema, oid::text as oid, quote_ident(current_user) as role,
+      has_schema_privilege(schema_oid, 'CREATE') as creates,
+      (select bool_and(has_column_privilege(t.oid, a.attnum, 'SELECT')) from pg_attribute a
+        where a.attrelid = t.oid and a.attname in ('app', 'name', 'checksum')) as reads,
+      concat_ws(', ',
+        case when relkind <> 'r' or relpersistence <> 'p' then 'not an ordinary table' end,
+        case when $2 <> (select coalesce(string_agg(
+            concat_ws(' ', a.attname, format_type(a.atttypid, a.atttypmod), case when a.attnotnull then 'not null' end,
+              case when a.attgenerated <> '' or a.attidentity <> '' then 'generated' end,
+              case when a.attcollation <> y.typcollation then 'collate' end), ', ' order by a.attname), '')
+          from pg_attribute a join pg_type y on y.oid = a.atttypid
+          where a.attrelid = t.oid and a.attnum > 0 and not a.attisdropped) then 'other columns' end,
+        case when exists (select from pg_attrdef d where d.adrelid = t.oid and pg_get_expr(d.adbin, d.adrelid) <> 'now()') then 'another default' end,
+        case when not exists (select from pg_constraint k where k.conrelid = t.oid and k.contype = 'p'
+          and pg_get_constraintdef(k.oid) = 'PRIMARY KEY (app, name)') then 'another primary key' end,
+        case when exists (select from pg_constraint k where k.conrelid = t.oid and k.contype not in ('p', 'n')) then 'a constraint' end,
+        case when exists (select from pg_index i where i.indrelid = t.oid and not i.indisprimary) then 'an index' end,
+        case when exists (select from pg_statistic_ext e where e.stxrelid = t.oid) then 'extended statistics' end,
+        case when exists (select from pg_trigger g where g.tgrelid = t.oid) then 'a trigger' end,
+        case when exists (select from pg_rewrite w where w.ev_class = t.oid) then 'a rule' end,
+        case when exists (select from pg_inherits h where t.oid in (h.inhrelid, h.inhparent)) then 'inheritance' end,
+        case when row_security_active(t.oid) then 'row security for this role' end) as odd
+    from t`,
+    [schemas, COLUMNS],
+  );
+  return rows[0];
+}
+
+/** The table, if it can be read without running anything but Postgres's own code. */
+function usable(table: Table): Table {
+  if (table.reads === false) {
+    throw new MigrationError(
+      "unreadable-history",
+      `this role cannot see which migrations ran. As the owner of the table: grant select on app_migrations to ${table.role}`,
+      { sqlstate: "42501" },
+    );
   }
-  throw new MigrationError("history", "a migration changed the table app_migrations, which remembers what ran. Nothing was changed.");
+  if (table.odd === "") return table;
+  throw new MigrationError(
+    "history",
+    `${table.name}, which remembers what ran, is not as the runner made it: ${table.odd}. It is not read, because that could run code or hide rows. As its owner, take back what was added (drop it, or alter table ${table.name} disable row level security), then start again.`,
+  );
+}
+
+/** Our table, made if it is missing, and until the commit nobody else can change more than its rows. */
+async function own(tx: MigrationSession, { path, schemas }: Session): Promise<Table> {
+  const found = await look(tx, schemas);
+  // As the first schema it would make every table of the files a temporary one.
+  if (found === undefined || schemas.startsWith('["pg_temp')) {
+    throw new MigrationError("session", `the search_path ${path} of this role begins with no schema that is there and lasts. Set another one, then start again`);
+  }
+  if (!found.creates) throw new MigrationError("not-allowed", `permission denied for schema ${found.schema}`);
+  if (found.oid !== null) usable(found);
+  else {
+    await tx.query(`create table if not exists ${found.name} (
+      app text not null, name text not null, checksum text not null,
+      applied_at timestamptz not null default now(), primary key (app, name))`);
+  }
+  try {
+    await tx.query(`lock table only ${found.name} in row exclusive mode`);
+  } catch (error) {
+    throw sqlState(error) === "42501" ? new MigrationError("not-allowed", reason(error), { cause: error }) : error;
+  }
+  const table = await look(tx, schemas);
+  if (table === undefined || table.name !== found.name) throw new Error(`${found.name} is gone`);
+  return usable(table);
+}
+
+interface Row extends AppliedMigration {
+  readonly app: string;
+}
+
+/** The rows of every app. Only for a table that is `usable`. */
+const history = async (tx: MigrationSession, { name }: Table) => (await tx.query<Row>(`select app, name, checksum from ${name}`)).rows;
+
+const of = (app: string, rows: readonly Row[]): AppliedMigration[] =>
+  rows.flatMap((row) => (row.app === app ? [{ name: row.name, checksum: row.checksum }] : [])).toSorted((a, b) => (a.name < b.name ? -1 : 1));
+
+/** For this app exactly what was there and what ran since. For the others at least what was there: they may run meanwhile. */
+function holds(found: readonly Row[], before: readonly Row[], app: string, ran: readonly AppliedMigration[]): boolean {
+  const key = (row: Row) => JSON.stringify([row.app, row.name, row.checksum]);
+  const keys = new Set(found.map(key));
+  const expected = [...before, ...ran.map(({ name, checksum }) => ({ app, name, checksum }))];
+  return expected.every((row) => keys.has(key(row))) && of(app, found).length === of(app, expected).length;
 }
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));

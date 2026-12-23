@@ -1,7 +1,7 @@
 /** The client `postgres` as a `MigrationClient`. This package does not depend on it. */
 import type { MigrationClient, MigrationSession } from "./index.ts";
 
-/** What is used of `postgres({ ... })`. Give it `max: 1` if the session has settings of its own. */
+/** What is used of `postgres({ ... })`. Give it `max: 1` if the session has settings of its own, and `onnotice`: without it the client prints each notice, and a file can write those. */
 export interface PostgresJs extends Unsafe {
   begin(run: (tx: Unsafe) => Promise<unknown>): Promise<unknown>;
 }

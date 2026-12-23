@@ -13,9 +13,11 @@
  *
  * The SQL may be hostile only as far as its role allows. The runner makes sure
  * that a file cannot leave the transaction, cannot change the role or the
- * search_path for what comes after it, cannot fake the history, and changes
- * nothing in the database once `beforeCommit` has looked. Everything else is up
- * to the role and the hooks.
+ * search_path for what comes after it, cannot fake the history of its app, and
+ * writes no row and no catalog entry once `beforeCommit` has looked. No
+ * statement of the runner calls anything that a file made. Everything else is
+ * up to the role and the hooks: apps that share a role can change each other's
+ * tables.
  */
 export { checkMigrations, describeFinding, migrationChecksum, orderMigrations, readMigrations } from "./files.ts";
 export { AT_START, contractReason, lint } from "./lint.ts";
@@ -53,8 +55,13 @@ export interface Finding {
 
 /**
  * A file that ran, as the table `app_migrations (app, name, checksum,
- * applied_at)` holds it. The table is found through the `search_path` of the
- * session. Whoever starts the app needs `SELECT` on it.
+ * applied_at)` holds it. The table is the first of that name in the schemas of
+ * the session's `search_path`, temporary ones left out. Whoever starts the app
+ * needs `SELECT` on it. It must be as the runner made it: an index, a trigger
+ * or a policy on it could run code of a file in the session of whoever reads.
+ * So the runner looks at the catalog first and refuses with `history`. Between
+ * that look and the reading the owner can still change it, therefore never read
+ * it with a login that may do more than the files' own, such as `postgres`.
  */
 export interface AppliedMigration {
   readonly name: string;
@@ -78,14 +85,19 @@ export interface MigrationSession {
 
 /**
  * The caller's connection, logged in as the role that owns the app's schema.
- * For `postgres` there is `postgresJs`. A file may leave settings behind on it,
- * so use it for nothing else, and set a time limit: SQL can run forever.
+ * For `postgres` there is `postgresJs`. Each run needs a connection of its own,
+ * closed afterwards: a file can leave settings, temporary tables, prepared
+ * statements and session locks behind. Send each statement with its text, not
+ * as a named prepared one, which a file could replace. Set a time limit: SQL
+ * can run forever. And set the `search_path` yourself, for what the role has
+ * stored may come from a file that ran before.
  */
 export interface MigrationClient extends MigrationSession {
   /**
    * `begin`, `run` on that one connection, then `commit`; `rollback` when `run`
    * throws. It resolves only once the commit was confirmed, and rejects with
-   * the error `run` threw.
+   * the error `run` threw. A run calls it up to three times: to read the history,
+   * read only; for the files; and to read again if the role may not run them.
    */
   transaction<T>(run: (tx: MigrationSession) => Promise<T>): Promise<T>;
 }
@@ -93,10 +105,14 @@ export interface MigrationClient extends MigrationSession {
 /**
  * The caller's part of the transaction. A hook that throws undoes everything,
  * and its error comes out of `runMigrations` unchanged. Without anything to
- * run there is no transaction, and no hook is called.
+ * run no hook is called.
+ *
+ * Both run with the search_path `pg_catalog, pg_temp`, so that a plain name or
+ * operator is Postgres's own, whatever the files made. Name the schema of
+ * anything else. Temporary tables and types of the files come last, but come.
  */
 export interface MigrationHooks {
-  /** The first statements in the transaction, before the lock and before any SQL of a file: the settings the files start with. */
+  /** The first statements in the transaction, before the lock and before any SQL of a file: the settings the files start with. A search_path set here is that of the files, instead of the session's. */
   begin?(tx: MigrationSession): Promise<void>;
   /**
    * The last statements before the commit: the place for checks of the catalog
@@ -104,7 +120,9 @@ export interface MigrationHooks {
    * closed, so no code of a file runs here unless a statement calls it: read
    * `pg_catalog`, and never the app's own tables or views. A trigger can defer
    * itself again and run at the commit, but the transaction is read only then,
-   * for good: it can fail the commit or delay it, and change nothing.
+   * for good. It can still fail or delay the commit, send a NOTIFY, count in the
+   * statistics, or take a lock that lasts as long as the session; it cannot write
+   * a row or change the catalog.
    */
   beforeCommit?(tx: MigrationSession, ran: readonly Migration[]): Promise<void>;
 }
@@ -149,9 +167,13 @@ export type MigrationErrorCode =
   | "order"
   /** Postgres refused a statement of `file`; `sqlstate` says why. Without `file`: what the files deferred, such as a foreign key. */
   | "failed"
-  /** The role or the search_path is another one after `file`, or, without `file`, after what the files deferred. */
+  /**
+   * The role, the search_path or the stored settings of the role (`ALTER ROLE
+   * ... SET`) are others after `file`, or, without `file`, after what the files
+   * deferred. Or the search_path has no lasting schema in front to begin with.
+   */
   | "session"
-  /** The table of applied files does not hold what it must before the commit: a file changed it. */
+  /** A file changed the table of applied files or its rows, or it was not as the runner makes it before; the message says what to do. */
   | "history"
   /** This role may not read `app_migrations`. */
   | "unreadable-history"

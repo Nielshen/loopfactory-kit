@@ -6,6 +6,7 @@
     "dev": "bun src/kit/dev.ts",
     "start": "bun src/server.ts",
     "migrate": "bun src/kit/migrate.ts",
+    "check": "bun run migrate check && bun run typecheck && bun test",
     "test": "bun test",
     "typecheck": "tsc -p tsconfig.json"
   },

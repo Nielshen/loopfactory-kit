@@ -9,13 +9,16 @@ bun install        # from bun.lock, like the image: commit it with every change 
 bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
 bun test           # every test, each file with its own database
 bun run typecheck
+bun run migrate check   # what may stand in migrations/; needs no database
+bun run check           # all three
 bun run migrate    # migrations/ with the DATABASE_URL of the schema's owner
 bun run start      # the production server
 ```
 
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
-`schema.ts` (server), `client.ts` (browser), `db.ts`, `migrate.ts`, `http.ts`,
-and `testing.ts` and `dev.ts`, which never reach the image.
+`schema.ts` (server), `client.ts` (browser), `db.ts`, `http.ts`, `migrate.ts` with
+`migrations.ts` (names, order, checksums), `lint.ts` and `sql.ts` (what a
+migration may hold), and `testing.ts` and `dev.ts`, which never reach the image.
 
 ## What the platform gives, and what the app must keep
 

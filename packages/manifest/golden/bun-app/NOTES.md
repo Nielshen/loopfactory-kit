@@ -59,7 +59,17 @@ writes only to `/tmp`.
 
 ## 3. Secrets
 
-The app needs none.
+Fill in the values, keep the file out of git, and apply it.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hello-postgres
+  namespace: hello
+stringData:
+  url: "" # postgres://user:password@host:5432/database?sslmode=verify-full
+```
 
 ## 4. Names and certificates
 

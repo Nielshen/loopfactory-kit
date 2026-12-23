@@ -2,7 +2,8 @@
 # dependencies of the kit's templates. Policy and reasons:
 # README.md in this directory. Nothing outside this list may be added.
 #
-# use = "runtime" ships to the browser; use = "dev" is build and test only.
+# use = "runtime" ships, to the browser or in the server; use = "dev" is
+# build and test only.
 # Versions are pinned in the kit's templates (package.json and bun.lock)
 # and, on the platform, in its registry. The kit's own workspace packages
 # (@loopfactory/*) are always allowed and not listed.
@@ -48,6 +49,11 @@ purpose = "resumable uploads"
 name = "@uppy/aws-s3"
 use = "runtime"
 purpose = "resumable uploads to an S3-compatible store"
+
+[[package]]
+name = "postgres"
+use = "runtime"
+purpose = "the Postgres client of a Bun server"
 
 [[package]]
 name = "vite"
@@ -123,3 +129,8 @@ purpose = "the browser journeys against the running app, in every template with 
 name = "@axe-core/playwright"
 use = "dev"
 purpose = "accessibility checks in the browser journeys"
+
+[[package]]
+name = "@electric-sql/pglite"
+use = "dev"
+purpose = "Postgres in the process, for tests and development without Docker"

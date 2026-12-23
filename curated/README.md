@@ -237,6 +237,12 @@ Shipped to the browser:
 | `class-variance-authority`, `clsx`, `tailwind-merge` | class names for the shadcn/ui components |
 | `@uppy/core`, `@uppy/aws-s3` | resumable uploads to an S3-compatible store |
 
+Runs in a Bun server:
+
+| Package | Purpose |
+|---|---|
+| `postgres` | the Postgres client; see [the amendment](#amendment-2026-12-22-postgres) |
+
 Build and test only:
 
 | Package | Purpose |
@@ -249,6 +255,7 @@ Build and test only:
 | `axe-core` | accessibility checks in the tests |
 | `@playwright/test` | the browser journeys against the running app; see [the amendment](#amendment-2026-12-18-playwright) |
 | `@axe-core/playwright` | accessibility checks in the browser journeys |
+| `@electric-sql/pglite` | Postgres in the process, for tests and development without Docker; see [the amendment](#amendment-2026-12-22-pglite) |
 
 shadcn/ui is not a package: its components are copied into the app
 (`components/ui/`) and belong to it. There is no schema or validation
@@ -278,3 +285,45 @@ sha256, and Playwright moves only together with that pin. A template's
 and, for the console's journeys named after its acceptance criteria,
 `templates/portal/README.md`. Both templates pin the same two versions,
 and share the guard and the harness (`e2e/guard.ts`, `e2e/harness.ts`).
+
+### Amendment 2026-12-22: PGlite
+
+An app with a database needs a real Postgres in its tests: SQL checked
+against a stand-in is not checked. PGlite is Postgres compiled to
+WebAssembly, runs in the test's process and needs neither Docker nor a
+server. `packages/files` tests with it already. Added for `templates/bun-app`:
+
+- `@electric-sql/pglite` `0.6.3`: a `dev` package, no dependencies of its own.
+  `.dockerignore` keeps the two files that import it out of the image, and
+  `scripts/templates.test.ts` checks that the server does not reach it.
+
+### Amendment 2026-12-22: postgres
+
+`templates/bun-app` first used Bun's own client, `Bun.SQL`. Measured with Bun
+1.4.2, it reports a transaction as saved after a statement in it failed, sends
+no cancel request, does not close a connection whose server is silent, and with
+`idleTimeout` or `maxLifetime` cuts a query that is still running. The template
+can work around each, with about 50 more lines of code. The package needs none
+of these workarounds:
+
+- `postgres` `4.3.0`: a `runtime` package, no dependencies of its own, no
+  install script, plain JavaScript, licence Unlicense. Only `src/kit/db.ts`
+  imports it.
+
+The 4.x line is young: 4.0.0 is of 2026-10-29, 4.3.0 of 2026-12-08, from the
+one maintainer who also keeps 3.x, without npm provenance. So 3.4.11 (also of
+2026-12-08) went through the same tests, and against Postgres 18. It gets the
+failed transaction, the cancel request and long queries right, but:
+
+- it has no `query_timeout`, `queue_timeout` or `cancel_timeout`: once a
+  connection's server fell silent, queries got no answer at all, where 4.3.0
+  worked again 3 s later;
+- when the server ends a connection, as it does with a transaction over its
+  limit, it threw a `TypeError` outside of any promise, which no `catch` in the
+  app can take.
+
+Hence 4.3.0, pinned exactly; an update goes through the tests of `db.ts` again,
+with `TEST_POSTGRES_URL` set.
+
+It is the first npm package in this server, so the image now installs packages,
+from the `bun.lock` that comes with the template.

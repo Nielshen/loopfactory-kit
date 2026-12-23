@@ -1,35 +1,61 @@
 # bun-app
 
-Minimal native **TypeScript on Bun** HTTP service with zero external runtime
-dependencies. Built as a standard OCI image (`Containerfile`) for
-hardware-isolated Kata microVMs (`kata-clh`) with HTTP scale-to-zero enabled
-in `app.toml`.
-
-## Sleep and wake
-
-After `idle_seconds` without a request, the KEDA HTTP add-on scales the app to
-zero. It holds the next request while the app starts. Expect 1 to 4 s; this is
-an estimate until it is measured, not a promise. Two things must stay when you
-change the app:
-
-- **`/healthz`** answers 200 as soon as the app can serve requests.
-- **`SIGTERM`** closes the port, finishes the open requests and exits 0. After
-  10 s it cuts what is still open and exits 1.
-
-Keep no state in memory that must survive a sleep.
-
-## What is inside
-
-- `app.toml`: `kind = "service"` with `[scaling] scale_to_zero = true, idle_seconds = 300`.
-- `src/server.ts`: native `Bun.serve` on `PORT` (default `8080`), `/healthz` returning `200 ok`, and graceful `SIGINT`/`SIGTERM` shutdown.
-- `src/server.test.ts`: unit tests for port parsing, routing and shutdown, with a real `SIGTERM` during an open request.
-- `Containerfile` & `.dockerignore`: `oven/bun:1.4.2-slim` pinned by digest, root-owned read-only app files (`0:0`, `0444`), non-root runtime user `1000:1000`, read-only root filesystem compatible (`HOME=/tmp`, `TMPDIR=/tmp`).
-
-## Commands
+A CRUD app in **TypeScript on Bun** with Postgres and one runtime package (the
+client `postgres`), as an OCI image for a Kata microVM that sleeps when nobody
+asks. Adding a feature: [AGENTS.md](AGENTS.md).
 
 ```sh
-bun run dev        # run with file watching on http://localhost:8080
-bun run start      # start the production server
-bun test           # run unit tests
-bun run typecheck  # strict TypeScript check
+bun install        # from bun.lock, like the image: commit it with every change of package.json
+bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
+bun test           # every test, each file with its own database
+bun run typecheck
+bun run migrate    # migrations/ with the DATABASE_URL of the schema's owner
+bun run start      # the production server
 ```
+
+`src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
+`schema.ts` (server), `client.ts` (browser), `db.ts`, `migrate.ts`, `http.ts`,
+and `testing.ts` and `dev.ts`, which never reach the image.
+
+## What the platform gives, and what the app must keep
+
+| Variable | What |
+|---|---|
+| `DATABASE_URL` | with `postgres = true`; any host but this machine is verified (`sslmode=verify-full`) |
+| `PGSSLROOTCERT` | the file of the CA that signs for the database, read once: a new CA needs a restart; without it, the public CAs |
+| `DATABASE_PASSWORD_FILE` | optional: the password instead of the one in the URL, read again for each connection |
+| `LF_APP` | the app's name; separates the migrations of apps that share a database |
+
+- **`/healthz`** answers 200 once the app started, and never looks at the
+  database. The platform asks it both whether to send requests and whether to
+  restart, so a check of the database there would restart every copy when the
+  database is away. So watch the 503s of the requests, not `/healthz`: it stays
+  200 while no query works. The app recovers by itself when the database is
+  back. A renewed password in `DATABASE_URL` needs a restart that nothing
+  triggers; one in `DATABASE_PASSWORD_FILE` does not.
+- **Time limit:** a query, or a whole transaction, has 10 s, the wait for a
+  connection included; then it is undone and answers 503. This needs **Postgres
+  17 or later**. An older one limits each statement and each pause between two,
+  but not their sum.
+- **`SIGTERM`** closes the port, finishes the open requests and exits 0. After
+  10 s it cuts what is still open and exits 1.
+- **Sleep:** after `idle_seconds` without a request the app scales to zero and
+  the next request waits for the start, about 1 to 4 s (an estimate). Keep
+  nothing in memory that must survive.
+- **Migrations:** the start runs what is missing in `migrations/`, in one
+  transaction. If its role may not change the schema, it stops with the names of
+  the files; run `bun run migrate` as the owner then. Planned, not there yet: a
+  job of the platform runs the files before each release, as a role that owns
+  only this app's schema, and the app's own role never changes it.
+
+## Not here yet
+
+- **Sign-in. Every endpoint is public,** the deletes too. Before real data, add
+  the user to `Context` in `createApp` (`src/server.ts`) and to every `where`.
+- **Pages.** The server answers JSON only. `client.ts` expects a page on the
+  same origin; a page needs its own `content-security-policy`.
+- **Files.** `@loopfactory/files` fits as it is: take its `0001_files.sql` as
+  your next migration, pass `db` from `src/server.ts` to
+  `postgresFileRepository(db)`, and send `/api/files` to its handler before
+  the app's own. It needs sign-in, the `FILES_*` variables of a bucket, and the
+  package itself, which is not on npm yet and brings the AWS SDK.

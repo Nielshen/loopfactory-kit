@@ -3,12 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/server.ts",
+    "dev": "bun src/kit/dev.ts",
     "start": "bun src/server.ts",
+    "migrate": "bun src/kit/migrate.ts",
     "test": "bun test",
     "typecheck": "tsc -p tsconfig.json"
   },
+  "dependencies": {
+    "postgres": "4.3.0"
+  },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@types/bun": "1.4.5",
     "typescript": "7.0.2"
   }

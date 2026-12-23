@@ -5,7 +5,11 @@ kind = "service"
 
 [network]
 public = ["hello.example.com"]
+# outbound = ["api.example.com"]   # every host the app calls; `http` in src/kit/http.ts reads this list
 
 [scaling]
 scale_to_zero = true
 idle_seconds = 300
+
+[capabilities]
+postgres = true   # DATABASE_URL and the CA's file, through the pooler

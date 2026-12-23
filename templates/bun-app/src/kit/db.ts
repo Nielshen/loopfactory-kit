@@ -1,0 +1,246 @@
+/**
+ * The app's Postgres, through the client `postgres` and the platform's pooler.
+ *
+ * - Values only ever travel as parameters: a query is a tagged template.
+ * - The pooler gives each transaction any server connection, so nothing may
+ *   rest on a session: no `SET`, no session lock, no named statement. Each
+ *   query goes out in one piece (`prepare: false`), which needs no support
+ *   from the pooler and survives a change of the schema under a running app.
+ * - TLS is verified for every host but this machine, whatever the URL says.
+ */
+import { readFileSync } from "node:fs";
+import postgres from "postgres";
+
+/** An array or object becomes what the query needs there: a Postgres array or JSON. */
+export type SqlValue = string | number | bigint | boolean | null | undefined | Date | Uint8Array | object;
+
+/** Runs one query: ``await sql<Row>`select * from items where id = ${id}` ``. */
+export type Sql = <Row = Record<string, unknown>>(text: TemplateStringsArray, ...values: SqlValue[]) => Promise<Row[]>;
+
+/** One statement as a text with `$1` and its values: what a library such as `@loopfactory/files` asks for. */
+export interface Queryable {
+  query<Row = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: Row[] }>;
+}
+
+export interface Transaction extends Queryable {
+  readonly sql: Sql;
+}
+
+export interface Database extends Queryable {
+  readonly sql: Sql;
+  /**
+   * All or nothing: once a statement failed, the transaction fails with its
+   * error, also when `run` caught it. It holds one of a few connections, so no
+   * outgoing HTTP inside.
+   */
+  transaction<T>(run: (tx: Transaction) => Promise<T>, options?: { readonly limitMs?: number }): Promise<T>;
+  /** Waits until the database answers, or throws why it does not. */
+  ready(withinMs: number): Promise<void>;
+  close(withinMs?: number): Promise<void>;
+}
+
+/** The app is configured wrongly; the message says what to set. */
+export class ConfigError extends Error {
+  override readonly name = "ConfigError";
+}
+
+/** The database gave no answer: not reached, cut off, or over the time limit. */
+export class DatabaseUnavailable extends Error {
+  override readonly name = "DatabaseUnavailable";
+  /** Lost during the commit: the change may have been made. Otherwise it was not. */
+  readonly outcomeUnknown: boolean;
+  constructor(message: string, { outcomeUnknown = false, ...options }: ErrorOptions & { outcomeUnknown?: boolean } = {}) {
+    super(message, options);
+    this.outcomeUnknown = outcomeUnknown;
+  }
+}
+
+/** The SQLSTATE of a refused query, such as `23505` for a unique violation. */
+export function sqlState(error: unknown): string | undefined {
+  return error instanceof postgres.PostgresError ? error.code : undefined;
+}
+
+export interface DatabaseOptions {
+  /** Connections of this process. The pooler has a few per app, shared by its copies. */
+  readonly max?: number;
+  /**
+   * The longest a query or a whole transaction may take, waiting for a
+   * connection included; only a server that says nothing at all can take up to
+   * twice as long and 2 s. From Postgres 17 on. An older one limits each
+   * statement and each pause between two, not their sum.
+   */
+  readonly queryMs?: number;
+}
+
+const DEFAULTS = { max: 5, queryMs: 10_000 };
+const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Reads `DATABASE_URL`, `PGSSLROOTCERT` and `DATABASE_PASSWORD_FILE`. Connects on the first query. */
+export function connect(env: Env, options: DatabaseOptions = {}): Database {
+  return database(clientOptions(env), { ...DEFAULTS, ...options });
+}
+
+/** The settings for the client. Exported for its test. */
+export function clientOptions(env: Env): Settings {
+  const text = env["DATABASE_URL"]?.trim();
+  if (!text) {
+    throw new ConfigError(
+      "DATABASE_URL is not set. On the platform it comes with `postgres = true` in app.toml; on your machine `bun run dev` starts a database.",
+    );
+  }
+  // Never repeat the URL in a message: it holds the password.
+  const url = URL.parse(text);
+  if (url === null || !/^postgres(ql)?:$/.test(url.protocol)) {
+    throw new ConfigError("DATABASE_URL is not a postgres:// URL");
+  }
+  const database = decodeURIComponent(url.pathname.slice(1));
+  if (url.hostname === "" || url.username === "" || database === "") {
+    throw new ConfigError("DATABASE_URL must name a host, a user and a database");
+  }
+  const passwordFile = env["DATABASE_PASSWORD_FILE"];
+  const password = decodeURIComponent(url.password);
+  return {
+    host: url.hostname.replace(/^\[|\]$/g, ""),
+    port: Number(url.port || 5432),
+    user: decodeURIComponent(url.username),
+    // Asked again for each connection, so a renewed file needs no restart.
+    password: passwordFile ? async () => (await Bun.file(passwordFile).text()).trim() : password,
+    database,
+    ssl: tls(url, env["PGSSLROOTCERT"]),
+    connection: { application_name: env["LF_APP"] ?? "bun-app" },
+    prepare: false,
+    // No question about the types of the database before the first query.
+    fetch_types: false,
+    transform: { undefined: null },
+    onnotice: false,
+    idle_timeout: 30,
+  };
+}
+
+function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized: true; ca?: string } {
+  const mode = url.searchParams.get("sslmode");
+  if (LOCAL.has(url.hostname) && (mode === null || mode === "disable") && !caFile) return false;
+  if (mode !== null && mode !== "verify-full") {
+    throw new ConfigError(
+      `DATABASE_URL asks for sslmode=${mode}, which does not check the server. Use sslmode=verify-full, with the CA's file in PGSSLROOTCERT if it is a private one.`,
+    );
+  }
+  // Without a file: the public CAs, and the file in NODE_EXTRA_CA_CERTS.
+  return { rejectUnauthorized: true, ...(caFile ? { ca: readFileSync(caFile, "utf8") } : {}) };
+}
+
+type Settings = postgres.Options<Record<string, never>>;
+
+function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions>): Database {
+  const open = (size: number, limitMs: number) => {
+    const limit = limitMs / 1000;
+    // `cancel_timeout`: how long a server that is asked to stop a query may stay silent before the connection is closed.
+    return postgres({ ...settings, max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit) });
+  };
+  const pool = open(max, queryMs);
+
+  /**
+   * Every query runs in a transaction, a single one too. So whatever ends
+   * before the commit is sent, a time limit or a lost connection, has changed
+   * nothing for certain. The client fails the transaction once a statement in
+   * it failed, and closes a connection that stays silent. The server ends one
+   * that takes too long, also when it is this app that does not go on.
+   */
+  const transact = async <T>(client: postgres.Sql, limitMs: number, run: (tx: Transaction) => Promise<T>): Promise<T> => {
+    const from = performance.now();
+    let committing = false;
+    try {
+      const { value } = await client.begin(async (tx) => {
+        const left = Math.max(1, limitMs - (performance.now() - from));
+        const ms = (part: number) => `${Math.ceil(left * part)}ms`;
+        const sent: Promise<unknown>[] = [];
+        // For this transaction only: through a pooler nothing else holds. Sent together with the first statement.
+        tx`select set_config('statement_timeout', ${ms(0.9)}, true), set_config(
+          case when current_setting('server_version_num')::int >= 170000
+          then 'transaction_timeout' else 'idle_in_transaction_session_timeout' end, ${ms(1)}, true)`.catch(() => {});
+        const result = await run(statements(tx, sent));
+        // Also those nobody awaited, so that a failure comes out with its own error.
+        await Promise.all(sent);
+        committing = true;
+        // In an object, because the client would await the queries in a returned array.
+        return { value: result };
+      });
+      return value as T;
+    } catch (error) {
+      throw explained(error, committing);
+    }
+  };
+
+  const sql = tag((text, values) => transact(pool, queryMs, (tx) => tx.sql(text, ...values)));
+  return {
+    sql,
+    query: (text, values) => transact(pool, queryMs, (tx) => tx.query(text, values)),
+    transaction: async (run, { limitMs } = {}) => {
+      if (limitMs === undefined) return transact(pool, queryMs, run);
+      const own = open(1, limitMs);
+      try {
+        return await transact(own, limitMs, run);
+      } finally {
+        await own.end({ timeout: 1 });
+      }
+    },
+    ready: async (withinMs) => {
+      const end = Date.now() + withinMs;
+      for (;;) {
+        try {
+          await sql`select 1`;
+          return;
+        } catch (error) {
+          if (!(error instanceof DatabaseUnavailable) || Date.now() >= end) throw error;
+          await Bun.sleep(250);
+        }
+      }
+    },
+    close: (withinMs = 1_000) => pool.end({ timeout: withinMs / 1000 }),
+  };
+}
+
+function statements(client: postgres.TransactionSql, sent: Promise<unknown>[]): Transaction {
+  /** The client sends a query only once it is awaited; a forgotten `await` must not lose a write. */
+  const send = (query: PromiseLike<Iterable<unknown>>): Promise<unknown[]> => {
+    const rows = (async () => [...(await query)])();
+    rows.catch(() => {});
+    sent.push(rows);
+    return rows;
+  };
+  return {
+    sql: tag((text, values) => send(client(text, ...(values as postgres.ParameterOrFragment<never>[])))),
+    query: async <Row>(text: string, values: unknown[] = []) => ({ rows: (await send(client.unsafe(text, values as never[]))) as Row[] }),
+  };
+}
+
+/** The template tag. A text built by hand never gets past it. */
+function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<unknown[]>): Sql {
+  return ((text: TemplateStringsArray, ...values: SqlValue[]) => {
+    if (!Array.isArray(text) || !Array.isArray(text.raw)) {
+      throw new TypeError("sql is a template tag: sql`select ... ${value}`, never sql(text)");
+    }
+    if (values.some((value) => value instanceof Promise)) {
+      throw new TypeError("a query cannot be a value of another query; write it out");
+    }
+    const rows = run(text, values);
+    rows.catch(() => {});
+    return rows;
+  }) as Sql;
+}
+
+/** Connection lost, resources gone, shutting down, over a time limit, or the sign-in refused while a password changes. */
+const GONE = /^(08|53|57|28|25P0[34])/;
+/** The client's own codes, the system's and those of TLS. */
+const LOST = /^(CONNECT|QUERY_TIMEOUT|QUEUE_TIMEOUT|E[A-Z]+$|ERR_TLS|.*CERT|UNABLE_TO|SSL|SERVER_)/;
+
+/** Everything that means "no database right now" as one error; a refused query stays as it is. */
+function explained(error: unknown, committing: boolean): unknown {
+  if (!(error instanceof Error)) return error;
+  const state = sqlState(error);
+  const { code } = error as { code?: unknown };
+  const lost = state === undefined ? typeof code === "string" && LOST.test(code) : GONE.test(state);
+  return lost ? new DatabaseUnavailable(`the database cannot be used: ${error.message}`, { cause: error, outcomeUnknown: committing }) : error;
+}

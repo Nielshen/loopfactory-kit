@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_PORT, handleRequest, parsePort, registerShutdown } from "./server.ts";
+import type { Database } from "./kit/db.ts";
+import { startPostgres } from "./kit/testing.ts";
+import { createApp, DEFAULT_PORT, parsePort, registerShutdown } from "./server.ts";
+
+/** These answers need no database. */
+const handleRequest = createApp({} as Database, () => Promise.reject(new Error("no network")));
 
 describe("parsePort", () => {
   test("defaults to 8080 when unset or blank", () => {
@@ -24,7 +29,7 @@ describe("parsePort", () => {
 
 describe("handleRequest", () => {
   test("GET /healthz returns 200 ok", async () => {
-    const res = handleRequest(new Request("http://localhost:8080/healthz"));
+    const res = await handleRequest(new Request("http://localhost:8080/healthz"));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
@@ -32,32 +37,32 @@ describe("handleRequest", () => {
   });
 
   test("HEAD /healthz returns 200 with empty body", async () => {
-    const res = handleRequest(new Request("http://localhost:8080/healthz", { method: "HEAD" }));
+    const res = await handleRequest(new Request("http://localhost:8080/healthz", { method: "HEAD" }));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("");
   });
 
   test("GET / returns JSON status", async () => {
-    const res = handleRequest(new Request("http://localhost:8080/"));
+    const res = await handleRequest(new Request("http://localhost:8080/"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "ok", service: "bun-app" });
   });
 
   test("unknown path returns 404", async () => {
-    const res = handleRequest(new Request("http://localhost:8080/missing"));
+    const res = await handleRequest(new Request("http://localhost:8080/missing"));
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "not_found" });
   });
 
   test("HEAD on unknown path returns 404 with null body", async () => {
-    const res = handleRequest(new Request("http://localhost:8080/missing", { method: "HEAD" }));
+    const res = await handleRequest(new Request("http://localhost:8080/missing", { method: "HEAD" }));
     expect(res.status).toBe(404);
     expect(res.body).toBeNull();
     expect(await res.text()).toBe("");
   });
 
   test("unsupported method returns 405 with Allow header", async () => {
-    const res = handleRequest(new Request("http://localhost:8080/", { method: "POST" }));
+    const res = await handleRequest(new Request("http://localhost:8080/", { method: "POST" }));
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe("GET, HEAD");
     expect(await res.json()).toEqual({ error: "method_not_allowed" });
@@ -251,14 +256,47 @@ describe("a real SIGTERM", () => {
     const probe = Bun.serve({ port: 0, fetch: () => new Response() });
     const port = String(probe.port);
     await probe.stop(true);
-    const { child, next } = start(["src/server.ts"], { PORT: port });
+    const postgres = await startPostgres();
+    const { child, next } = start(["src/server.ts"], { PORT: port, DATABASE_URL: postgres.url });
     try {
+      expect(await next()).toContain("migrations: ran 0001_");
       expect(await next()).toContain(`:${port}`);
       expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}/api/items`)).status).toBe(200);
       child.kill("SIGTERM");
       expect(await child.exited).toBe(0);
     } finally {
       child.kill("SIGKILL");
+      await postgres.close();
     }
   });
+
+  test("ends the app at once while it still waits for its database", async () => {
+    const postgres = await startPostgres();
+    postgres.silent = true;
+    const { child } = start(["src/server.ts"], { PORT: "8080", DATABASE_URL: postgres.url });
+    try {
+      while (postgres.accepted === 0) await Bun.sleep(10);
+      const before = performance.now();
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(0);
+      expect(performance.now() - before).toBeLessThan(3_000);
+    } finally {
+      child.kill("SIGKILL");
+      await postgres.close();
+    }
+  });
+});
+
+test("without a database URL the app says what is missing and exits 1", async () => {
+  const child = Bun.spawn([process.execPath, "src/server.ts"], {
+    cwd: `${import.meta.dir}/..`,
+    env: { ...process.env, DATABASE_URL: "" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(await child.exited).toBe(1);
+  const said = await new Response(child.stderr).text();
+  expect(said).toContain("bun-app: DATABASE_URL is not set");
+  expect(said.trim().split("\n")).toHaveLength(1);
 });

@@ -1,10 +1,14 @@
 .git
 .DS_Store
+.env*
 node_modules
 dist
 *.tsbuildinfo
-*.test.ts
-*.test.tsx
+**/*.test.ts
+**/*.test.tsx
+src/test-app.ts
+src/kit/testing.ts
+src/kit/dev.ts
 README.md
+AGENTS.md
 tsconfig.json
-app.toml

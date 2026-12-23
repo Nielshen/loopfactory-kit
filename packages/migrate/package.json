@@ -1,0 +1,27 @@
+{
+  "name": "@loopfactory/migrate",
+  "version": "0.0.0",
+  "description": "An app's database migrations: numbered SQL files with checksums, a lint, and one transaction for all that is missing. The database client is the caller's.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/migrate"
+  },
+  "type": "module",
+  "bin": {
+    "lf-migrate": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "!src/*.test.ts",
+    "!src/copy.ts"
+  ],
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "postgres": "4.3.0"
+  }
+}

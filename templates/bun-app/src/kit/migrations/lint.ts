@@ -1,3 +1,4 @@
+// A copy of packages/migrate/src in loopfactory-kit, made by `bun run migrate:copy`: change it there.
 /**
  * What a migration must not do, and what it may only do in a later release
  * than the code that stopped needing it ("expand and contract", AGENTS.md).
@@ -11,17 +12,8 @@
  * What a migration can reach is up to the role that runs it, and to whoever
  * reviews it.
  */
+import type { Finding } from "./index.ts";
 import { isLabel, isWord, scan, statements, type Token } from "./sql.ts";
-
-export interface Finding {
-  readonly file: string;
-  readonly line: number;
-  readonly rule: string;
-  readonly what: string;
-  readonly instead: string;
-  /** Allowed in a file with `-- contract: <reason>`. The others never are. */
-  readonly contract: boolean;
-}
 
 const REFUSED = {
   "security-definer": "Leave it out, so the function runs with the caller's rights.",
@@ -45,16 +37,22 @@ const CONTRACT = {
 /**
  * The only rules that count when the app starts, all from its first version.
  * A file that ran cannot be corrected, so a younger rule must not refuse it on
- * the next empty database. Postgres and `migrate.ts` refuse most of the rest.
+ * the next empty database. Postgres and `run.ts` refuse most of the rest.
  */
 export const AT_START: readonly string[] = ["psql", "extension", "security-definer"] satisfies (keyof typeof REFUSED)[];
 
 type Report = (rule: keyof typeof REFUSED | keyof typeof CONTRACT, at: Token | undefined, what: string) => void;
 
+const contracts = (comments: readonly { readonly text: string }[]) =>
+  comments.flatMap(({ text }) => /^\s*contract:(.*)$/i.exec(text)?.[1]?.trim() ?? []);
+
+/** The reason in `-- contract: <reason>`: the version before this file cannot run on what it leaves. */
+export const contractReason = (text: string): string | undefined => contracts(scan(text).comments).find((reason) => reason !== "");
+
 /** The findings of one file, in the order of its lines. */
 export function lint(file: string, text: string): Finding[] {
   const { tokens, comments, open } = scan(text);
-  const reasons = comments.flatMap((comment) => /^\s*contract:(.*)$/i.exec(comment.text)?.[1]?.trim() ?? []);
+  const reasons = contracts(comments);
   const found: Finding[] = [];
   const report: Report = (rule, at, what) => {
     const line = at?.line ?? 1;

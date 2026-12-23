@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database } from "./db.ts";
 import { migrate } from "./migrate.ts";
-import { checkMigrations, readMigrations } from "./migrations.ts";
+import { checkMigrations } from "./migrations/index.ts";
 import { startPostgres, type TestPostgres } from "./testing.ts";
 
 let postgres: TestPostgres;
@@ -41,6 +41,17 @@ test("each file runs once, in order, also with several statements and a function
   expect(await run()).toEqual(["0002_b.sql"]);
   expect(await run()).toEqual([]);
   expect(await count("a")).toBe(2);
+});
+
+test("a start with nothing to run takes one connection of the pool, with its time limit", async () => {
+  await write("0001_a.sql", "create table a (id int);");
+  const limits: (number | undefined)[] = [];
+  const spy: Database = { ...db, transaction: (work, options) => (limits.push(options?.limitMs), db.transaction(work, options)) };
+  await run("web", spy);
+  expect(limits).toContain(300_000);
+  limits.length = 0;
+  expect(await run("web", spy)).toEqual([]);
+  expect(limits).toEqual([undefined]);
 });
 
 test("two starts at once run a file once", async () => {
@@ -113,24 +124,6 @@ test("a stray .SQL file fails the check and stops no app", async () => {
   await write("backup.SQL", "nonsense");
   expect((await checkMigrations(dir)).findings).toMatchObject([{ file: "backup.SQL", rule: "file-name", what: "never runs, because its name does not end in .sql" }]);
   expect(await run()).toEqual(["0001_a.sql"]);
-});
-
-test("the checksum is the SHA-256 of the text with \\n at the line ends", async () => {
-  await write("0001_a.sql", "select 1;\r\n");
-  // The databases hold these, so what is hashed must stay as it is.
-  expect((await readMigrations(dir)).files).toEqual([{ name: "0001_a.sql", text: "select 1;\n", checksum: "4a45092ccf992ea92250053a80b931b787924ba61648f420555511b84f10ab6c" }]);
-});
-
-test.each([
-  [["0001_a.sql", "0002_b.sql", "README.md"], []],
-  [["0002_a.sql", "0003_b.sql"], ["0002_a.sql: expected number 0001"]],
-  [["0001_a.sql", "0003_b.sql", "0004_c.sql"], ["0003_b.sql: expected number 0002"]],
-  [["0001_a.sql", "0001_b.sql", "0002_c.sql"], ["0001_b.sql: expected number 0002"]],
-  [["0001_a.sql", "0002-b.sql", "0003_C.sql", "0004_d.SQL"], ["0004_d.SQL: never runs, because its name does not end in .sql", "0002-b.sql: expected number 0002", "0003_C.sql: expected number 0003"]],
-  [["1_a.sql", "a.sql"], ["1_a.sql: expected number 0001", "a.sql: expected number 0002"]],
-])("names and order: %p", async (names, expected) => {
-  for (const name of names) await write(name, "select 1;");
-  expect((await checkMigrations(dir)).findings.map(({ file, what }) => `${file}: ${what}`)).toEqual(expected);
 });
 
 test("`migrate check` needs no database, names file and line, and fails", async () => {

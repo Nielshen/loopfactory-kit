@@ -152,6 +152,10 @@ function doBlock(tokens: readonly Token[], fresh: Set<string>, report: Report): 
     let cases = 0;
     for (const [index, token] of statement.entries()) {
       if (isLabel(statement, index)) continue;
+      // Elsewhere `begin`, `declare` and `loop` are names, such as that of a column.
+      const start = labelEnd(statement, from);
+      if (isWord(token, "begin", "declare") && index !== start) continue;
+      if (isWord(token, "loop") && index !== start && !isWord(statement[start], "for", "foreach", "while")) continue;
       if (isWord(token, "case") && index > from) cases += 1;
       if (isWord(token, "end") && cases > 0) cases -= 1;
       if (cases > 0 || !isWord(token, "begin", "then", "else", "loop", "declare")) continue;
@@ -162,6 +166,10 @@ function doBlock(tokens: readonly Token[], fresh: Set<string>, report: Report): 
     if (!declaring) check(statement.slice(from), fresh, report, true);
   }
 }
+
+/** Behind `<<name>>`, if that stands at `at`. */
+const labelEnd = (tokens: readonly Token[], at: number) =>
+  ["<", "<", undefined, ">", ">"].every((text, index) => text === undefined || tokens[at + index]?.text === text) ? at + 5 : at;
 
 function created(tokens: readonly Token[], fresh: Set<string>): void {
   const table = tokens.findIndex((token) => isWord(token, "table"));
@@ -244,8 +252,15 @@ function added(action: readonly Token[], report: Report): void {
   // Behind the name, which may be any word, come the type and what holds for the column.
   const [type, ...rest] = flat(action.slice(at + 1));
   const has = (word: string, ...next: string[]) => rest.some((token, index) => isWord(token, word) && (next.length === 0 || isWord(rest[index + 1], ...next)));
-  const filled = COUNTS_UP.includes(type?.text ?? "") || (has("default") && !has("default", "null")) || has("generated", "always", "by");
+  const filled = COUNTS_UP.includes(type?.text ?? "") || hasDefault(action) || has("generated", "always", "by");
   if ((has("not", "null") || has("primary", "key")) && !filled) report("not-null", action[0], "a new NOT NULL without a default");
+}
+
+/** A `default` other than null, and not that of `on delete set default`. */
+function hasDefault(action: readonly Token[]): boolean {
+  const at = action.findIndex((token, index) => isWord(token, "default") && !isWord(action[index - 1], "set"));
+  const value = action.slice(at + 1).find(({ kind, text }) => kind !== "other" || text !== "(");
+  return at !== -1 && !isWord(value, "null");
 }
 
 /** `schema.name` from `at` on, and where it ends. */

@@ -47,7 +47,8 @@ migration may hold), and `testing.ts` and `dev.ts`, which never reach the image.
   nothing in memory that must survive.
 - **Migrations:** the start runs what is missing in `migrations/`, in one
   transaction, and refuses psql commands, `CREATE EXTENSION` and `SECURITY
-  DEFINER`. All other rules are only in `bun run migrate check`, so run that
+  DEFINER`, but does not see them in SQL that a file makes at run time
+  (`EXECUTE` in a `DO` block). All other rules are only in `bun run migrate check`, so run that
   before a release: a file that ran cannot be corrected, and an empty database
   must still take it. If the app's role may not change the schema, the start
   stops with the names of the files; run `bun run migrate` as the owner then.

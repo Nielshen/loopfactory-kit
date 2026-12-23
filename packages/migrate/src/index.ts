@@ -13,9 +13,9 @@
  *
  * The SQL may be hostile only as far as its role allows. The runner makes sure
  * that a file cannot leave the transaction, cannot change the role or the
- * search_path for what comes after it, cannot fake the history, and that no
- * code of a file runs after `beforeCommit`. Everything else is up to the role
- * and the hooks.
+ * search_path for what comes after it, cannot fake the history, and changes
+ * nothing in the database once `beforeCommit` has looked. Everything else is up
+ * to the role and the hooks.
  */
 export { checkMigrations, describeFinding, migrationChecksum, orderMigrations, readMigrations } from "./files.ts";
 export { AT_START, contractReason, lint } from "./lint.ts";
@@ -78,7 +78,8 @@ export interface MigrationSession {
 
 /**
  * The caller's connection, logged in as the role that owns the app's schema.
- * For `postgres` there is `postgresJs`.
+ * For `postgres` there is `postgresJs`. A file may leave settings behind on it,
+ * so use it for nothing else, and set a time limit: SQL can run forever.
  */
 export interface MigrationClient extends MigrationSession {
   /**
@@ -99,9 +100,11 @@ export interface MigrationHooks {
   begin?(tx: MigrationSession): Promise<void>;
   /**
    * The last statements before the commit: the place for checks of the catalog
-   * and for fixed statements. No code of a file runs any more, unless a
-   * statement here calls it: deferred triggers have fired and cursors are
-   * closed. So read `pg_catalog` here, and never the app's own tables or views.
+   * and for fixed statements. Deferred triggers have fired and cursors are
+   * closed, so no code of a file runs here unless a statement calls it: read
+   * `pg_catalog`, and never the app's own tables or views. A trigger can defer
+   * itself again and run at the commit, but the transaction is read only then,
+   * for good: it can fail the commit or delay it, and change nothing.
    */
   beforeCommit?(tx: MigrationSession, ran: readonly Migration[]): Promise<void>;
 }
@@ -144,9 +147,9 @@ export type MigrationErrorCode =
   | "changed"
   /** A file that did not run comes before one that did. */
   | "order"
-  /** Postgres refused a statement of `file`; `sqlstate` says why. */
+  /** Postgres refused a statement of `file`; `sqlstate` says why. Without `file`: what the files deferred, such as a foreign key. */
   | "failed"
-  /** The role or the search_path is another one after `file`, or after the deferred triggers of all files. */
+  /** The role or the search_path is another one after `file`, or, without `file`, after what the files deferred. */
   | "session"
   /** The table of applied files does not hold what it must before the commit: a file changed it. */
   | "history"

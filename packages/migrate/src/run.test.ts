@@ -134,12 +134,12 @@ describe.each(Object.keys(clients))("%s", (kind) => {
     expect(error.message).toStartWith("a deferred trigger or constraint of the migrations failed, nothing was changed");
   });
 
-  /** Defers itself again each time it runs, until the checks are over, and then does `act`. */
+  /** Runs before the checks, defers itself again, and does `act` when it runs the second time, at the commit. */
   const persistent = (act: string) => `
     create table a (n int);
     create function again() returns trigger language plpgsql as $f$ begin
       set constraints all deferred;
-      if new.n < 5 then insert into a values (new.n + 1); return null; end if;
+      if new.n < 2 then insert into a values (new.n + 1); return null; end if;
       ${act}
       return null; end $f$;
     create constraint trigger t after insert on a deferrable initially deferred for each row execute function again();`;

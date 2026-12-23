@@ -1,0 +1,10 @@
+{
+  "template": "bun-app",
+  "version": "0.1.0",
+  "description": "src/kit/migrations.ts, lint.ts and sql.ts are a copy of @loopfactory/migrate in src/kit/migrations/ now. No renames: a copy from before these files could not be updated in one step, and changes to them belong in the package.",
+  "replacements": [
+    { "in": ["src/"], "from": "kit/migrations.ts", "to": "kit/migrations/index.ts" },
+    { "in": ["src/"], "from": "kit/lint.ts", "to": "kit/migrations/index.ts" },
+    { "in": ["src/"], "from": "kit/sql.ts", "to": "kit/migrations/sql.ts" }
+  ]
+}

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { HtmlValidate } from 'html-validate';
+import { parseCodemod } from '../packages/kit-update/src/source.ts';
 import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
 import { outboundHosts } from '../templates/bun-app/src/kit/http.ts';
 import { checkMigrations } from '../templates/bun-app/src/kit/migrations/index.ts';
@@ -284,5 +285,19 @@ test('the static-site build writes where the manifest parser says the platform u
     const parsed = parseAppManifest(toml);
     if ('errors' in parsed) throw new Error(`invalid app.toml:\n${toml}`);
     expect(staticDir(toml)).toBe(parsed.manifest.static?.dir ?? '(missing)');
+  }
+});
+
+test('each template codemod is valid, and what it points to is in the template', async () => {
+  const names = await Array.fromAsync(new Bun.Glob('*.json').scan(new URL('../codemods', import.meta.url).pathname));
+  expect(names).not.toEqual([]);
+  for (const name of names) {
+    const text = await Bun.file(new URL(`../codemods/${name}`, import.meta.url)).text();
+    const { template } = JSON.parse(text) as { template: string };
+    expect(name).toStartWith(`${template}-`);
+    const codemod = parseCodemod(name, text, template);
+    if (typeof codemod !== 'object') throw new Error(codemod);
+    const targets = [...codemod.renames.map(({ to }) => to), ...codemod.replacements.flatMap(({ in: dirs, to }) => dirs.map((dir) => dir + to))];
+    for (const target of targets) expect(await Bun.file(new URL(`../templates/${template}/${target}`, import.meta.url)).exists()).toBe(true);
   }
 });

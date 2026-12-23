@@ -17,8 +17,8 @@ bun run start      # the production server
 
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
 `schema.ts` (server), `client.ts` (browser), `db.ts`, `http.ts`, `migrate.ts` with
-`migrations.ts` (names, order, checksums), `lint.ts` and `sql.ts` (what a
-migration may hold), and `testing.ts` and `dev.ts`, which never reach the image.
+`migrations/` (how the files are read, checked and run, a copy of
+`@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which never reach the image.
 
 ## What the platform gives, and what the app must keep
 

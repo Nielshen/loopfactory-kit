@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { HtmlValidate } from 'html-validate';
 import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
 import { outboundHosts } from '../templates/bun-app/src/kit/http.ts';
-import { checkMigrations } from '../templates/bun-app/src/kit/migrations.ts';
+import { checkMigrations } from '../templates/bun-app/src/kit/migrations/index.ts';
 import { staticDir } from '../templates/static-site/scripts/build.ts';
 
 const allTemplates = ['wasm-app', 'portal', 'bun-app', 'static-site'] as const;

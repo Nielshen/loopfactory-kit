@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database } from "./db.ts";
 import { migrate } from "./migrate.ts";
+import { checkMigrations, readMigrations } from "./migrations.ts";
 import { startPostgres, type TestPostgres } from "./testing.ts";
 
 let postgres: TestPostgres;
@@ -75,35 +76,75 @@ test("changed history is refused: an edited file, one put in between, a gap, a t
   await expect(run()).rejects.toThrow("expected number 0003");
 });
 
-test.each(["commit;", "end;", "create table x1 (id int); commit; create table x2 (id int);", "/* */ rollback;", "abort; begin;", "do $$ begin commit; end $$;"])(
-  "a file cannot leave the transaction: %s",
+// What `lint.ts` cannot see, Postgres and the check after each file still refuse.
+const hidden = (sql: string) => `do $$ begin create table x1 (id int); execute $x$${sql} $x$; end $$;`;
+
+test.each(["commit", "end", "/* */ rollback", "abort", "savepoint a", "do $y$ begin commit; end $y$"])(
+  "a file cannot leave the transaction, also hidden from the lint: %s",
   async (text) => {
     await write("0001_a.sql", "create table a (id int);");
-    await write("0002_b.sql", text);
+    await write("0002_b.sql", hidden(text));
     await expect(run()).rejects.toThrow("0002_b.sql failed, nothing was changed");
     const { rows } = await postgres.pglite.query("select to_regclass('a') as a, to_regclass('x1') as x, to_regclass('app_migrations') as m");
     expect(rows).toEqual([{ a: null, x: null, m: null }]);
   },
 );
 
-test.each(["create extension pgcrypto;", "create function f() returns int language sql SECURITY  DEFINER as 'select 1';", "\\connect other"])(
-  "what the platform refuses is refused here too: %s",
-  async (text) => {
-    await write("0001_a.sql", text);
-    await expect(run()).rejects.toThrow("0001_a.sql: the platform refuses");
-  },
-);
+test("what the lint refuses does not run, but stops nobody who ran it before; what needs a reason runs", async () => {
+  await write("0001_a.sql", "create table a (id int);\ncommit;");
+  await expect(run()).rejects.toThrow("migrations/0001_a.sql:2: transaction-control: COMMIT");
+  await write("0001_a.sql", "create table a (id int);");
+  await write("0002_b.sql", "alter table a rename id to key;");
+  expect(await run()).toEqual(["0001_a.sql", "0002_b.sql"]);
+  const old = "set local role none; -- older than the rule";
+  await write("0003_c.sql", old);
+  await expect(run()).rejects.toThrow("role-or-path");
+  const checksum = new Bun.CryptoHasher("sha256").update(old).digest("hex");
+  await postgres.pglite.query("insert into app_migrations (app, name, checksum) values ('web', '0003_c.sql', $1)", [checksum]);
+  expect(await run()).toEqual([]);
+});
 
-test.each(["set search_path = ''; create table public.x (id int);", "set role web;", "select set_config('search_path', 'other', false);"])(
+test("the checksum is the SHA-256 of the text with \\n at the line ends", async () => {
+  await write("0001_a.sql", "select 1;\r\n");
+  // The databases hold these, so what is hashed must stay as it is.
+  expect((await readMigrations(dir)).files).toEqual([{ name: "0001_a.sql", text: "select 1;\n", checksum: "4a45092ccf992ea92250053a80b931b787924ba61648f420555511b84f10ab6c" }]);
+});
+
+test.each([
+  [["0001_a.sql", "0002_b.sql", "README.md"], []],
+  [["0002_a.sql", "0003_b.sql"], ["0002_a.sql: expected number 0001"]],
+  [["0001_a.sql", "0003_b.sql", "0004_c.sql"], ["0003_b.sql: expected number 0002"]],
+  [["0001_a.sql", "0001_b.sql", "0002_c.sql"], ["0001_b.sql: expected number 0002"]],
+  [["0001_a.sql", "0002-b.sql", "0003_C.sql", "0004_d.SQL"], ["0002-b.sql: expected number 0002", "0003_C.sql: expected number 0003", "0004_d.SQL: expected number 0004"]],
+  [["1_a.sql", "a.sql"], ["1_a.sql: expected number 0001", "a.sql: expected number 0002"]],
+])("names and order: %p", async (names, expected) => {
+  for (const name of names) await write(name, "select 1;");
+  expect((await checkMigrations(dir)).findings.map(({ file, what }) => `${file}: ${what}`)).toEqual(expected);
+});
+
+test("`migrate check` needs no database, names file and line, and fails", async () => {
+  const check = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, new URL("migrate.ts", import.meta.url).pathname, ...args], { env: {}, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { code, text: out + err };
+  };
+  await write("0001_a.sql", "create table a (id int);");
+  expect(await check("check", dir)).toEqual({ code: 0, text: "migrations: 1 checked, ok\n" });
+  await write("0002_b.sql", "select 1;\nalter table a drop column id;\ncommit;");
+  const { code, text } = await check("check", dir);
+  expect(code).toBe(1);
+  expect(text).toMatch(/^migrations\/0002_b\.sql:2: drop: DROP COLUMN\. .*-- contract: <reason>.*\nmigrations\/0002_b\.sql:3: transaction-control: COMMIT\. .*\n$/);
+  expect(await check("chekc")).toMatchObject({ code: 1, text: expect.stringContaining("unknown command chekc") });
+});
+
+test.each(["set search_path = ''", "set role web", "select set_config('search_path', 'other', false)"])(
   "a file that leaves another role or search_path behind is named: %s",
   async (text) => {
     await postgres.pglite.exec("create role web");
     await write("0001_a.sql", "create table a (id int);");
-    await write("0002_b.sql", text);
+    await write("0002_b.sql", hidden(text));
     await expect(run()).rejects.toThrow("0002_b.sql failed, nothing was changed: it leaves");
     expect((await postgres.pglite.query("select to_regclass('public.a') as a")).rows).toEqual([{ a: null }]);
-    await write("0002_b.sql", "set role web; reset role;");
-    expect(await run()).toEqual(["0001_a.sql", "0002_b.sql"]);
   },
 );
 

@@ -9,23 +9,16 @@
  * run it once. A file cannot hold what Postgres refuses in a transaction
  * (`CREATE INDEX CONCURRENTLY`).
  *
- *   bun src/kit/migrate.ts    with the DATABASE_URL of a role that owns the schema
+ *   bun src/kit/migrate.ts          with the DATABASE_URL of a role that owns the schema
+ *   bun src/kit/migrate.ts check    reads the files only; the rules are in lint.ts
  */
-import { readdir } from "node:fs/promises";
 import { ConfigError, connect, type Database, sqlState, type Transaction } from "./db.ts";
+import { lint } from "./lint.ts";
+import { checkMigrations, describeFinding, type Migration, MIGRATIONS_DIR, readMigrations } from "./migrations.ts";
 
-export const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url).pathname;
-const FILE = /^(\d{4})_[a-z0-9_]+\.sql$/;
-/** Better known here than at the release. */
-const REFUSED = /^\s*\\|\bcreate\s+extension\b|\bsecurity\s+definer\b/im;
 /** Long enough for a table of moderate size; a lock on a table in use gives up sooner. */
 const LIMIT_MS = 300_000;
 
-interface Migration {
-  readonly name: string;
-  readonly checksum: string;
-  readonly text: string;
-}
 interface Applied {
   readonly name: string;
   readonly checksum: string;
@@ -36,7 +29,9 @@ export async function migrate(db: Database, options: { dir?: string; app?: strin
   const files = await read(options.dir ?? MIGRATIONS_DIR);
   const app = options.app ?? process.env["LF_APP"] ?? "app";
   // The usual start: nothing to do, and the app's role may only read here.
-  if (pending(files, await applied(db, app)).length === 0) return [];
+  const missing = pending(files, await applied(db, app));
+  if (missing.length === 0) return [];
+  refuse(missing);
   try {
     return await db.transaction(
       async (tx) => {
@@ -56,7 +51,7 @@ export async function migrate(db: Database, options: { dir?: string; app?: strin
             await tx.sql`select set_config('app.migration', ${text}, true)`;
             await tx.sql`do $$ begin execute current_setting('app.migration'); end $$`;
             const after = await session(tx);
-            if (after !== before) throw new Error(`it leaves ${after} behind, not ${before}. Name the schema in the statements, or \`reset\` it at the end`);
+            if (after !== before) throw new Error(`it leaves ${after} behind, not ${before}. Name the schema in the statements`);
           } catch (error) {
             throw new Error(`migration ${name} failed, nothing was changed: ${reason(error)}`, { cause: error });
           }
@@ -114,21 +109,33 @@ function pending(files: readonly Migration[], done: readonly Applied[]): Migrati
 }
 
 async function read(dir: string): Promise<Migration[]> {
-  const names = (await readdir(dir)).filter((name) => name.endsWith(".sql")).toSorted();
-  const files: Migration[] = [];
-  for (const [index, name] of names.entries()) {
-    if (Number(FILE.exec(name)?.[1]) !== index + 1) {
-      throw new ConfigError(`migrations/${name}: expected number ${String(index + 1).padStart(4, "0")}, as in 0001_create_items.sql, without gaps`);
-    }
-    const text = (await Bun.file(`${dir}/${name}`).text()).replaceAll("\r\n", "\n");
-    if (REFUSED.test(text)) throw new ConfigError(`migrations/${name}: the platform refuses psql commands, CREATE EXTENSION and SECURITY DEFINER`);
-    files.push({ name, text, checksum: new Bun.CryptoHasher("sha256").update(text).digest("hex") });
-  }
+  const { files, problems } = await readMigrations(dir);
+  if (problems[0]) throw new ConfigError(describeFinding(problems[0]));
   return files;
+}
+
+/** Only for files that have not run: a rule that comes later must not stop an app that is in use. */
+function refuse(files: readonly Migration[]): void {
+  const findings = files.flatMap(({ name, text }) => lint(name, text)).filter(({ contract }) => !contract);
+  if (findings.length > 0) throw new ConfigError(findings.map(describeFinding).join("\n"));
+}
+
+/** Prints every finding; the exit code is 1 when there is one. */
+async function check(dir = MIGRATIONS_DIR): Promise<void> {
+  const { count, findings } = await checkMigrations(dir);
+  for (const finding of findings) console.error(describeFinding(finding));
+  if (findings.length > 0) process.exit(1);
+  console.log(`migrations: ${count} checked, ok`);
 }
 
 if (import.meta.main) {
   try {
+    const [command, dir] = process.argv.slice(2);
+    if (command === "check") {
+      await check(dir);
+      process.exit(0);
+    }
+    if (command !== undefined) throw new ConfigError(`unknown command ${command}; there is \`check [dir]\`, or none to run the files`);
     const db = connect(process.env);
     await db.ready(20_000);
     const names = await migrate(db);

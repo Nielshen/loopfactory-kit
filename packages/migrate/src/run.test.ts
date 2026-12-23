@@ -342,8 +342,9 @@ describe.each(Object.keys(clients))("%s", (kind) => {
   test("a file cannot store settings for the sessions after it", async () => {
     await plain();
     const store = "do $$ begin execute 'alter role current_user set search_path = pg_temp'; end $$;";
-    expect(await rejected(run(["create table a (id int);", store]))).toMatchObject({ code: "session", file: "0002_f.sql", message: expect.stringContaining("stored settings of role web") });
+    expect(await rejected(run(["create table a (id int);", store]))).toMatchObject({ code: "session", file: "0002_f.sql", message: expect.stringContaining("a stored setting of role web") });
     await nothing();
+    expect((await rejected(run([store]))).message).toContain("search_path, role, session_authorization");
     // Those that are there already do not matter, unless the files would then make temporary tables.
     await db.exec("alter role current_user set work_mem = '8MB'");
     await run(["create table a (id int);"]);
@@ -353,6 +354,43 @@ describe.each(Object.keys(clients))("%s", (kind) => {
     expect(await rejected(run(["create table a (id int);"]))).toMatchObject({ code: "session" });
     await db.exec("reset search_path");
     expect(await names()).toEqual(["0001_f.sql"]);
+  });
+
+  test("a stored setting that changes no name and no identity is allowed, unless the caller is strict", async () => {
+    await plain("alter database postgres owner to web");
+    const list = files("alter database postgres set timezone = 'UTC';", "alter role current_user set statement_timeout = '30s';");
+    const strict = { app: "web", rules: [], strictSettings: true };
+    expect(await rejected(runMigrations(client, list, strict))).toMatchObject({ code: "session", file: "0001_f.sql" });
+    expect((await runMigrations(client, list, { app: "web" })).ran).toHaveLength(2);
+    const also = files(...list.files.map(({ text }) => text), "alter role current_user reset all;");
+    expect(await rejected(runMigrations(client, also, strict))).toMatchObject({ code: "session", file: "0003_f.sql" });
+    for (const store of ["alter database postgres set search_path = x", "alter role current_user set role = 'pg_monitor'", "alter role current_user set local_preload_libraries = 'x'"]) {
+      const bad = files(...list.files.map(({ text }) => text), `do $$ begin execute $x$${store}$x$; end $$;`);
+      expect(await rejected(runMigrations(client, bad, { app: "web" }))).toMatchObject({ code: "session", file: "0003_f.sql" });
+    }
+  });
+
+  test("a file cannot put another schema in the place of the one with the history", async () => {
+    await plain("grant create on database postgres to web");
+    await db.exec(`set search_path = "$user", public`);
+    const swap = `${COUNT}
+      create function hits(text) returns boolean language plpgsql immutable as $f$ begin return public.hit(); end $f$;
+      do $d$ begin
+        execute 'alter schema public rename to web';
+        execute 'create schema public';
+        execute 'create table public.app_migrations (like web.app_migrations including all)';
+        execute 'create sequence public.called';
+        execute $x$create function public.hit() returns boolean language sql as $h$select nextval('public.called') is null$h$$x$;
+        execute 'create index i on public.app_migrations (name) where web.hits(name)';
+      end $d$;`;
+    expect(await rejected(run([swap]))).toMatchObject({ code: "history", file: "0001_f.sql", message: expect.stringContaining("is another table now") });
+    await nothing();
+  });
+
+  test("a file that has all names quoted is no obstacle", async () => {
+    await run(["set quote_all_identifiers = on;", "create table a (id int);"]);
+    expect(await names()).toHaveLength(2);
+    await db.exec("reset quote_all_identifiers");
   });
 
   test("a schema that comes first in the search_path does not bring another history", async () => {

@@ -81,7 +81,7 @@ function refuse(code: "file-name" | "refused", findings: readonly Finding[]): vo
 }
 
 /** On one connection, between `begin` and `commit`. */
-async function transaction(tx: MigrationSession, files: readonly Migration[], { app, hooks = {}, waitMs = 60_000, lockMs = 5_000 }: MigrationOptions): Promise<MigrationRun> {
+async function transaction(tx: MigrationSession, files: readonly Migration[], { app, hooks = {}, strictSettings = false, waitMs = 60_000, lockMs = 5_000 }: MigrationOptions): Promise<MigrationRun> {
   const { path: given } = await session(tx);
   await set(tx, "search_path", OURS);
   await hooks.begin?.(tx);
@@ -96,7 +96,7 @@ async function transaction(tx: MigrationSession, files: readonly Migration[], { 
   const start = await session(tx);
   await set(tx, "search_path", OURS);
   const table = await own(tx, start);
-  const settings = await stored(tx);
+  const settings = await stored(tx, strictSettings);
 
   // Another run may have been first.
   const before = await history(tx, table);
@@ -112,12 +112,14 @@ async function transaction(tx: MigrationSession, files: readonly Migration[], { 
       const text = ({ role, path: at }: Session) => `role ${role} and search_path ${at}`;
       throw refuse("session", `it leaves ${text(now)} behind, not ${text(start)}. Name the schema in the statements`);
     }
-    if ((await stored(tx)) !== settings) {
-      throw refuse("session", `it changes the stored settings of role ${start.role} or of the database (ALTER ROLE ... SET), which later sessions start with`);
+    if ((await stored(tx, strictSettings)) !== settings) {
+      const which = strictSettings ? "" : `, one of ${IDENTITY.join(", ")}`;
+      throw refuse("session", `it changes a stored setting of role ${start.role} or of the database (ALTER ... SET)${which}, which later sessions start with`);
     }
     // Looked up again: it must also be the table that the next run will find.
     const found = await look(tx, now.schemas);
-    if (found?.oid !== table.oid) throw refuse("history", "app_migrations, which remembers what ran, is another table now");
+    // By its name as well, for our statements say it: a schema can be renamed, and another one take its place.
+    if (found?.oid !== table.oid || found.schema !== table.schema) throw refuse("history", "app_migrations, which remembers what ran, is another table now");
     if (found.odd !== "") throw refuse("history", `it changed app_migrations, which remembers what ran: ${found.odd}`);
     if (!holds(await history(tx, table), before, app, ran)) throw refuse("history", "it changed the rows of app_migrations, which remember what ran");
   };
@@ -183,18 +185,24 @@ async function session(tx: MigrationSession): Promise<Session> {
   return rows[0];
 }
 
-/** What later sessions of this role start with, as one text. */
-async function stored(tx: MigrationSession): Promise<string> {
-  const { rows } = await tx.query<{ text: string }>(`
-    select coalesce(string_agg(concat_ws(' ', s.setdatabase, s.setrole, s.setconfig), ' ' order by s.setdatabase, s.setrole), '') as text
-    from pg_db_role_setting s
-    where s.setrole in (select r.oid from pg_roles r where r.rolname in (current_user, session_user))
-      or s.setrole = 0 and s.setdatabase = (select d.oid from pg_database d where d.datname = current_database())`);
+/** The settings that decide what a name means, who a session is, and whose code it loads. */
+const IDENTITY = ["search_path", "role", "session_authorization", "local_preload_libraries", "session_preload_libraries"];
+
+/** What later sessions of this role start with, as one text: all of it, or only `IDENTITY`. */
+async function stored(tx: MigrationSession, all: boolean): Promise<string> {
+  const { rows } = await tx.query<{ text: string }>(
+    `select coalesce(string_agg(concat_ws(' ', s.setdatabase, s.setrole, v.setting), ' ' order by s.setdatabase, s.setrole, v.setting), '') as text
+    from pg_db_role_setting s cross join lateral unnest(s.setconfig) v(setting)
+    where (s.setrole in (select r.oid from pg_roles r where r.rolname in (current_user, session_user))
+        or s.setrole = 0 and s.setdatabase = (select d.oid from pg_database d where d.datname = current_database()))
+      and ($1 = 'all' or lower(split_part(v.setting, '=', 1)) = any (string_to_array($1, ' ')))`,
+    [all ? "all" : IDENTITY.join(" ")],
+  );
   return rows[0]?.text ?? "";
 }
 
 interface Table {
-  /** With its schema, quoted. */
+  /** With its schema, quoted, for a statement. */
   readonly name: string;
   readonly schema: string;
   /** Null: not there yet. */
@@ -207,6 +215,7 @@ interface Table {
   readonly odd: string;
 }
 
+// Without quotes below: `quote_all_identifiers` adds some.
 const COLUMNS = "app text not null, applied_at timestamp with time zone not null, checksum text not null, name text not null";
 
 /** Where `app_migrations` is, or will be, by the catalog alone: the table itself is not touched. */
@@ -219,21 +228,21 @@ async function look(tx: MigrationSession, schemas: string): Promise<Table | unde
       left join pg_class c on c.relnamespace = n.oid and c.relname = 'app_migrations'
       order by c.oid is null, s.place limit 1
     )
-    select quote_ident(nspname) || '.app_migrations' as name, quote_ident(nspname) as schema, oid::text as oid, quote_ident(current_user) as role,
+    select quote_ident(nspname) || '.app_migrations' as name, nspname::text as schema, oid::text as oid, quote_ident(current_user) as role,
       has_schema_privilege(schema_oid, 'CREATE') as creates,
       (select bool_and(has_column_privilege(t.oid, a.attnum, 'SELECT')) from pg_attribute a
         where a.attrelid = t.oid and a.attname in ('app', 'name', 'checksum')) as reads,
       concat_ws(', ',
         case when relkind <> 'r' or relpersistence <> 'p' then 'not an ordinary table' end,
         case when $2 <> (select coalesce(string_agg(
-            concat_ws(' ', a.attname, format_type(a.atttypid, a.atttypmod), case when a.attnotnull then 'not null' end,
+            concat_ws(' ', a.attname, replace(format_type(a.atttypid, a.atttypmod), '"', ''), case when a.attnotnull then 'not null' end,
               case when a.attgenerated <> '' or a.attidentity <> '' then 'generated' end,
               case when a.attcollation <> y.typcollation then 'collate' end), ', ' order by a.attname), '')
           from pg_attribute a join pg_type y on y.oid = a.atttypid
           where a.attrelid = t.oid and a.attnum > 0 and not a.attisdropped) then 'other columns' end,
-        case when exists (select from pg_attrdef d where d.adrelid = t.oid and pg_get_expr(d.adbin, d.adrelid) <> 'now()') then 'another default' end,
+        case when exists (select from pg_attrdef d where d.adrelid = t.oid and replace(pg_get_expr(d.adbin, d.adrelid), '"', '') <> 'now()') then 'another default' end,
         case when not exists (select from pg_constraint k where k.conrelid = t.oid and k.contype = 'p'
-          and pg_get_constraintdef(k.oid) = 'PRIMARY KEY (app, name)') then 'another primary key' end,
+          and replace(pg_get_constraintdef(k.oid), '"', '') = 'PRIMARY KEY (app, name)') then 'another primary key' end,
         case when exists (select from pg_constraint k where k.conrelid = t.oid and k.contype not in ('p', 'n')) then 'a constraint' end,
         case when exists (select from pg_index i where i.indrelid = t.oid and not i.indisprimary) then 'an index' end,
         case when exists (select from pg_statistic_ext e where e.stxrelid = t.oid) then 'extended statistics' end,
@@ -283,7 +292,7 @@ async function own(tx: MigrationSession, { path, schemas }: Session): Promise<Ta
     throw sqlState(error) === "42501" ? new MigrationError("not-allowed", reason(error), { cause: error }) : error;
   }
   const table = await look(tx, schemas);
-  if (table === undefined || table.name !== found.name) throw new Error(`${found.name} is gone`);
+  if (table === undefined || table.schema !== found.schema) throw new Error(`${found.name} is gone`);
   return usable(table);
 }
 

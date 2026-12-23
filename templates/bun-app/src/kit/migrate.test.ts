@@ -43,6 +43,17 @@ test("each file runs once, in order, also with several statements and a function
   expect(await count("a")).toBe(2);
 });
 
+test("a start with nothing to run takes one connection of the pool, with its time limit", async () => {
+  await write("0001_a.sql", "create table a (id int);");
+  const limits: (number | undefined)[] = [];
+  const spy: Database = { ...db, transaction: (work, options) => (limits.push(options?.limitMs), db.transaction(work, options)) };
+  await run("web", spy);
+  expect(limits).toContain(300_000);
+  limits.length = 0;
+  expect(await run("web", spy)).toEqual([]);
+  expect(limits).toEqual([undefined]);
+});
+
 test("two starts at once run a file once", async () => {
   await write("0001_a.sql", "create table a (id int); insert into a values (1);");
   const other = connect({ DATABASE_URL: postgres.url });

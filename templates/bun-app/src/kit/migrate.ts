@@ -13,7 +13,7 @@
  *   bun src/kit/migrate.ts check    reads the files only, with every rule of migrations/lint.ts
  */
 import { ConfigError, connect, type Database } from "./db.ts";
-import { checkMigrations, describeFinding, MigrationError, readMigrations, runMigrations } from "./migrations/index.ts";
+import { appliedMigrations, checkMigrations, describeFinding, MigrationError, planMigrations, readMigrations, runMigrations } from "./migrations/index.ts";
 
 const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url).pathname;
 /** Long enough for a table of moderate size; a lock on a table in use gives up sooner. */
@@ -24,7 +24,10 @@ export async function migrate(db: Database, options: { dir?: string; app?: strin
   const app = options.app ?? process.env["LF_APP"] ?? "app";
   const client = { query: db.query, transaction: <T>(run: (tx: Pick<Database, "query">) => Promise<T>) => db.transaction(run, { limitMs: LIMIT_MS }) };
   try {
-    const { ran } = await runMigrations(client, await readMigrations(options.dir ?? MIGRATIONS_DIR), { app });
+    const found = await readMigrations(options.dir ?? MIGRATIONS_DIR);
+    // The usual start has nothing to run: one look, with the time limit and a connection of the pool.
+    if (found.problems.length === 0 && planMigrations(found.files, await appliedMigrations(db, app)).pending.length === 0) return [];
+    const { ran } = await runMigrations(client, found, { app });
     return ran.map(({ name }) => name);
   } catch (error) {
     if (!(error instanceof MigrationError) || ["failed", "session", "history"].includes(error.code)) throw error;

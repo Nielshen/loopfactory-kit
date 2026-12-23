@@ -48,8 +48,8 @@ In the transaction, in this order:
    (`app`, `name`, `checksum`, `applied_at`) in the first schema of the session's
    `search_path` that has it, or in the first that can.
 2. Each missing file inside of `EXECUTE`, where Postgres refuses `COMMIT`. After
-   it, role, `search_path` and the role's stored settings must be as before, the
-   table must be the plain one, and it must hold exactly what ran.
+   it, role and `search_path` must be as before, also those stored for later
+   sessions (with `strictSettings`: every stored setting), the table must be the plain one, and it must hold exactly what ran.
 3. What the files deferred: triggers fire, constraints are checked, cursors are
    closed. Then the same checks again.
 4. `beforeCommit`, then `set transaction read only`. So a trigger that defers

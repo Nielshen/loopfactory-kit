@@ -140,6 +140,16 @@ export interface MigrationOptions {
    * rule must not refuse it on the next empty database.
    */
   readonly rules?: readonly string[];
+  /**
+   * What a file may store for later sessions with `ALTER ROLE ... SET` or
+   * `ALTER DATABASE ... SET`, for the role of the run or its database. Default
+   * `false`: anything but what decides what a name means, who a session is, or
+   * whose code it loads (`search_path`, `role`, `session_authorization`,
+   * `local_preload_libraries`, `session_preload_libraries`). A timezone or a
+   * time limit is allowed, because a file that ran somewhere cannot be
+   * corrected. `true`: nothing at all, for SQL you do not trust.
+   */
+  readonly strictSettings?: boolean;
   /** The longest wait for another run of the same app. Default 60 s. */
   readonly waitMs?: number;
   /** The longest wait of a file for a table in use, unless it sets its own. Default 5 s. */
@@ -168,9 +178,9 @@ export type MigrationErrorCode =
   /** Postgres refused a statement of `file`; `sqlstate` says why. Without `file`: what the files deferred, such as a foreign key. */
   | "failed"
   /**
-   * The role, the search_path or the stored settings of the role (`ALTER ROLE
-   * ... SET`) are others after `file`, or, without `file`, after what the files
-   * deferred. Or the search_path has no lasting schema in front to begin with.
+   * The role, the search_path or a stored setting (see `strictSettings`) is
+   * another one after `file`, or, without `file`, after what the files deferred.
+   * Or the search_path has no lasting schema in front to begin with.
    */
   | "session"
   /** A file changed the table of applied files or its rows, or it was not as the runner makes it before; the message says what to do. */

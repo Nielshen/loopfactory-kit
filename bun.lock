@@ -47,6 +47,16 @@
         "smol-toml": "1.9.1",
       },
     },
+    "packages/migrate": {
+      "name": "@loopfactory/migrate",
+      "version": "0.0.0",
+      "bin": {
+        "lf-migrate": "./src/cli.ts",
+      },
+      "devDependencies": {
+        "@electric-sql/pglite": "0.6.3",
+      },
+    },
     "packages/sdk": {
       "name": "@loopfactory/sdk",
       "version": "0.0.0",
@@ -225,6 +235,8 @@
     "@loopfactory/kit-update": ["@loopfactory/kit-update@workspace:packages/kit-update"],
 
     "@loopfactory/manifest": ["@loopfactory/manifest@workspace:packages/manifest"],
+
+    "@loopfactory/migrate": ["@loopfactory/migrate@workspace:packages/migrate"],
 
     "@loopfactory/sdk": ["@loopfactory/sdk@workspace:packages/sdk"],
 

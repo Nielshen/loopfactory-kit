@@ -2,12 +2,16 @@
  * What a migration must not do, and what it may only do in a later release
  * than the code that stopped needing it ("expand and contract", AGENTS.md).
  *
- * This catches mistakes, not intent. It does not see SQL that is put together
- * at run time (`EXECUTE` in a `DO` block), what a called function does, or a
- * change that keeps the names and breaks the meaning. What a migration can
- * reach is up to the role that runs it, and to whoever reviews it.
+ * This catches mistakes, not intent. It does not see
+ * - SQL that is put together at run time (`EXECUTE` in a `DO` block), and what
+ *   a called function does;
+ * - what a type of the app forbids: a new column of a domain that is NOT NULL;
+ * - a new rule for old rows or old code (`CHECK`, `UNIQUE`, a foreign key), and
+ *   a change that keeps the names and breaks the meaning.
+ * What a migration can reach is up to the role that runs it, and to whoever
+ * reviews it.
  */
-import { isWord, scan, statements, type Token } from "./sql.ts";
+import { isLabel, isWord, scan, statements, type Token } from "./sql.ts";
 
 export interface Finding {
   readonly file: string;
@@ -24,6 +28,8 @@ const REFUSED = {
   concurrently: "All files run in one transaction, where Postgres refuses it. Use the plain statement: on a table of moderate size it is quick.",
   "transaction-control": "Leave it out: all files already run in one transaction.",
   "role-or-path": "Leave it out: the files after it would run with it too. Write the schema in front of the name where one is needed.",
+  vacuum: "All files run in one transaction, where Postgres refuses it. Leave it out: Postgres does this by itself.",
+  extension: "The role that runs the files must not create one. Ask whoever runs the database.",
   "outside-schema": "The role that runs the files owns only this app's schema. Ask whoever runs the database.",
   psql: "Write plain SQL: no psql reads these files.",
   unreadable: "Close it.",
@@ -35,6 +41,13 @@ const CONTRACT = {
   "type-change": "Add a column with the new type, write both, and drop the old one in a later release.",
   "not-null": "Give it a default, or add it without NOT NULL and set that in a later release, once all code fills it.",
 } as const;
+
+/**
+ * The only rules that count when the app starts, all from its first version.
+ * A file that ran cannot be corrected, so a younger rule must not refuse it on
+ * the next empty database. Postgres and `migrate.ts` refuse most of the rest.
+ */
+export const AT_START: readonly string[] = ["psql", "extension", "security-definer"] satisfies (keyof typeof REFUSED)[];
 
 type Report = (rule: keyof typeof REFUSED | keyof typeof CONTRACT, at: Token | undefined, what: string) => void;
 
@@ -62,7 +75,7 @@ export function lint(file: string, text: string): Finding[] {
 /** `block`: the statement is in the body of a `DO`, where `begin` and `end` are no transaction. */
 function check(tokens: readonly Token[], fresh: Set<string>, report: Report, block: boolean): void {
   const [first, second] = tokens;
-  const psql = tokens.find(({ kind, text }) => kind === "other" && text === "\\");
+  const psql = block ? undefined : tokens.find(({ kind, text }) => kind === "other" && text === "\\");
   if (psql) report("psql", psql, "a psql command");
   if (first?.kind !== "word") return;
 
@@ -70,11 +83,15 @@ function check(tokens: readonly Token[], fresh: Set<string>, report: Report, blo
   const path = pathChange(tokens);
   if (path) report("role-or-path", first, path);
   if (isWord(first, "do")) return doBlock(tokens, fresh, report);
+  // `drop := 1` in a block.
+  if (block && second?.kind === "other") return;
+  if (isWord(first, "vacuum")) return report("vacuum", first, "VACUUM");
   if (!isWord(first, "create", "alter", "drop", "reindex")) return;
 
-  const concurrently = tokens.find((token) => isWord(token, "concurrently"));
+  const concurrently = tokens.find((token, index) => isWord(token, "concurrently") && (isWord(first, "reindex") || isWord(tokens[index - 1], "index")));
   if (concurrently) return report("concurrently", concurrently, `${words(tokens, 2)} CONCURRENTLY`);
-  if (isWord(second, "schema", "extension", "role", "user", "group", "database", "tablespace") && !isWord(tokens[2], "mapping")) {
+  if (isWord(first, "create") && isWord(second, "extension")) return report("extension", first, "CREATE EXTENSION");
+  if (isWord(second, "schema", "extension", "role", "user", "group", "database", "tablespace", "system") && !isWord(tokens[2], "mapping")) {
     return report("outside-schema", first, words(tokens, 2));
   }
   if (isWord(second, "event") && isWord(tokens[2], "trigger")) return report("outside-schema", first, words(tokens, 3));
@@ -89,7 +106,8 @@ function check(tokens: readonly Token[], fresh: Set<string>, report: Report, blo
 }
 
 function isTransaction([first, second, third]: readonly Token[], block: boolean): boolean {
-  if (isWord(first, "commit", "rollback")) return true;
+  // In a block they may be variables: `commit := 1`.
+  if (isWord(first, "commit", "rollback")) return !block || second === undefined || isWord(second, "and");
   if (isWord(first, "set")) {
     return isWord(second, "transaction") || (isWord(second, "session") && isWord(third, "characteristics"));
   }
@@ -126,14 +144,22 @@ function doBlock(tokens: readonly Token[], fresh: Set<string>, report: Report): 
   // The language may be a text, too: DO LANGUAGE 'plpgsql' '...'.
   const body = tokens.find((token, index) => token.kind === "string" && !isWord(tokens[index - 1], "language"));
   if (body === undefined) return;
+  // Up to `begin` there are only variables, with any name.
+  let declaring = false;
   for (const statement of statements(scan(body.text, body.line).tokens)) {
     let from = 0;
+    // Inside of `case ... end` as a value, `then` and `else` begin no statement.
+    let cases = 0;
     for (const [index, token] of statement.entries()) {
-      if (!isWord(token, "begin", "then", "else", "loop", "declare")) continue;
-      check(statement.slice(from, index), fresh, report, true);
+      if (isLabel(statement, index)) continue;
+      if (isWord(token, "case") && index > from) cases += 1;
+      if (isWord(token, "end") && cases > 0) cases -= 1;
+      if (cases > 0 || !isWord(token, "begin", "then", "else", "loop", "declare")) continue;
+      if (!declaring) check(statement.slice(from, index), fresh, report, true);
+      declaring = isWord(token, "declare");
       from = index + 1;
     }
-    check(statement.slice(from), fresh, report, true);
+    if (!declaring) check(statement.slice(from), fresh, report, true);
   }
 }
 
@@ -154,14 +180,17 @@ function dropped(tokens: readonly Token[], fresh: Set<string>, report: Report): 
       if (tokens[end]?.text !== ",") break;
       at = end + 1;
     }
-    if (names.every((each) => fresh.has(each))) return;
+    // Once gone, the same name is that of an older table, as after CREATE TEMP TABLE.
+    const own = names.map((each) => fresh.delete(each));
+    if (!own.includes(false)) return;
   }
   report("drop", tokens[0], words(tokens, 2));
 }
 
 function altered(tokens: readonly Token[], fresh: Set<string>, report: Report): void {
   let at = isWord(tokens[1], "foreign") ? 2 : 1;
-  if (!isWord(tokens[at], "table")) {
+  const table = isWord(tokens[at], "table");
+  if (!table && !isWord(tokens[at], "type")) {
     // Between the kind and the change stand a name and, by kind, arguments or a table: skip to the verb.
     const verb = tokens.findIndex((token, index) => index > 2 && isWord(token, "add", "alter", "drop", "rename", "set"));
     if (verb !== -1) alteration(tokens.slice(verb), false, report);
@@ -171,9 +200,9 @@ function altered(tokens: readonly Token[], fresh: Set<string>, report: Report): 
   if (isWord(tokens[at], "if")) at += 2;
   if (isWord(tokens[at], "only")) at += 1;
   const { text, end } = name(tokens, at);
-  if (fresh.has(text)) return;
+  if (table && fresh.has(text)) return;
   // `*` is for the table's children.
-  for (const action of parts(tokens.slice(tokens[end]?.text === "*" ? end + 1 : end))) alteration(action, true, report);
+  for (const action of parts(tokens.slice(tokens[end]?.text === "*" ? end + 1 : end))) alteration(action, table, report);
 }
 
 function alteration(action: readonly Token[], table: boolean, report: Report): void {
@@ -195,14 +224,28 @@ function alteration(action: readonly Token[], table: boolean, report: Report): v
     else if (isWord(change[0], "drop") && !isWord(change[1], "not")) report("drop", verb, words(change, 2));
     return;
   }
-  if (!table || !isWord(verb, "add")) return;
-  const outside = flat(action);
-  const has = (word: string, next?: string) => outside.some((token, index) => isWord(token, word) && (next === undefined || isWord(outside[index + 1], next)));
-  if (isWord(action[1], "check", "unique", "primary", "foreign", "exclude")) return;
-  if (isWord(action[1], "constraint") && !(isWord(action[3], "not") && isWord(action[4], "null"))) return;
-  const required = has("not", "null") || has("primary", "key");
-  const filled = (has("default") && !has("default", "null")) || has("generated") || outside.some((token) => isWord(token, "serial", "bigserial", "smallserial"));
-  if (required && !filled) report("not-null", verb, "a new NOT NULL without a default");
+  if (isWord(verb, "detach")) {
+    const last = action.at(-1);
+    return isWord(last, "concurrently") ? report("concurrently", last, "DETACH PARTITION CONCURRENTLY") : report("drop", verb, "DETACH PARTITION");
+  }
+  if (table && isWord(verb, "add")) added(action, report);
+}
+
+const COUNTS_UP = ["serial", "serial2", "serial4", "serial8", "smallserial", "bigserial"];
+
+/** `ADD` to a table: a constraint or a column. */
+function added(action: readonly Token[], report: Report): void {
+  let at = isWord(action[1], "constraint") ? 3 : 1;
+  if (isWord(action[at], "primary")) return report("not-null", action[0], "PRIMARY KEY, which sets NOT NULL");
+  if (isWord(action[at], "not")) return report("not-null", action[0], "NOT NULL for a column");
+  if (at === 3 || isWord(action[at], "check", "unique", "foreign", "exclude")) return;
+  if (isWord(action[at], "column")) at += 1;
+  if (isWord(action[at], "if")) at += 3;
+  // Behind the name, which may be any word, come the type and what holds for the column.
+  const [type, ...rest] = flat(action.slice(at + 1));
+  const has = (word: string, ...next: string[]) => rest.some((token, index) => isWord(token, word) && (next.length === 0 || isWord(rest[index + 1], ...next)));
+  const filled = COUNTS_UP.includes(type?.text ?? "") || (has("default") && !has("default", "null")) || has("generated", "always", "by");
+  if ((has("not", "null") || has("primary", "key")) && !filled) report("not-null", action[0], "a new NOT NULL without a default");
 }
 
 /** `schema.name` from `at` on, and where it ends. */

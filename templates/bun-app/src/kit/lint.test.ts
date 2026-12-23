@@ -11,7 +11,10 @@ const BEFORE = `
   create type pair as (x int, y int);
   create domain small as int;
   create function f(int) returns int language sql as 'select $1';
-  create view v as select id from t;`;
+  create view v as select id from t;
+  create table k (id int);
+  create table parts (id int) partition by range (id);
+  create table part_1 partition of parts for values from (1) to (9);`;
 
 /** Never allowed: rule, the line of the finding, and the file. */
 const REFUSED: [rule: string, line: number, sql: string][] = [
@@ -23,6 +26,9 @@ const REFUSED: [rule: string, line: number, sql: string][] = [
   ["concurrently", 1, "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS t_a ON t (a);"],
   ["concurrently", 1, "drop index concurrently t_a;"],
   ["concurrently", 1, "reindex table concurrently t;"],
+  ["concurrently", 1, "reindex (concurrently) table t;"],
+  ["concurrently", 1, "alter table parts detach partition part_1 concurrently;"],
+  ["vacuum", 1, "vacuum analyze t;"],
   ["transaction-control", 1, "begin;"],
   ["transaction-control", 3, "create table x (id int);\n-- begin;\nCoMmIt;"],
   ["transaction-control", 1, "end;"],
@@ -36,6 +42,10 @@ const REFUSED: [rule: string, line: number, sql: string][] = [
   ["transaction-control", 1, "set session characteristics as transaction read only;"],
   ["transaction-control", 3, "do $$\nbegin\n  commit; end $$;"],
   ["transaction-control", 1, "select 'a\\'; commit; select 'b';"],
+  ["transaction-control", 1, "do $$ begin commit and chain; end $$;"],
+  ["transaction-control", 1, "do E'begin\\n -- it\\'s\\n commit; end';"],
+  ["transaction-control", 2, "create function g() returns int begin atomic select 1 as case; end;\ncommit;"],
+  ["transaction-control", 2, "create function g() returns int begin atomic select 1 as end; end;\ncommit;"],
   ["role-or-path", 1, "set role web;"],
   ["role-or-path", 1, "SET LOCAL ROLE web;"],
   ["role-or-path", 1, "reset role;"],
@@ -50,7 +60,9 @@ const REFUSED: [rule: string, line: number, sql: string][] = [
   ["role-or-path", 1, "select pg_catalog.set_config('Search_Path', 'other', false);"],
   ["role-or-path", 1, "do $$ begin perform set_config('role', 'web', true); end $$;"],
   ["outside-schema", 1, "create schema other;"],
-  ["outside-schema", 1, "create extension if not exists pgcrypto;"],
+  ["extension", 1, "create extension if not exists pgcrypto;"],
+  ["outside-schema", 1, "drop extension pgcrypto;"],
+  ["outside-schema", 1, "alter system set work_mem = '1GB';"],
   ["outside-schema", 1, "create role web;"],
   ["outside-schema", 1, "create user web;"],
   ["outside-schema", 1, "alter role web set work_mem = '1GB';"],
@@ -75,6 +87,11 @@ const CONTRACT: [rule: string, line: number, sql: string][] = [
   ["drop", 1, "alter table t alter column b drop default;"],
   ["drop", 1, "alter table u drop constraint u_t;"],
   ["drop", 1, "alter type pair drop attribute y;"],
+  ["drop", 2, "alter type pair add attribute z int,\n  drop attribute y;"],
+  ["drop", 1, "alter table parts detach partition part_1;"],
+  ["drop", 2, "create temp table u (id int); drop table u;\ndrop table u;"],
+  ["drop", 2, "do $$ begin alter table t alter column b set default case when 1 = 1 then 1 else 2 end,\n  drop column a; end $$;"],
+  ["drop", 2, "do $$ begin case when true then\n  drop table u; else null; end case; end $$;"],
   ["drop", 3, "do $$ begin\n  if exists (select from t) then null; else\n    alter table t drop column a; end if; end $$;"],
   ["drop", 2, "do language 'plpgsql' '\nbegin drop table u; end';"],
   ["drop", 1, "create table if not exists u (id int); drop table u;"],
@@ -92,6 +109,10 @@ const CONTRACT: [rule: string, line: number, sql: string][] = [
   ["not-null", 1, "alter table t alter column a set not null;"],
   ["not-null", 1, "alter table t add constraint a_there not null a;"],
   ["not-null", 1, "alter domain small set not null;"],
+  ["not-null", 1, "alter table t add column serial int not null;"],
+  ["not-null", 1, "alter table t add generated int not null;"],
+  ["not-null", 1, "alter table k add primary key (id);"],
+  ["not-null", 1, "alter table k add constraint k_id primary key (id);"],
 ];
 
 const ALLOWED: [what: string, sql: string][] = [
@@ -118,6 +139,11 @@ const ALLOWED: [what: string, sql: string][] = [
   ["a view that is renewed", "create materialized view m as select id from t; create unique index on m (id); refresh materialized view concurrently m;"],
   ["a new column", "alter table t add column c int, add d text, add column if not exists e timestamptz not null default now();"],
   ["a new column that fills itself", "alter table t add c int not null generated always as (b + 1) stored, add n bigserial not null, add x boolean default false not null;"],
+  ["the types that count up", "alter table t add c serial4 not null, add d serial8 not null, add column if not exists e serial2 not null, add f smallserial not null;"],
+  ["labels called like the end of a block", "create function g() returns int begin atomic select 1 as end; select 1 as case; select x.end from (select 1 as end) x; end; select 1;"],
+  ["a label called concurrently", "create view w as select a as concurrently from t; create table x as select a as concurrently from t;"],
+  ["a block in a text with escapes", "do E'begin\\n null; -- it\\'s \\\\ \\n end';"],
+  ["variables called like commands", "do $$ declare commit int := 1; drop int; vacuum int; begin commit := 2; drop := commit; vacuum := 3; end $$;"],
   ["a check that says not null", "alter table t add column c int check (c is not null or b = 0), add constraint both_there check (a is not null or b is not null);"],
   ["less strict than before", "alter table t alter column b drop not null; alter table t alter column a set default 'x';"],
   ["a new value", "alter type mood add value 'so so';"],
@@ -169,8 +195,17 @@ test("every finding of a file comes out, in order", () => {
   expect(found.map(({ rule, line }) => [rule, line])).toEqual([["drop", 1], ["rename", 1], ["transaction-control", 2], ["drop", 3], ["outside-schema", 3]]);
 });
 
-test("what it cannot see: SQL made at run time", () => {
+test("what it cannot see: SQL made at run time, and what a type of the app forbids", () => {
   expect(lint("0002_a.sql", "do $$ begin execute 'drop table ' || 't'; end $$;")).toEqual([]);
+  expect(lint("0002_a.sql", "alter table t add column c a_domain_that_is_not_null;")).toEqual([]);
+});
+
+test("a long file is read in a moment", () => {
+  const before = performance.now();
+  lint("0002_a.sql", `select ${"'b' ---------------------------------------- x\n, ".repeat(2_000)} 1;`);
+  lint("0002_a.sql", `select 'b'${" --".repeat(20_000)}`);
+  lint("0002_a.sql", `insert into t values ${"(1, 'x', $$y$$), ".repeat(60_000)} (1);`);
+  expect(performance.now() - before).toBeLessThan(2_000);
 });
 
 test("statements end where Postgres ends them", async () => {

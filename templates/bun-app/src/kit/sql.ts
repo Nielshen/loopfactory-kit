@@ -27,7 +27,9 @@ const NUMBER = /\$?\d[\w.]*/y;
 const DOLLAR = /\$(?:[a-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/iy;
 const QUOTE = /(e|b|x|n|u&)?'|(?:u&)?"/iy;
 /** `'a'` and `'b'` on different lines are one text, and an `E` before the first covers both. */
-const CONTINUED = /(?:[ \t\f\v]|--[^\r\n]*)*[\r\n](?:[ \t\n\r\f\v]|--[^\r\n]*[\r\n])*'/y;
+const CONTINUED = /[ \t\f\v]*(?:--[^\r\n]*)?[\r\n](?:[ \t\n\r\f\v]|--[^\r\n]*[\r\n])*'/y;
+/** What a backslash and a letter mean in `E'...'`. The new line is a `\r`, which ends a comment as well and counts as no line of the file. */
+const ESCAPES: Readonly<Record<string, string>> = { n: "\r", r: "\r", t: "\t", b: "\b", f: "\f" };
 
 /** `line` is the number of the first line, for a text that is part of another. */
 export function scan(sql: string, line = 1): Scan {
@@ -39,8 +41,7 @@ export function scan(sql: string, line = 1): Scan {
     return pattern.exec(sql);
   };
   const advance = (to: number) => {
-    for (let i = sql.indexOf("\n", at); i !== -1 && i < to; i = sql.indexOf("\n", i + 1)) line += 1;
-    at = to;
+    for (; at < to; at += 1) if (sql.charCodeAt(at) === 10) line += 1;
   };
   const open = (what: string): Scan => ({ tokens, comments, open: { what, line } });
 
@@ -107,7 +108,7 @@ function quotedEnd(sql: string, from: number, mark: string, escapes: boolean): {
     const char = sql.charAt(at);
     if (escapes && char === "\\") {
       at += 1;
-      text += char + sql.charAt(at);
+      text += ESCAPES[sql.charAt(at)] ?? sql.charAt(at);
     } else if (char !== mark) {
       text += char;
     } else if (sql.charAt(at + 1) === mark) {
@@ -139,7 +140,8 @@ export function statements(tokens: readonly Token[]): Token[][] {
       if (token.text === "(") brackets += 1;
       if (token.text === ")") brackets = Math.max(0, brackets - 1);
     }
-    if (token.kind !== "word") continue;
+    // `as end` and `x.end` are names.
+    if (token.kind !== "word" || isLabel(tokens, index)) continue;
     if (token.text === "begin" && isWord(tokens[index + 1], "atomic") && isWord(statement[0], "create")) blocks += 1;
     else if (blocks > 0 && token.text === "case") blocks += 1;
     else if (blocks > 0 && token.text === "end") blocks -= 1;
@@ -147,6 +149,10 @@ export function statements(tokens: readonly Token[]): Token[][] {
   all.push(statement);
   return all.filter(({ length }) => length > 0);
 }
+
+/** After `as` or a dot any keyword is a name. */
+export const isLabel = (tokens: readonly Token[], index: number): boolean =>
+  isWord(tokens[index - 1], "as") || (tokens[index - 1]?.kind === "other" && tokens[index - 1]?.text === ".");
 
 /** A keyword, so never a quoted name or a text. */
 export const isWord = (token: Token | undefined, ...words: readonly string[]): boolean => token?.kind === "word" && words.includes(token.text);

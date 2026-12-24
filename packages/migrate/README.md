@@ -23,8 +23,14 @@ breaks the version before needs `-- contract: <reason>` in the file
 (`contractReason` reads it).
 
 Two limits bound the time and memory of a check, whatever a file holds: at most
-4 `DO` in the text of each other, and 1,000,000 words and signs in a file. An app
-does not start with a file beyond them, since the rest of it was not checked.
+4 `DO` in the text of each other (`too-deep`), and 1,000,000 words and signs in a
+file (`too-long`). A file beyond them is not run, whatever `rules` a caller
+chose, since the rest of it was not checked.
+
+No option turns them off, also not for a file that ran somewhere before there
+were limits: no real file is known to come near them. Where it ran, a run does
+not read it again. An empty database refuses it, and so does `lf-migrate check`;
+fill such a database from a dump of one where it ran, with `app_migrations`.
 
 ## Run
 

@@ -11,17 +11,17 @@ export interface Token {
   readonly line: number;
 }
 
-/** `comments` and `open` are complete once `tokens` was read to its end. */
 export interface Scan {
   /** Made while they are read, and only once: a list of all takes up to 300 times the space of the text. */
   readonly tokens: Iterable<Token>;
-  /** The texts behind `--`. */
-  readonly comments: readonly { readonly text: string; readonly line: number }[];
-  /** A quote or comment that never ends: what follows it was not read. */
-  readonly open?: { readonly what: string; readonly line: number };
+  /** A quote or comment that never ends: what follows it was not read. Known once `tokens` was read to its end. */
+  open?: Open;
 }
 
-type Found = { -readonly [Key in keyof Omit<Scan, "tokens">]: Scan[Key] };
+interface Open {
+  readonly what: string;
+  readonly line: number;
+}
 
 // Only single characters repeat in these. A group that repeats is given up after
 // about a million rounds, and JavaScript says no more than "no match".
@@ -36,14 +36,16 @@ const QUOTE = /(e|b|x|n|u&)?'|(?:u&)?"/iy;
 /** What a backslash and a letter mean in `E'...'`. The new line is a `\r`, which ends a comment as well and counts as no line of the file. */
 const ESCAPES: Readonly<Record<string, string>> = { n: "\r", r: "\r", t: "\t", b: "\b", f: "\f" };
 
-/** `line` is the number of the first line, for a text that is part of another. */
-export function scan(sql: string, line = 1): Scan {
-  const comments: { text: string; line: number }[] = [];
-  const found: Found = { comments };
-  return Object.assign(found, { tokens: read(sql, line, comments, found) });
+/**
+ * `line` is the number of the first line, for a text that is part of another.
+ * `comment` gets each text behind `--` while the tokens are read.
+ */
+export function scan(sql: string, line = 1, comment?: (text: string) => void): Scan {
+  const found: Scan = { tokens: read(sql, line, (what) => (found.open = what), comment) };
+  return found;
 }
 
-function* read(sql: string, line: number, comments: { text: string; line: number }[], found: Found): Generator<Token, void> {
+function* read(sql: string, line: number, found: (open: Open) => void, said?: (comment: string) => void): Generator<Token, void> {
   let at = 0;
   const match = (pattern: RegExp) => {
     pattern.lastIndex = at;
@@ -53,7 +55,7 @@ function* read(sql: string, line: number, comments: { text: string; line: number
     for (; at < to; at += 1) if (sql.charCodeAt(at) === 10) line += 1;
   };
   const open = (what: string) => {
-    found.open = { what, line };
+    found({ what, line });
   };
 
   while (at < sql.length) {
@@ -64,7 +66,7 @@ function* read(sql: string, line: number, comments: { text: string; line: number
     }
     const comment = match(COMMENT);
     if (comment) {
-      comments.push({ text: comment[1] ?? "", line });
+      said?.(comment[1] ?? "");
       advance(at + comment[0].length);
       continue;
     }

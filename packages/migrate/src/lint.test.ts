@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
-import { AT_START, contractReason, lint } from "./lint.ts";
+import { AT_START, contractReason, LIMITS, lint } from "./lint.ts";
 import { scan, statements } from "./sql.ts";
 
 /** What the files before have made. */
@@ -99,6 +99,7 @@ const CONTRACT: [rule: string, line: number, sql: string][] = [
   ["drop", 2, "do $$ begin alter table t add column begin int, add column loop int,\n  drop column a; end $$;"],
   ["drop", 3, "do $$ <<outside>> declare n int; begin <<inside>> declare m int; begin\n  for i in 1..1 loop\n  drop table u; end loop; end; end $$;"],
   ["drop", 1, "create view w as select x.begin atomic from (select 1 as begin) x; drop table u;"],
+  ["drop", 2, "select \"text\"\n'a'; drop table u;"],
   ["rename", 1, "alter table t rename to t2;"],
   ["rename", 1, "alter table t * rename column a to c;"],
   ["rename", 1, "alter table if exists t rename a to c;"],
@@ -196,6 +197,7 @@ describe("needs a reason", () => {
   });
   test("a reason is more than the word, and stands in a comment", () => {
     expect(lint("a.sql", "-- contract:\ndrop table t;")[0]?.instead).toContain("lacks its reason");
+    expect(lint("a.sql", "-- contract:\ndrop table t;\n-- contract: why")).toEqual([]);
     expect(lint("a.sql", "select '-- contract: no'; drop table t;")).toHaveLength(1);
   });
 });
@@ -239,7 +241,7 @@ describe("a limit for what a file costs to read", () => {
     const deep = lint("a.sql", `drop table u;\n${nested(5, "drop table t;")}\n-- contract: why`);
     expect(deep).toMatchObject([{ rule: "too-deep", line: 6, contract: false }]);
     expect(lint("a.sql", `drop table u;\n${nested(5, "drop table t;")}`)).toMatchObject([{ rule: "drop", line: 1 }, { rule: "too-deep" }]);
-    expect(AT_START).toContain("too-deep");
+    expect(deep[0]?.what).toBe("DO blocks more than 4 deep in each other, and nothing from here on was checked");
     // Beside each other they may be many.
     expect(lint("a.sql", nested(1, "null;").repeat(1_000))).toEqual([]);
   });
@@ -251,7 +253,10 @@ describe("a limit for what a file costs to read", () => {
     expect(lint("a.sql", `do $$ begin\n${half} end $$;\ndo $$ begin\n${half} end $$;`)).toMatchObject([{ rule: "too-long", line: 4 }]);
     // What was read half says nothing.
     expect(lint("a.sql", `${";".repeat(999_990)} alter table t add column c int not null default 0;`).map(({ rule }) => rule)).toEqual(["too-long"]);
-    expect(AT_START).toContain("too-long");
+  });
+  test("both count when the app starts", () => {
+    expect(AT_START).toEqual(expect.arrayContaining([...LIMITS]));
+    expect(LIMITS).toEqual(["too-deep", "too-long"]);
   });
 });
 

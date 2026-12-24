@@ -52,10 +52,13 @@ const CONTRACT = {
 /**
  * The only rules that count when the app starts. A file that ran cannot be
  * corrected, so a younger rule must not refuse it on the next empty database.
- * Postgres and `run.ts` refuse most of the rest. The two limits are younger and
- * count all the same: behind them the others were not checked.
+ * Postgres and `run.ts` refuse most of the rest. `LIMITS` are younger and count
+ * all the same: behind them the others were not checked.
  */
 export const AT_START: readonly string[] = ["psql", "extension", "security-definer", "too-deep", "too-long"] satisfies (keyof typeof REFUSED)[];
+
+/** They count wherever a file is to run, whatever rules the caller chose. */
+export const LIMITS: readonly string[] = ["too-deep", "too-long"] satisfies Limit["rule"][];
 
 type Report = (rule: keyof typeof REFUSED | keyof typeof CONTRACT, at: { readonly line: number } | undefined, what: string) => void;
 
@@ -75,32 +78,36 @@ class Limit extends Error {
     readonly at: Token,
     what: string,
   ) {
-    super(what);
+    super(`${what}, and nothing from here on was checked`);
   }
 }
 
-/** The reasons behind `-- contract:`, `""` where one is missing, and a quote that never ends. */
-function around(text: string): { reasons: string[]; open: Scan["open"] } {
-  const scanned = scan(text);
+/** What must be known of a whole file before its statements. It keeps nothing else, for no limit counts here. */
+function around(text: string): { reason: string | undefined; marked: boolean; open: Scan["open"] } {
+  let reason: string | undefined;
+  let marked = false;
+  const scanned = scan(text, 1, (comment) => {
+    const said = /^\s*contract:(.*)$/i.exec(comment)?.[1]?.trim();
+    marked ||= said !== undefined;
+    reason ||= said;
+  });
   for (const token of scanned.tokens) void token;
-  const reasons = scanned.comments.flatMap(({ text: comment }) => /^\s*contract:(.*)$/i.exec(comment)?.[1]?.trim() ?? []);
-  return { reasons, open: scanned.open };
+  return { reason: reason || undefined, marked, open: scanned.open };
 }
 
 /** The reason in `-- contract: <reason>`: the version before this file cannot run on what it leaves. */
-export const contractReason = (text: string): string | undefined => around(text).reasons.find((reason) => reason !== "");
+export const contractReason = (text: string): string | undefined => around(text).reason;
 
 /** The findings of one file, in the order of its lines. */
 export function lint(file: string, text: string): Finding[] {
-  const { reasons, open } = around(text);
-  const excused = reasons.some((reason) => reason !== "");
-  const mark = reasons.length > 0 ? "The `-- contract:` here lacks its reason." : "If that is done: `-- contract: <reason>` in this file.";
+  const { reason, marked, open } = around(text);
+  const mark = marked ? "The `-- contract:` here lacks its reason." : "If that is done: `-- contract: <reason>` in this file.";
   const found: Finding[] = [];
   const report: Report = (rule, at, what) => {
     const line = at?.line ?? 1;
     if (rule in REFUSED) {
       found.push({ file, line, rule, what, instead: REFUSED[rule as keyof typeof REFUSED], contract: false });
-    } else if (!excused) {
+    } else if (reason === undefined) {
       found.push({ file, line, rule, what, instead: `${CONTRACT[rule as keyof typeof CONTRACT]} ${mark}`, contract: true });
     }
   };

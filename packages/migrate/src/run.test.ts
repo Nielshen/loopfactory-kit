@@ -433,6 +433,16 @@ describe.each(Object.keys(clients))("%s", (kind) => {
     expect(await rejected(run(["create extension pgcrypto;"]))).toMatchObject({ code: "refused", findings: [{ rule: "extension" }] });
     expect((await runMigrations(client, list, { app: "web", rules: [] })).ran).toHaveLength(2);
   });
+
+  test("but not the limits of what is checked: nothing runs that nobody read", async () => {
+    const deep = [5, 4, 3, 2, 1].reduce((sql, at) => `do $a${at}$ begin ${sql} end $a${at}$;`, "drop table a;");
+    const long = `${";".repeat(1_000_000)}drop table a;`;
+    for (const rules of [undefined, [], ["drop"]])
+      for (const [rule, sql] of Object.entries({ "too-deep": deep, "too-long": long })) {
+        const options = rules === undefined ? { app: "web" } : { app: "web", rules };
+        expect(await rejected(runMigrations(client, files("create table a (id int);", sql), options))).toMatchObject({ code: "refused", findings: [{ rule }] });
+      }
+  });
 });
 
 // PostgreSQL answers ROLLBACK to the COMMIT of a failed transaction, and this client does not look.

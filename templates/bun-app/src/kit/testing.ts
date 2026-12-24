@@ -23,8 +23,12 @@ export interface TestPostgres {
   readonly port: number;
   /** The database itself, to look at what the app wrote. */
   readonly pglite: PGlite;
-  /** The password the server asks for; none by default. */
-  password: string | undefined;
+  /** The password the server asks for, or several it takes; none by default. */
+  password: string | readonly string[] | undefined;
+  /** The bytes of the answer to a wrong password; Postgres's own by default. */
+  refusal: Buffer;
+  /** Sign-ins refused for a wrong password; set it to 0 to count anew. */
+  refused: number;
   /** While true the server reads and never answers. */
   silent: boolean;
   /** Runs before each request, with its text: wait to delay it, `cut()` to lose the connection there. */
@@ -53,6 +57,7 @@ const message = (type: string, ...body: Buffer[]) => {
   const data = Buffer.concat(body);
   return Buffer.concat([Buffer.from(type), int32(data.length + 4), data]);
 };
+const fatal = (state: string, text: string) => message("E", Buffer.from(`SFATAL\0VFATAL\0C${state}\0M${text}\0\0`));
 
 export async function startPostgres(options: TestPostgresOptions = {}): Promise<TestPostgres> {
   const pglite = new PGlite();
@@ -92,8 +97,6 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
         ]),
       );
     };
-    const refuse = (state: string, text: string) =>
-      socket.end(message("E", Buffer.from(`SFATAL\0VFATAL\0C${state}\0M${text}\0\0`)));
     const run = async (request: Buffer) => {
       await server.before?.(request.toString("latin1"));
       if (socket.destroyed) return;
@@ -146,7 +149,7 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
             serve(upgraded, true);
             return;
           }
-          if (options.tls !== undefined && !secure) return void refuse("28000", "TLS required");
+          if (options.tls !== undefined && !secure) return void socket.end(fatal("28000", "TLS required"));
           if (server.password === undefined) signedIn();
           else {
             phase = "password";
@@ -163,8 +166,9 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
         const type = String.fromCharCode(request[0] ?? 0);
         if (type === "X") return void socket.end();
         if (phase === "password") {
-          if (request.subarray(5, -1).toString() !== server.password) {
-            return void refuse("28P01", "password authentication failed");
+          if (![server.password].flat().includes(request.subarray(5, -1).toString())) {
+            server.refused += 1;
+            return void socket.end(server.refusal);
           }
           signedIn();
           continue;
@@ -202,7 +206,9 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     url: `postgres://app@127.0.0.1:${port}/app`,
     port,
     pglite,
-    password: undefined as string | undefined,
+    password: undefined as TestPostgres["password"],
+    refusal: fatal("28P01", "password authentication failed"),
+    refused: 0,
     silent: false,
     before: undefined as TestPostgres["before"],
     get accepted() {

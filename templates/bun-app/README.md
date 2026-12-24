@@ -16,7 +16,7 @@ bun run start      # the production server
 ```
 
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
-`schema.ts` (server), `client.ts` (browser), `db.ts`, `http.ts`, `migrate.ts` with
+`schema.ts` (server), `client.ts` (browser), `db.ts`, `password-file.ts`, `http.ts`, `migrate.ts` with
 `migrations/` (how the files are read, checked and run, a copy of
 `@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which never reach the image.
 
@@ -26,7 +26,7 @@ bun run start      # the production server
 |---|---|
 | `DATABASE_URL` | with `postgres = true`; any host but this machine is verified (`sslmode=verify-full`) |
 | `PGSSLROOTCERT` | the file of the CA that signs for the database, read once: a new CA needs a restart; without it, the public CAs |
-| `DATABASE_PASSWORD_FILE` | optional: the password instead of the one in the URL, read again for each connection |
+| `DATABASE_PASSWORD_FILE` | optional: a file with the password, which then need not be in the URL; read again for each connection, see below |
 | `LF_APP` | the app's name; separates the migrations of apps that share a database |
 
 - **`/healthz`** answers 200 once the app started, and never looks at the
@@ -36,6 +36,24 @@ bun run start      # the production server
   200 while no query works. The app recovers by itself when the database is
   back. A renewed password in `DATABASE_URL` needs a restart that nothing
   triggers; one in `DATABASE_PASSWORD_FILE` does not.
+- **A password that changes while the app runs:** give the URL without one and
+  the path of a file, such as a mounted Secret:
+
+  ```sh
+  DATABASE_URL=postgres://shop@pooler.example:5432/shop?sslmode=verify-full
+  DATABASE_PASSWORD_FILE=/run/secrets/database/password
+  ```
+
+  Line 1 is the password now (`current`); line 2, if there is one, the password
+  after it (`next`). To change it, write both, change it in Postgres, then write
+  the new one as line 1. Each new connection reads the file and signs in with
+  `current`; if the server refuses it, the query signs in once more with `next`,
+  which then stays in use until it is refused too or the file changes. Any other
+  error does not try `next`. Open connections go on with the password they
+  signed in with. An empty line 1, a third line, a line break other than LF or
+  CRLF, spaces around a password or more than 8 KiB are refused. A file that is
+  missing or refused counts as the database being away: 503, and the reason,
+  without the content, in the log.
 - **Time limit:** a query, or a whole transaction, has 10 s, the wait for a
   connection included; then it is undone and answers 503. This needs **Postgres
   17 or later**. An older one limits each statement and each pause between two,

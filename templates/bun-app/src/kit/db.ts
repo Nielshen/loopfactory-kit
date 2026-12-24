@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
+import { type PasswordFile, PasswordFileError, passwordFile } from "./password-file.ts";
 
 /** An array or object becomes what the query needs there: a Postgres array or JSON. */
 export type SqlValue = string | number | bigint | boolean | null | undefined | Date | Uint8Array | object;
@@ -79,10 +80,14 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 /** Reads `DATABASE_URL`, `PGSSLROOTCERT` and `DATABASE_PASSWORD_FILE`. Connects on the first query. */
 export function connect(env: Env, options: DatabaseOptions = {}): Database {
-  return database(clientOptions(env), { ...DEFAULTS, ...options });
+  const settings = clientOptions(env);
+  const file = env["DATABASE_PASSWORD_FILE"];
+  const login = file ? passwordFile(file) : undefined;
+  // The client asks these functions again for each connection.
+  return database(login ? { ...settings, password: login.password, backoff: login.pause } : settings, login, { ...DEFAULTS, ...options });
 }
 
-/** The settings for the client. Exported for its test. */
+/** The settings for the client, with the password of the URL. Exported for its test. */
 export function clientOptions(env: Env): Settings {
   const text = env["DATABASE_URL"]?.trim();
   if (!text) {
@@ -99,14 +104,11 @@ export function clientOptions(env: Env): Settings {
   if (url.hostname === "" || url.username === "" || database === "") {
     throw new ConfigError("DATABASE_URL must name a host, a user and a database");
   }
-  const passwordFile = env["DATABASE_PASSWORD_FILE"];
-  const password = decodeURIComponent(url.password);
   return {
     host: url.hostname.replace(/^\[|\]$/g, ""),
     port: Number(url.port || 5432),
     user: decodeURIComponent(url.username),
-    // Asked again for each connection, so a renewed file needs no restart.
-    password: passwordFile ? async () => (await Bun.file(passwordFile).text()).trim() : password,
+    password: decodeURIComponent(url.password),
     database,
     ssl: tls(url, env["PGSSLROOTCERT"]),
     connection: { application_name: env["LF_APP"] ?? "bun-app" },
@@ -133,7 +135,7 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
 
 type Settings = postgres.Options<Record<string, never>>;
 
-function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions>): Database {
+function database(settings: Settings, login: PasswordFile | undefined, { max, queryMs }: Required<DatabaseOptions>): Database {
   const open = (size: number, limitMs: number) => {
     const limit = limitMs / 1000;
     // `cancel_timeout`: how long a server that is asked to stop a query may stay silent before the connection is closed.
@@ -150,9 +152,12 @@ function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions
    */
   const transact = async <T>(client: postgres.Sql, limitMs: number, run: (tx: Transaction) => Promise<T>): Promise<T> => {
     const from = performance.now();
+    let begun = false;
     let committing = false;
-    try {
+    const once = async (): Promise<T> => {
       const { value } = await client.begin(async (tx) => {
+        begun = true;
+        login?.accepted();
         const left = Math.max(1, limitMs - (performance.now() - from));
         const ms = (part: number) => `${Math.ceil(left * part)}ms`;
         const sent: Promise<unknown>[] = [];
@@ -168,8 +173,16 @@ function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions
         return { value: result };
       });
       return value as T;
-    } catch (error) {
-      throw explained(error, committing);
+    };
+    for (let again = false; ; again = true) {
+      const turn = login?.turn ?? 0;
+      try {
+        return await once();
+      } catch (error) {
+        // Refused at the sign-in, so nothing was sent: once more, with the other password of the file.
+        const other = !begun && refusedLogin(error) && login?.refused(turn) === true;
+        if (!other || again || performance.now() - from > limitMs / 2) throw explained(error, committing);
+      }
     }
   };
 
@@ -231,6 +244,11 @@ function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<un
   }) as Sql;
 }
 
+/** The server said no to the password: SQLSTATE class 28, and nothing else. */
+function refusedLogin(error: unknown): boolean {
+  return sqlState(error)?.startsWith("28") === true;
+}
+
 /** Connection lost, resources gone, shutting down, over a time limit, or the sign-in refused while a password changes. */
 const GONE = /^(08|53|57|28|25P0[34])/;
 /** The client's own codes, the system's and those of TLS. */
@@ -241,6 +259,6 @@ function explained(error: unknown, committing: boolean): unknown {
   if (!(error instanceof Error)) return error;
   const state = sqlState(error);
   const { code } = error as { code?: unknown };
-  const lost = state === undefined ? typeof code === "string" && LOST.test(code) : GONE.test(state);
+  const lost = error instanceof PasswordFileError ? true : state === undefined ? typeof code === "string" && LOST.test(code) : GONE.test(state);
   return lost ? new DatabaseUnavailable(`the database cannot be used: ${error.message}`, { cause: error, outcomeUnknown: committing }) : error;
 }

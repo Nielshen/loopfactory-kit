@@ -10,13 +10,17 @@ export interface Token {
   readonly line: number;
 }
 
+/** `comments` and `open` are complete once `tokens` was read to its end. */
 export interface Scan {
-  readonly tokens: Token[];
+  /** Made while they are read, and only once: a list of all takes up to 300 times the space of the text. */
+  readonly tokens: Iterable<Token>;
   /** The texts behind `--`. */
-  readonly comments: { readonly text: string; readonly line: number }[];
+  readonly comments: readonly { readonly text: string; readonly line: number }[];
   /** A quote or comment that never ends: what follows it was not read. */
   readonly open?: { readonly what: string; readonly line: number };
 }
+
+type Found = { -readonly [Key in keyof Omit<Scan, "tokens">]: Scan[Key] };
 
 /** Not `\s`: to Postgres a no-break space is a letter. */
 const SPACE = /[ \t\n\r\f\v]+/y;
@@ -33,8 +37,12 @@ const ESCAPES: Readonly<Record<string, string>> = { n: "\r", r: "\r", t: "\t", b
 
 /** `line` is the number of the first line, for a text that is part of another. */
 export function scan(sql: string, line = 1): Scan {
-  const tokens: Token[] = [];
   const comments: { text: string; line: number }[] = [];
+  const found: Found = { comments };
+  return Object.assign(found, { tokens: read(sql, line, comments, found) });
+}
+
+function* read(sql: string, line: number, comments: { text: string; line: number }[], found: Found): Generator<Token, void> {
   let at = 0;
   const match = (pattern: RegExp) => {
     pattern.lastIndex = at;
@@ -43,7 +51,9 @@ export function scan(sql: string, line = 1): Scan {
   const advance = (to: number) => {
     for (; at < to; at += 1) if (sql.charCodeAt(at) === 10) line += 1;
   };
-  const open = (what: string): Scan => ({ tokens, comments, open: { what, line } });
+  const open = (what: string) => {
+    found.open = { what, line };
+  };
 
   while (at < sql.length) {
     const space = match(SPACE);
@@ -66,10 +76,10 @@ export function scan(sql: string, line = 1): Scan {
     const quote = match(QUOTE);
     if (quote) {
       const mark = quote[0].endsWith('"') ? '"' : "'";
-      const found = quotedEnd(sql, at + quote[0].length, mark, quote[1]?.toLowerCase() === "e");
-      if (found === undefined) return open("quote");
-      tokens.push({ kind: mark === '"' ? "quoted" : "string", text: found.text, line });
-      advance(found.end);
+      const quoted = quotedEnd(sql, at + quote[0].length, mark, quote[1]?.toLowerCase() === "e");
+      if (quoted === undefined) return open("quote");
+      yield { kind: mark === '"' ? "quoted" : "string", text: quoted.text, line };
+      advance(quoted.end);
       continue;
     }
     const dollar = match(DOLLAR);
@@ -77,16 +87,15 @@ export function scan(sql: string, line = 1): Scan {
       const from = at + dollar[0].length;
       const end = sql.indexOf(dollar[0], from);
       if (end === -1) return open(`${dollar[0]} quote`);
-      tokens.push({ kind: "string", text: sql.slice(from, end), line });
+      yield { kind: "string", text: sql.slice(from, end), line };
       advance(end + dollar[0].length);
       continue;
     }
     const word = match(WORD);
     const text = word?.[0] ?? match(NUMBER)?.[0] ?? sql.charAt(at);
-    tokens.push({ kind: word ? "word" : "other", text: word ? text.toLowerCase() : text, line });
+    yield { kind: word ? "word" : "other", text: word ? text.toLowerCase() : text, line };
     advance(at + text.length);
   }
-  return { tokens, comments };
 }
 
 /** Comments in `/* *\/` nest. */
@@ -104,50 +113,53 @@ function commentEnd(sql: string, from: number): number | undefined {
 /** The text up to the closing `mark`, with `''` read as one. Backslashes only escape in `E'...'`. */
 function quotedEnd(sql: string, from: number, mark: string, escapes: boolean): { text: string; end: number } | undefined {
   let text = "";
+  // What stands before `start` is in `text`.
+  let start = from;
   for (let at = from; at < sql.length; at += 1) {
     const char = sql.charAt(at);
     if (escapes && char === "\\") {
+      text += sql.slice(start, at);
       at += 1;
       text += ESCAPES[sql.charAt(at)] ?? sql.charAt(at);
-    } else if (char !== mark) {
-      text += char;
-    } else if (sql.charAt(at + 1) === mark) {
+      start = at + 1;
+    } else if (char === mark && sql.charAt(at + 1) === mark) {
       at += 1;
-      text += mark;
-    } else {
+      text += sql.slice(start, at);
+      start = at + 1;
+    } else if (char === mark) {
+      text += sql.slice(start, at);
       CONTINUED.lastIndex = at + 1;
       if (mark !== "'" || !CONTINUED.test(sql)) return { text, end: at + 1 };
       at = CONTINUED.lastIndex - 1;
+      start = at + 1;
     }
   }
   return undefined;
 }
 
 /** Cuts at each `;` that ends a statement: not in brackets, and not in a function's `begin atomic ... end`. */
-export function statements(tokens: readonly Token[]): Token[][] {
-  const all: Token[][] = [];
+export function* statements(tokens: Iterable<Token>): Generator<Token[], void> {
   let statement: Token[] = [];
   let brackets = 0;
   let blocks = 0;
-  for (const [index, token] of tokens.entries()) {
+  for (const token of tokens) {
     if (token.kind === "other" && token.text === ";" && brackets === 0 && blocks === 0) {
-      all.push(statement);
+      if (statement.length > 0) yield statement;
       statement = [];
       continue;
     }
-    statement.push(token);
+    const last = statement.push(token) - 1;
     if (token.kind === "other") {
       if (token.text === "(") brackets += 1;
       if (token.text === ")") brackets = Math.max(0, brackets - 1);
     }
     // `as end` and `x.end` are names.
-    if (token.kind !== "word" || isLabel(tokens, index)) continue;
-    if (token.text === "begin" && isWord(tokens[index + 1], "atomic") && isWord(statement[0], "create")) blocks += 1;
+    if (token.kind !== "word" || isLabel(statement, last)) continue;
+    if (token.text === "atomic" && isWord(statement[last - 1], "begin") && !isLabel(statement, last - 1) && isWord(statement[0], "create")) blocks += 1;
     else if (blocks > 0 && token.text === "case") blocks += 1;
     else if (blocks > 0 && token.text === "end") blocks -= 1;
   }
-  all.push(statement);
-  return all.filter(({ length }) => length > 0);
+  if (statement.length > 0) yield statement;
 }
 
 /** After `as` or a dot any keyword is a name. */

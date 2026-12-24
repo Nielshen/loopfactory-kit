@@ -22,6 +22,10 @@ The rules, and what they cannot see, are in [`src/lint.ts`](src/lint.ts). What
 breaks the version before needs `-- contract: <reason>` in the file
 (`contractReason` reads it).
 
+Two limits bound the time and memory of a check, whatever a file holds: at most
+4 `DO` in the text of each other, and 1,000,000 words and signs in a file. An app
+does not start with a file beyond them, since the rest of it was not checked.
+
 ## Run
 
 ```ts

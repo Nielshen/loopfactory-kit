@@ -22,6 +22,8 @@ export interface Scan {
 
 type Found = { -readonly [Key in keyof Omit<Scan, "tokens">]: Scan[Key] };
 
+// Only single characters repeat in these. A group that repeats is given up after
+// about a million rounds, and JavaScript says no more than "no match".
 /** Not `\s`: to Postgres a no-break space is a letter. */
 const SPACE = /[ \t\n\r\f\v]+/y;
 const COMMENT = /--([^\r\n]*)/y;
@@ -30,8 +32,6 @@ const WORD = /[a-z_\u0080-\uffff][\w$\u0080-\uffff]*/iy;
 const NUMBER = /\$?\d[\w.]*/y;
 const DOLLAR = /\$(?:[a-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/iy;
 const QUOTE = /(e|b|x|n|u&)?'|(?:u&)?"/iy;
-/** `'a'` and `'b'` on different lines are one text, and an `E` before the first covers both. */
-const CONTINUED = /[ \t\f\v]*(?:--[^\r\n]*)?[\r\n](?:[ \t\n\r\f\v]|--[^\r\n]*[\r\n])*'/y;
 /** What a backslash and a letter mean in `E'...'`. The new line is a `\r`, which ends a comment as well and counts as no line of the file. */
 const ESCAPES: Readonly<Record<string, string>> = { n: "\r", r: "\r", t: "\t", b: "\b", f: "\f" };
 
@@ -128,14 +128,30 @@ function quotedEnd(sql: string, from: number, mark: string, escapes: boolean): {
       start = at + 1;
     } else if (char === mark) {
       text += sql.slice(start, at);
-      CONTINUED.lastIndex = at + 1;
-      if (mark !== "'" || !CONTINUED.test(sql)) return { text, end: at + 1 };
-      at = CONTINUED.lastIndex - 1;
+      const next = mark === "'" ? continued(sql, at + 1) : undefined;
+      if (next === undefined) return { text, end: at + 1 };
+      at = next;
       start = at + 1;
     }
   }
   return undefined;
 }
+
+/** `'a'` and `'b'` on different lines are one text, and an `E` before the first covers both. Where the second begins. */
+function continued(sql: string, from: number): number | undefined {
+  let newLine = false;
+  for (let at = from; at < sql.length; at += 1) {
+    const char = sql.charAt(at);
+    if (char === "'") return newLine ? at : undefined;
+    if (isNewLine(char)) newLine = true;
+    else if (sql.startsWith("--", at)) {
+      while (at + 1 < sql.length && !isNewLine(sql.charAt(at + 1))) at += 1;
+    } else if (!" \t\f\v".includes(char)) return undefined;
+  }
+  return undefined;
+}
+
+const isNewLine = (char: string) => char === "\n" || char === "\r";
 
 /** Cuts at each `;` that ends a statement: not in brackets, and not in a function's `begin atomic ... end`. */
 export function* statements(tokens: Iterable<Token>): Generator<Token[], void> {

@@ -217,6 +217,21 @@ test("what it cannot see: SQL made at run time, and what a type of the app forbi
   expect(lint("0002_a.sql", "alter table t add column c a_domain_that_is_not_null;")).toEqual([]);
 });
 
+test("what follows a blank, a comment, a word or a text is read, however long that is", () => {
+  const long = 3_000_000;
+  const extension = [{ rule: "extension" }];
+  // The `E` covers the second text too, so the quote behind its backslash does not end it.
+  for (const between of ["\n", "\r", " ", "\t", "\f", "\v", "--\n", " -- x\r\n"]) {
+    const sql = `select E'a'\n${between.repeat(1_500_000)}'\\''; create extension x; select 1 --'`;
+    expect(lint("a.sql", sql), JSON.stringify(between)).toMatchObject(extension);
+  }
+  const many = (text: string) => text.repeat(long / text.length);
+  const before = [many(" "), many("\n"), `--${many("x")}\n`, `/*${many("/**/")}*/`, `select ${many("a")};`, `select ${many("é")};`, `select ${many("1")};`];
+  before.push(`select '${many("''")}';`, `select "${many("a")}";`, `select $${many("a")}$ ' $${many("a")}$;`);
+  for (const sql of before) expect(lint("a.sql", `${sql}create extension x;`), sql.slice(0, 12)).toMatchObject(extension);
+  expect(contractReason(`--${many(" ")}contract: why`)).toBe("why");
+});
+
 describe("a limit for what a file costs to read", () => {
   test("DO in the text of DO", () => {
     expect(lint("a.sql", nested(4, "drop table t;"))).toMatchObject([{ rule: "drop", line: 5 }]);

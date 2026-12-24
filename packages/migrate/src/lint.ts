@@ -12,7 +12,7 @@
  * reviews it.
  */
 import type { Finding } from "./index.ts";
-import { isLabel, isWord, scan, statements, type Token } from "./sql.ts";
+import { isLabel, isWord, scan, type Scan, statements, type Token } from "./sql.ts";
 
 const REFUSED = {
   "security-definer": "Leave it out, so the function runs with the caller's rights.",
@@ -24,7 +24,22 @@ const REFUSED = {
   "outside-schema": "The role that runs the files owns only this app's schema. Ask whoever runs the database.",
   psql: "Write plain SQL: no psql reads these files.",
   unreadable: "Close it.",
+  "too-deep": "A block can hold others without a DO of their own: `begin ... end;`.",
+  "too-long": "If it ran nowhere yet, split it into several files: all that are missing still run in one transaction.",
 } as const;
+
+/**
+ * How many `DO` may stand in the text of each other. One is what a file needs:
+ * a block in a block takes no `DO`. The lint reads the text again for each, so
+ * this bounds how often it does.
+ */
+const MAX_DEPTH = 4;
+/**
+ * Words, texts and signs in a file, those in its `DO` blocks too. As much as
+ * 120,000 rows of three values, or some 5 MB of SQL that somebody wrote. The
+ * lint keeps a statement as a whole, so this bounds its memory.
+ */
+const MAX_TOKENS = 1_000_000;
 
 const CONTRACT = {
   drop: "First release code that no longer uses it, and drop it in a later release.",
@@ -34,43 +49,90 @@ const CONTRACT = {
 } as const;
 
 /**
- * The only rules that count when the app starts, all from its first version.
- * A file that ran cannot be corrected, so a younger rule must not refuse it on
- * the next empty database. Postgres and `run.ts` refuse most of the rest.
+ * The only rules that count when the app starts. A file that ran cannot be
+ * corrected, so a younger rule must not refuse it on the next empty database.
+ * Postgres and `run.ts` refuse most of the rest. `LIMITS` are younger and count
+ * all the same: behind them the others were not checked.
  */
-export const AT_START: readonly string[] = ["psql", "extension", "security-definer"] satisfies (keyof typeof REFUSED)[];
+export const AT_START: readonly string[] = ["psql", "extension", "security-definer", "too-deep", "too-long"] satisfies (keyof typeof REFUSED)[];
 
-type Report = (rule: keyof typeof REFUSED | keyof typeof CONTRACT, at: Token | undefined, what: string) => void;
+/** They count wherever a file is to run, whatever rules the caller chose. */
+export const LIMITS: readonly string[] = ["too-deep", "too-long"] satisfies Limit["rule"][];
 
-const contracts = (comments: readonly { readonly text: string }[]) =>
-  comments.flatMap(({ text }) => /^\s*contract:(.*)$/i.exec(text)?.[1]?.trim() ?? []);
+type Report = (rule: keyof typeof REFUSED | keyof typeof CONTRACT, at: { readonly line: number } | undefined, what: string) => void;
+
+/** One file while it is read. */
+interface Reading {
+  /** The tables that this file itself creates: no code uses them yet. */
+  readonly fresh: Set<string>;
+  readonly report: Report;
+  /** How many so far. */
+  tokens: number;
+}
+
+/** Nothing behind `at` is read. */
+class Limit extends Error {
+  constructor(
+    readonly rule: "too-deep" | "too-long",
+    readonly at: Token,
+    what: string,
+  ) {
+    super(`${what}, and nothing from here on was checked`);
+  }
+}
+
+/** What must be known of a whole file before its statements. It keeps nothing else, for no limit counts here. */
+function around(text: string): { reason: string | undefined; marked: boolean; open: Scan["open"] } {
+  let reason: string | undefined;
+  let marked = false;
+  const scanned = scan(text, 1, (comment) => {
+    const said = /^\s*contract:(.*)$/i.exec(comment)?.[1]?.trim();
+    marked ||= said !== undefined;
+    reason ||= said;
+  });
+  for (const token of scanned.tokens) void token;
+  return { reason: reason || undefined, marked, open: scanned.open };
+}
 
 /** The reason in `-- contract: <reason>`: the version before this file cannot run on what it leaves. */
-export const contractReason = (text: string): string | undefined => contracts(scan(text).comments).find((reason) => reason !== "");
+export const contractReason = (text: string): string | undefined => around(text).reason;
 
 /** The findings of one file, in the order of its lines. */
 export function lint(file: string, text: string): Finding[] {
-  const { tokens, comments, open } = scan(text);
-  const reasons = contracts(comments);
+  const { reason, marked, open } = around(text);
+  const mark = marked ? "The `-- contract:` here lacks its reason." : "If that is done: `-- contract: <reason>` in this file.";
   const found: Finding[] = [];
   const report: Report = (rule, at, what) => {
     const line = at?.line ?? 1;
     if (rule in REFUSED) {
       found.push({ file, line, rule, what, instead: REFUSED[rule as keyof typeof REFUSED], contract: false });
-    } else if (!reasons.some((reason) => reason !== "")) {
-      const mark = reasons.length > 0 ? "The `-- contract:` here lacks its reason." : "If that is done: `-- contract: <reason>` in this file.";
+    } else if (reason === undefined) {
       found.push({ file, line, rule, what, instead: `${CONTRACT[rule as keyof typeof CONTRACT]} ${mark}`, contract: true });
     }
   };
-  if (open) report("unreadable", { kind: "other", text: "", line: open.line }, `a ${open.what} that never ends`);
-  // No code uses a table yet that this file itself creates.
-  const fresh = new Set<string>();
-  for (const statement of statements(tokens)) check(statement, fresh, report, false);
+  if (open) report("unreadable", open, `a ${open.what} that never ends`);
+  const reading: Reading = { fresh: new Set(), report, tokens: 0 };
+  try {
+    for (const statement of statements(counted(scan(text).tokens, reading))) check(statement, reading, 0);
+  } catch (error) {
+    if (!(error instanceof Limit)) throw error;
+    report(error.rule, error.at, error.message);
+  }
   return found.toSorted((a, b) => a.line - b.line);
 }
 
-/** `block`: the statement is in the body of a `DO`, where `begin` and `end` are no transaction. */
-function check(tokens: readonly Token[], fresh: Set<string>, report: Report, block: boolean): void {
+function* counted(tokens: Iterable<Token>, reading: Reading): Generator<Token, void> {
+  for (const token of tokens) {
+    reading.tokens += 1;
+    if (reading.tokens > MAX_TOKENS) throw new Limit("too-long", token, `more than ${MAX_TOKENS} words and signs`);
+    yield token;
+  }
+}
+
+/** `depth`: in how many `DO` the statement stands. In the body of one `begin` and `end` are no transaction. */
+function check(tokens: readonly Token[], reading: Reading, depth: number): void {
+  const { fresh, report } = reading;
+  const block = depth > 0;
   const [first, second] = tokens;
   const psql = block ? undefined : tokens.find(({ kind, text }) => kind === "other" && text === "\\");
   if (psql) report("psql", psql, "a psql command");
@@ -79,7 +141,7 @@ function check(tokens: readonly Token[], fresh: Set<string>, report: Report, blo
   if (isTransaction(tokens, block)) return report("transaction-control", first, words(tokens, 2));
   const path = pathChange(tokens);
   if (path) report("role-or-path", first, path);
-  if (isWord(first, "do")) return doBlock(tokens, fresh, report);
+  if (isWord(first, "do")) return doBlock(tokens, reading, depth + 1);
   // `drop := 1` in a block.
   if (block && second?.kind === "other") return;
   if (isWord(first, "vacuum")) return report("vacuum", first, "VACUUM");
@@ -137,13 +199,14 @@ function pathChange(tokens: readonly Token[]): string | undefined {
 }
 
 /** The statements that stand in a `DO` block as they are. */
-function doBlock(tokens: readonly Token[], fresh: Set<string>, report: Report): void {
+function doBlock(tokens: readonly Token[], reading: Reading, depth: number): void {
   // The language may be a text, too: DO LANGUAGE 'plpgsql' '...'.
   const body = tokens.find((token, index) => token.kind === "string" && !isWord(tokens[index - 1], "language"));
   if (body === undefined) return;
+  if (depth > MAX_DEPTH) throw new Limit("too-deep", body, `DO blocks more than ${MAX_DEPTH} deep in each other`);
   // Up to `begin` there are only variables, with any name.
   let declaring = false;
-  for (const statement of statements(scan(body.text, body.line).tokens)) {
+  for (const statement of statements(counted(scan(body.text, body.line).tokens, reading))) {
     let from = 0;
     // Inside of `case ... end` as a value, `then` and `else` begin no statement.
     let cases = 0;
@@ -156,11 +219,11 @@ function doBlock(tokens: readonly Token[], fresh: Set<string>, report: Report): 
       if (isWord(token, "case") && index > from) cases += 1;
       if (isWord(token, "end") && cases > 0) cases -= 1;
       if (cases > 0 || !isWord(token, "begin", "then", "else", "loop", "declare")) continue;
-      if (!declaring) check(statement.slice(from, index), fresh, report, true);
+      if (!declaring) check(statement.slice(from, index), reading, depth);
       declaring = isWord(token, "declare");
       from = index + 1;
     }
-    if (!declaring) check(statement.slice(from), fresh, report, true);
+    if (!declaring) check(statement.slice(from), reading, depth);
   }
 }
 

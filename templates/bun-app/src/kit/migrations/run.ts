@@ -13,7 +13,7 @@ import {
   type MigrationRun,
   type MigrationSession,
 } from "./index.ts";
-import { AT_START, lint } from "./lint.ts";
+import { AT_START, LIMITS, lint } from "./lint.ts";
 
 /**
  * What ran for `app` so far, or nothing where the table is not there yet.
@@ -60,7 +60,7 @@ export async function runMigrations(client: MigrationClient, { files, problems }
   // The usual start: nothing to do, and the role may only read here.
   const { pending, unknown } = planMigrations(files, await appliedMigrations(client, app));
   if (pending.length === 0) return { app, ran: [], unknown };
-  refuse("refused", pending.flatMap(({ name, text }) => lint(name, text)).filter(({ rule }) => rules.includes(rule)));
+  refuse("refused", pending.flatMap(({ name, text }) => lint(name, text)).filter(({ rule }) => rules.includes(rule) || LIMITS.includes(rule)));
   try {
     return await client.transaction((tx) => transaction(tx, files, options));
   } catch (error) {

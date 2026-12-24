@@ -22,6 +22,17 @@ The rules, and what they cannot see, are in [`src/lint.ts`](src/lint.ts). What
 breaks the version before needs `-- contract: <reason>` in the file
 (`contractReason` reads it).
 
+Two limits bound the time and memory of a check, whatever a file holds: at most
+4 `DO` in the text of each other (`too-deep`), and 1,000,000 words and signs in a
+file (`too-long`). A file beyond them is not run, whatever `rules` a caller
+chose, since the rest of it was not checked.
+
+No option turns them off, also not for a file that ran somewhere before there
+were limits: no real file is known to come near them. Where it ran, a run does
+not read it again. An empty database refuses it: fill it from a dump of one where
+it ran, with `app_migrations`. `lf-migrate check` stays red for such a file, and
+changing it is no way out, since a run refuses a file that changed.
+
 ## Run
 
 ```ts

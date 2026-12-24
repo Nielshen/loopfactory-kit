@@ -137,7 +137,8 @@ export interface MigrationOptions {
   /**
    * The rules of `lint` that keep a pending file from running. Default
    * `AT_START`: a file that ran somewhere cannot be corrected, so a younger
-   * rule must not refuse it on the next empty database.
+   * rule must not refuse it on the next empty database. The two limits
+   * `too-deep` and `too-long` always count: nobody checked what is behind them.
    */
   readonly rules?: readonly string[];
   /**

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
-import { lint } from "./lint.ts";
+import { AT_START, contractReason, LIMITS, lint } from "./lint.ts";
 import { scan, statements } from "./sql.ts";
 
 /** What the files before have made. */
@@ -98,6 +98,8 @@ const CONTRACT: [rule: string, line: number, sql: string][] = [
   ["drop", 2, "do $$ begin alter table t add column declare int,\n  drop column a; end $$;"],
   ["drop", 2, "do $$ begin alter table t add column begin int, add column loop int,\n  drop column a; end $$;"],
   ["drop", 3, "do $$ <<outside>> declare n int; begin <<inside>> declare m int; begin\n  for i in 1..1 loop\n  drop table u; end loop; end; end $$;"],
+  ["drop", 1, "create view w as select x.begin atomic from (select 1 as begin) x; drop table u;"],
+  ["drop", 2, "select \"text\"\n'a'; drop table u;"],
   ["rename", 1, "alter table t rename to t2;"],
   ["rename", 1, "alter table t * rename column a to c;"],
   ["rename", 1, "alter table if exists t rename a to c;"],
@@ -139,6 +141,8 @@ const ALLOWED: [what: string, sql: string][] = [
   ["the right to run as the caller only", "create view w with (security_invoker = true) as select id from t;"],
   ["a rule with several statements", "create rule r as on delete to u do also (delete from t where false; select 1);"],
   ["a block", "do $$ declare n int; begin select count(*) into n from t; if n > 0 then raise exception 'drop table t;'; end if; end $$;"],
+  ["statements without anything", ";; select 1;;; select 2;"],
+  ["blocks in the text of blocks", nested(4, "null;")],
   ["a block with a loop", "do $$ begin for i in 1..10 loop insert into t (id) values (i); end loop; exception when others then raise; end $$;"],
   ["other settings", "set local lock_timeout = '2s'; select set_config('app.role', 'role', true); set constraints all deferred;"],
   ["a plain index", "create index on t (a); create unique index if not exists t_a on t (a);"],
@@ -157,6 +161,13 @@ const ALLOWED: [what: string, sql: string][] = [
   ["a table of this file", "create table x (id int, y text); alter table x add z int not null, alter y type varchar(3), drop id; alter table x rename y to w; create temp table h (id int); drop table h, x;"],
   ["rights", "revoke all on t from public; comment on table t is 'drop table t';"],
 ];
+
+/** `inner` in the text of `depth` blocks, each in that of the next. */
+function nested(depth: number, inner: string): string {
+  let sql = inner;
+  for (let at = 0; at < depth; at += 1) sql = `do $a${at}$ begin\n${sql} end $a${at}$;`;
+  return sql;
+}
 
 let db: PGlite;
 beforeAll(async () => {
@@ -186,6 +197,7 @@ describe("needs a reason", () => {
   });
   test("a reason is more than the word, and stands in a comment", () => {
     expect(lint("a.sql", "-- contract:\ndrop table t;")[0]?.instead).toContain("lacks its reason");
+    expect(lint("a.sql", "-- contract:\ndrop table t;\n-- contract: why")).toEqual([]);
     expect(lint("a.sql", "select '-- contract: no'; drop table t;")).toHaveLength(1);
   });
 });
@@ -207,11 +219,55 @@ test("what it cannot see: SQL made at run time, and what a type of the app forbi
   expect(lint("0002_a.sql", "alter table t add column c a_domain_that_is_not_null;")).toEqual([]);
 });
 
+test("what follows a blank, a comment, a word or a text is read, however long that is", () => {
+  const long = 3_000_000;
+  const extension = [{ rule: "extension" }];
+  // The `E` covers the second text too, so the quote behind its backslash does not end it.
+  for (const between of ["\n", "\r", " ", "\t", "\f", "\v", "--\n", " -- x\r\n"]) {
+    const sql = `select E'a'\n${between.repeat(1_500_000)}'\\''; create extension x; select 1 --'`;
+    expect(lint("a.sql", sql), JSON.stringify(between)).toMatchObject(extension);
+  }
+  const many = (text: string) => text.repeat(long / text.length);
+  const before = [many(" "), many("\n"), `--${many("x")}\n`, `/*${many("/**/")}*/`, `select ${many("a")};`, `select ${many("é")};`, `select ${many("1")};`];
+  before.push(`select '${many("''")}';`, `select "${many("a")}";`, `select $${many("a")}$ ' $${many("a")}$;`);
+  for (const sql of before) expect(lint("a.sql", `${sql}create extension x;`), sql.slice(0, 12)).toMatchObject(extension);
+  expect(contractReason(`--${many(" ")}contract: why`)).toBe("why");
+});
+
+describe("a limit for what a file costs to read", () => {
+  test("DO in the text of DO", () => {
+    expect(lint("a.sql", nested(4, "drop table t;"))).toMatchObject([{ rule: "drop", line: 5 }]);
+    // Nobody read what is in there, so a reason does not help, and the app does not start with it.
+    const deep = lint("a.sql", `drop table u;\n${nested(5, "drop table t;")}\n-- contract: why`);
+    expect(deep).toMatchObject([{ rule: "too-deep", line: 6, contract: false }]);
+    expect(lint("a.sql", `drop table u;\n${nested(5, "drop table t;")}`)).toMatchObject([{ rule: "drop", line: 1 }, { rule: "too-deep" }]);
+    expect(deep[0]?.what).toBe("DO blocks more than 4 deep in each other, and nothing from here on was checked");
+    // Beside each other they may be many.
+    expect(lint("a.sql", nested(1, "null;").repeat(1_000))).toEqual([]);
+  });
+  test("words and signs, those in blocks too", () => {
+    const half = "(".repeat(500_000);
+    expect(lint("a.sql", `${half}\n${half}`)).toEqual([]);
+    expect(lint("a.sql", `${half}\n${half}(`)).toHaveLength(1);
+    expect(lint("a.sql", `drop table t;\n${half}\n${half}`)).toMatchObject([{ rule: "drop" }, { rule: "too-long", line: 3, contract: false }]);
+    expect(lint("a.sql", `do $$ begin\n${half} end $$;\ndo $$ begin\n${half} end $$;`)).toMatchObject([{ rule: "too-long", line: 4 }]);
+    // What was read half says nothing.
+    expect(lint("a.sql", `${";".repeat(999_990)} alter table t add column c int not null default 0;`).map(({ rule }) => rule)).toEqual(["too-long"]);
+  });
+  test("both count when the app starts", () => {
+    expect(AT_START).toEqual(expect.arrayContaining([...LIMITS]));
+    expect(LIMITS).toEqual(["too-deep", "too-long"]);
+  });
+});
+
 test("a long file is read in a moment", () => {
   const before = performance.now();
   lint("0002_a.sql", `select ${"'b' ---------------------------------------- x\n, ".repeat(2_000)} 1;`);
   lint("0002_a.sql", `select 'b'${" --".repeat(20_000)}`);
   lint("0002_a.sql", `insert into t values ${"(1, 'x', $$y$$), ".repeat(60_000)} (1);`);
+  lint("0002_a.sql", nested(30_000, "null;"));
+  lint("0002_a.sql", "-- contract:\nalter table t drop a;\n".repeat(30_000));
+  contractReason(nested(30_000, "null;"));
   expect(performance.now() - before).toBeLessThan(2_000);
 });
 
@@ -224,6 +280,6 @@ test("statements end where Postgres ends them", async () => {
       await tx.rollback();
       return all.length;
     });
-    expect([sql, statements(scan(sql).tokens).length]).toEqual([sql, answers]);
+    expect([sql, [...statements(scan(sql).tokens)].length]).toEqual([sql, answers]);
   }
 });

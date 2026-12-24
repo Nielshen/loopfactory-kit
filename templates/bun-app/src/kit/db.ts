@@ -244,9 +244,17 @@ function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<un
   }) as Sql;
 }
 
-/** The server said no to the password: SQLSTATE class 28, and nothing else. */
+/**
+ * How PgBouncer refuses a password: with the SQLSTATE of all its own errors,
+ * so only the text tells. From `src/client.c` and `src/proto.c` of 1.26.2.
+ */
+const PGBOUNCER_REFUSAL = { state: "08P01", texts: ["password authentication failed", "SASL authentication failed"] };
+
+/** The server said no to the password: Postgres's SQLSTATE class 28, or the pooler. */
 function refusedLogin(error: unknown): boolean {
-  return sqlState(error)?.startsWith("28") === true;
+  const state = sqlState(error);
+  if (state === PGBOUNCER_REFUSAL.state) return PGBOUNCER_REFUSAL.texts.includes((error as Error).message);
+  return state?.startsWith("28") === true;
 }
 
 /** Connection lost, resources gone, shutting down, over a time limit, or the sign-in refused while a password changes. */

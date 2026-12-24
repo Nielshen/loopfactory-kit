@@ -37,7 +37,8 @@ bun run start      # the production server
   back. A renewed password in `DATABASE_URL` needs a restart that nothing
   triggers; one in `DATABASE_PASSWORD_FILE` does not.
 - **A password that changes while the app runs:** give the URL without one and
-  the path of a file, such as a mounted Secret:
+  the path of a file, such as a mounted Secret (as a directory: Kubernetes does
+  not renew one mounted with `subPath`):
 
   ```sh
   DATABASE_URL=postgres://shop@pooler.example:5432/shop?sslmode=verify-full
@@ -49,11 +50,12 @@ bun run start      # the production server
   the new one as line 1. Each new connection reads the file and signs in with
   `current`; if the server refuses it, the query signs in once more with `next`,
   which then stays in use until it is refused too or the file changes. Any other
-  error does not try `next`. Open connections go on with the password they
-  signed in with. An empty line 1, a third line, a line break other than LF or
-  CRLF, spaces around a password or more than 8 KiB are refused. A file that is
-  missing or refused counts as the database being away: 503, and the reason,
-  without the content, in the log.
+  error does not try `next`. PgBouncer's refusal is known by its text, as version
+  1.26 words it. Open connections go on with the password they signed in with. An
+  empty line 1, a third line, a line break other than LF or CRLF, spaces around a
+  password or more than 8 KiB are refused. A file that is missing or refused
+  counts as the database being away: 503, and the reason, without the content, in
+  the log.
 - **Time limit:** a query, or a whole transaction, has 10 s, the wait for a
   connection included; then it is undone and answers 503. This needs **Postgres
   17 or later**. An older one limits each statement and each pause between two,

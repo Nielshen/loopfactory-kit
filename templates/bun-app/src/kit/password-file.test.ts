@@ -141,6 +141,27 @@ describe("signing in", () => {
     expect(postgres.refused).toBe(1);
   });
 
+  test("the pooler's refusal, byte for byte as PgBouncer 1.26.2 sends it, counts too, and none of its other errors", async () => {
+    await Bun.write(file, "one\ntwo");
+    postgres.password = "two";
+    for (const [length, text, works] of [
+      ["\x33", "password authentication failed", true],
+      ["\x2f", "SASL authentication failed", true],
+      ["\x42", "no more connections allowed (max_client_conn)", false],
+      ["\x75", "server login has been failing, cached error: password authentication failed (server_login_retry)", false],
+    ] as const) {
+      postgres.refusal = Buffer.from(`E\0\0\0${length}SFATAL\0C08P01\0M${text}\0\0`, "latin1");
+      // What the length counts: all but the type.
+      expect(postgres.refusal.readInt32BE(1)).toBe(postgres.refusal.length - 1);
+      const app = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file });
+      const answer = await app.sql`select 1 as a`.catch((e: unknown) => e);
+      if (works) expect(answer).toEqual([{ a: 1 }]);
+      else expect(answer).toMatchObject({ name: "DatabaseUnavailable", message: expect.stringContaining(text) });
+      await app.close();
+    }
+    expect(postgres.refused).toBe(4);
+  });
+
   test("both valid: `current` is used and nothing is refused", async () => {
     await Bun.write(file, "one\ntwo");
     postgres.password = ["one", "two"];

@@ -29,8 +29,9 @@ chose, since the rest of it was not checked.
 
 No option turns them off, also not for a file that ran somewhere before there
 were limits: no real file is known to come near them. Where it ran, a run does
-not read it again. An empty database refuses it, and so does `lf-migrate check`;
-fill such a database from a dump of one where it ran, with `app_migrations`.
+not read it again. An empty database refuses it: fill it from a dump of one where
+it ran, with `app_migrations`. `lf-migrate check` stays red for such a file, and
+changing it is no way out, since a run refuses a file that changed.
 
 ## Run
 

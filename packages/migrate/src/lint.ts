@@ -25,7 +25,7 @@ const REFUSED = {
   psql: "Write plain SQL: no psql reads these files.",
   unreadable: "Close it.",
   "too-deep": "A block can hold others without a DO of their own: `begin ... end;`.",
-  "too-long": "Split it into several files. All that are missing still run in one transaction.",
+  "too-long": "If it ran nowhere yet, split it into several files: all that are missing still run in one transaction.",
 } as const;
 
 /**

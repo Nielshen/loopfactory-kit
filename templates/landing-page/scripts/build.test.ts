@@ -10,52 +10,44 @@ let root = "";
 beforeAll(async () => void (root = await mkdtemp(join(tmpdir(), "landing-page-"))));
 afterAll(() => rm(root, { recursive: true, force: true }));
 
+// Holds for any site made from this template: what a page may leave out or say itself is not asked for.
 describe("this site", () => {
-  let files: string[] = [];
   let origin = "";
+  /** The pages for search engines, by address. */
+  const pages = new Map<string, string>();
   const read = (path: string) => Bun.file(join(root, "dist", path)).text();
   beforeAll(async () => {
     origin = originOf(await Bun.file(join(APP, "app.toml")).text());
-    ({ files } = await buildSite(APP, join(root, "dist")));
-  });
-  const pages = () => files.filter((path) => path.endsWith(".html") && path !== "404.html");
-  const address = (page: string) => `${origin}/${page.replace(/(^|\/)index\.html$/, "$1")}`;
-
-  test("every page has what a search engine and a preview read, without a script", async () => {
-    expect(pages().length).toBeGreaterThan(0);
-    for (const page of pages()) {
-      const html = await read(page);
-      expect([page, html.split(`<link rel="canonical" href="${address(page)}">`).length]).toEqual([page, 2]);
-      expect(html).toContain(`<meta property="og:url" content="${address(page)}">`);
-      for (const property of ["og:title", "og:description"]) expect(html).toMatch(new RegExp(`<meta property="${property}" content="[^"]+">`));
-      expect(html).toMatch(/<h1>[^<]+<\/h1>/);
+    const { files } = await buildSite(APP, join(root, "dist"));
+    for (const path of files.filter((each) => each.endsWith(".html"))) {
+      const html = await read(path);
+      if (html.includes('rel="canonical"')) pages.set(`${origin}/${path.replace(/(^|\/)index\.html$/, "$1")}`, html);
     }
   });
 
-  test("a page and its translation name each other", async () => {
-    const alternates = async (page: string) => [...(await read(page)).matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map(([, lang, url]) => `${lang} ${url}`);
-    for (const page of pages()) {
-      const named = await alternates(page);
-      if (named.length > 0) expect(named.some((each) => each.endsWith(` ${address(page)}`))).toBe(true);
-      for (const each of named) {
-        const other = pages().find((one) => each.endsWith(` ${address(one)}`)) ?? "(missing)";
-        expect([other, await alternates(other)]).toEqual([other, named]);
+  test("every page has what a search engine and a preview read, without a script", () => {
+    expect(pages.size).toBeGreaterThan(0);
+    for (const [address, html] of pages) {
+      for (const tag of [/<link rel="canonical" href="https:\/\/[^"]+">/g, /<meta property="og:url" content="https:\/\/[^"]+">/g, /<meta property="og:title" content="[^"]+">/g, /<meta property="og:description" content="[^"]+">/g]) {
+        expect([address, html.match(tag)?.length]).toEqual([address, 1]);
       }
+      expect(html).toMatch(/<h1[ >]/);
     }
   });
 
-  test("robots.txt names the sitemap, and that names every page", async () => {
-    expect(await read("robots.txt")).toContain(`Sitemap: ${origin}/sitemap.xml`);
-    const listed = [...(await read("sitemap.xml")).matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url!);
-    expect(listed.toSorted()).toEqual(pages().map(address).toSorted());
+  test("a page and its translation name each other", () => {
+    const alternates = (html = "") => [...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map(([, lang, url]) => ({ lang, url: url! }));
+    for (const [address, html] of pages) {
+      const named = alternates(html);
+      if (named.length > 0) expect(named.map(({ url }) => url)).toContain(address);
+      for (const { url } of named) expect([url, alternates(pages.get(url)).map((each) => each.url)]).toEqual([url, expect.arrayContaining([address])]);
+    }
   });
 
   test("the compressed copies hold the same", async () => {
-    for (const page of pages()) {
-      const plain = await read(page);
-      expect(brotliDecompressSync(await Bun.file(join(root, "dist", `${page}.br`)).bytes()).toString()).toBe(plain);
-      expect(gunzipSync(await Bun.file(join(root, "dist", `${page}.gz`)).bytes()).toString()).toBe(plain);
-    }
+    const plain = await read("index.html");
+    expect(brotliDecompressSync(await Bun.file(join(root, "dist/index.html.br")).bytes()).toString()).toBe(plain);
+    expect(gunzipSync(await Bun.file(join(root, "dist/index.html.gz")).bytes()).toString()).toBe(plain);
   });
 });
 
@@ -70,21 +62,39 @@ describe("a site with one page", () => {
     await buildSite(dir);
     return Bun.file(join(dir, "dist/index.html")).text();
   }
+  const built = (path: string) => Bun.file(join(root, String(count - 1), "dist", path)).text();
+  const inHead = (html: string) => PAGE.replace("</head>", `${html}</head>`);
   const inBody = (html: string) => PAGE.replace("<h1>", `${html}<h1>`);
 
   test("gets the address of the first host, and its title and picture for a preview", async () => {
-    const html = await build(PAGE.replace("</head>", '<meta property="og:image" content="/ok.png"></head>'));
+    const html = await build(inHead('<meta property="og:image" content="/ok.png">'));
     expect(html).toContain('<link rel="canonical" href="https://www.example.com/">');
     expect(html).toContain('<meta property="og:title" content="A &quot;b&quot; &amp; c">');
     expect(html).toContain('<meta property="og:image" content="https://www.example.com/ok.png">');
     expect(html).toContain('content="summary_large_image"');
     expect(html).not.toContain("<script");
+    expect(await Array.fromAsync(new Bun.Glob("**/*.js").scan(join(root, String(count - 1), "dist")))).toEqual([]);
+    expect(await built("robots.txt")).toContain("Sitemap: https://www.example.com/sitemap.xml");
   });
 
-  test("keeps its script, and a robots.txt of its own", async () => {
-    const html = await build(inBody('<script type="module" src="./main.ts"></script>'), { "site/main.ts": "document.title = 'y';", "static/robots.txt": "User-agent: *" });
+  test("keeps the data for previews it has itself", async () => {
+    const html = await build(inHead('<meta property="og:title" content="own"><link rel="canonical" href="https://other.example.com/">'));
+    expect([html.match(/og:title/g), html.match(/rel="canonical"/g)].map((found) => found?.length)).toEqual([1, 1]);
+    expect(html).toContain('content="own"');
+  });
+
+  test("lists its pages in a valid sitemap, which a page may link", async () => {
+    const hidden = inHead('<meta name="robots" content="none">');
+    await build(inBody('<a href="/sitemap.xml">All</a><a href="/a%26b.html">b</a>'), { "site/a&b.html": PAGE, "site/x.html": hidden, "site/y.html": hidden.replace("none", "noindex") });
+    const listed = [...(await built("sitemap.xml")).matchAll(/<loc>(.*)<\/loc>/g)].map(([, url]) => url);
+    expect(listed).toEqual(["https://www.example.com/a%26b.html", "https://www.example.com/"]);
+    expect(await built("x.html")).not.toContain("canonical");
+  });
+
+  test("keeps its script, and a robots.txt and a sitemap of its own", async () => {
+    const html = await build(inBody('<script type="module" src="./main.ts"></script>'), { "site/main.ts": "document.title = 'y';", "static/robots.txt": "User-agent: *", "static/sitemap.xml": "<own/>" });
     expect(html).toMatch(/<script[^>]* src="\/assets\/index-[a-z0-9]{8}\.js"/);
-    expect(await Bun.file(join(root, String(count - 1), "dist/robots.txt")).text()).toBe("User-agent: *");
+    expect([await built("robots.txt"), await built("sitemap.xml")]).toEqual(["User-agent: *", "<own/>"]);
   });
 
   test.each([
@@ -93,8 +103,15 @@ describe("a site with one page", () => {
     ["no language", PAGE.replace(' lang="en"', ""), "has no lang"],
     ["an image without alt", inBody('<img src="/ok.png">'), "/ok.png has no alt text"],
     ["a link that leads nowhere", inBody('<a href="/imprint/">Imprint</a>'), "/imprint/ leads to no file"],
-    ["a picture for previews that is not there", PAGE.replace("</head>", '<meta property="og:image" content="/no.png"></head>'), "/no.png leads to no file"],
-    ["an image of another host", inBody('<img alt="" src="https://cdn.example.net/a.png">'), "comes from another host"],
+    ["a picture for previews that is not there", inHead('<meta property="og:image" content="/no.png">'), "/no.png leads to no file"],
+    ["an image of another host", inBody('<img alt="" src="https://cdn.example.net/a.png">'), "is on another host"],
+    ["a set of images of another host", inBody('<img alt="" src="/ok.png" srcset="/ok.png 1x, https://cdn.example.net/a.png 2x">'), "a.png is on another host"],
+    ["a poster of another host", inBody('<video poster="//cdn.example.net/a.png"></video>'), "is on another host"],
+    ["a form that leads to another host", inBody('<form action="https://forms.example.net/x"></form>'), "is on another host"],
+    ["a host to connect to early", inHead('<link rel="preconnect" href="https://fonts.example.net">'), "is on another host"],
+    ["a script in the HTML", inBody('<script type="text/plain">x</script>'), "a script in the HTML"],
+    ["a script in an attribute", inBody('<button type="button" onclick="x()">x</button>'), "is a script in the HTML"],
+    ["a broken address", inBody('<a href="/%zz">x</a>'), "site/index.html: /%zz is no address"],
     ["a style in the HTML", inBody('<p style="color:red">x</p>'), "a style in the HTML"],
   ])("is refused with %s", async (_, page, reason) => {
     await expect(build(page)).rejects.toThrow(reason);
@@ -106,6 +123,22 @@ describe("a site with one page", () => {
     await expect(build(page, {}, "www.example.org")).rejects.toThrow("site/index.html: [[full name]] is not filled in");
   });
 
+  test("with a placeholder in static/ too", async () => {
+    await expect(build(PAGE, { "static/legal.html": "[[name]]" }, "www.example.org")).rejects.toThrow("static/legal.html: [[name]] is not filled in");
+  });
+
+  test.each(['@import url("https://fonts.example.net/a.css");', "body{background:url(//cdn.example.net/a.png)}"])("is refused with styles from another host: %s", async (css) => {
+    await expect(build(inHead('<link rel="stylesheet" href="./a.css">'), { "site/a.css": css })).rejects.toThrow("is on another host");
+  });
+
+  test("is refused with a page the server could never send", async () => {
+    await expect(build(PAGE, { "site/api/index.html": PAGE })).rejects.toThrow("/api/index.html can never be served");
+  });
+
+  test("is refused with a file in static/ that has a page's name", async () => {
+    await expect(build(PAGE, { "static/index.html": PAGE })).rejects.toThrow("static/index.html: a page has that name");
+  });
+
   test("puts nothing of static/ where browsers keep files for a year", async () => {
     await expect(build(PAGE, { "static/assets/a.css": "a{}" })).rejects.toThrow("static/assets/a.css: assets/ is for the build's own files");
   });
@@ -113,7 +146,7 @@ describe("a site with one page", () => {
 
 test("a copy of the folder builds alone", async () => {
   const copy = join(root, "copy");
-  for (const part of ["app.toml", "package.json", "scripts", "site", "static"]) await cp(join(APP, part), join(copy, part), { recursive: true });
+  for (const part of ["app.toml", "package.json", "scripts", "site", "src", "static"]) await cp(join(APP, part), join(copy, part), { recursive: true });
   const child = Bun.spawn([process.execPath, "run", "build"], { cwd: copy, stdout: "ignore", stderr: "inherit" });
   expect(await child.exited).toBe(0);
 });

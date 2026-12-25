@@ -6,10 +6,17 @@
 import { readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { loadPages } from "../src/server.ts";
+
+/** Other hosts the pages may load from, such as `https://cdn.example.com`. Each needs its line in `csp` too (src/server.ts). */
+const OTHER_HOSTS: readonly string[] = [];
 
 const TEXT = /\.(?:html|css|js|svg|txt|xml|json|webmanifest)$/;
 /** What a person still has to fill in: `[[name and address]]`. */
 const PLACEHOLDER = /\[\[[^\]]+\]\]/g;
+/** Links that only name an address. A browser contacts the host of any other, already for `preconnect`. */
+const ONLY_NAMES = ["canonical", "alternate", "author", "license", "me", "next", "prev", "help"];
+const FOREIGN_IN_CSS = /(?:url\(\s*|@import\s*)["']?((?:https?:)?\/\/[^"')\s;]+)/gi;
 
 /** `https://` and the first host of `[network] public` in `app.toml`. */
 export function originOf(appToml: string): string {
@@ -30,22 +37,31 @@ export async function buildSite(root: string, outDir = join(root, "dist")): Prom
   for (const path of await filesIn(join(root, "static"))) {
     // Below assets/ browsers keep a file for a year, so its name must change with its content.
     if (files.has(path) || path.startsWith("assets/")) problems.push(`static/${path}: ${path.startsWith("assets/") ? "assets/ is for the build's own files" : "a page has that name"}`);
-    files.set(path, Bun.file(join(root, "static", path)));
+    const file = Bun.file(join(root, "static", path));
+    files.set(path, file);
+    if (TEXT.test(path)) for (const [placeholder] of (await file.text()).matchAll(PLACEHOLDER)) placeholders.push(`static/${path}: ${placeholder}`);
   }
+  for (const [path, file] of files) {
+    if (!path.endsWith(".css")) continue;
+    for (const [, url] of (await file.text()).matchAll(FOREIGN_IN_CSS)) if (isForeign(URL.parse(url!, origin), origin)) problems.push(`${path}: ${foreign(url!)}`);
+  }
+  // Written below, unless static/ has them; a page may link them.
+  const hasSitemap = files.has("sitemap.xml");
+  if (!files.has("robots.txt")) files.set("robots.txt", new Blob([`User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`]));
+  if (!hasSitemap) files.set("sitemap.xml", new Blob());
   for (const page of pages) {
     const { html, problems: found, isListed } = finish(page, await files.get(page)!.text(), origin, files);
     files.set(page, new Blob([html]));
     problems.push(...found.map((problem) => `site/${page}: ${problem}`));
-    if (isListed) listed.push(`${origin}/${addressOf(page)}`);
+    if (isListed) listed.push(addressOf(page, origin));
     for (const [placeholder] of html.matchAll(PLACEHOLDER)) placeholders.push(`site/${page}: ${placeholder}`);
   }
   // An imprint without a name must not go public; the template's own host never does.
   if (!origin.endsWith(".example.com")) problems.push(...placeholders.map((each) => `${each} is not filled in`));
   if (problems.length > 0) throw new Error(problems.join("\n"));
 
-  if (!files.has("robots.txt")) files.set("robots.txt", new Blob([`User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`]));
-  const urls = listed.map((url) => `  <url><loc>${url}</loc></url>\n`).join("");
-  files.set("sitemap.xml", new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}</urlset>\n`]));
+  const urls = listed.map((url) => `  <url><loc>${escaped(url)}</loc></url>\n`).join("");
+  if (!hasSitemap) files.set("sitemap.xml", new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}</urlset>\n`]));
 
   // The empty scripts Bun adds to pages without any; no page names them any more.
   for (const [path, file] of files) if (path.startsWith("assets/") && file.size === 0) files.delete(path);
@@ -60,6 +76,7 @@ export async function buildSite(root: string, outDir = join(root, "dist")): Prom
     if (br.length < bytes.length) await Bun.write(join(outDir, `${path}.br`), br);
     if (gz.length < bytes.length) await Bun.write(join(outDir, `${path}.gz`), gz);
   }
+  await loadPages(outDir);
   return { files: [...files.keys()].sort(), placeholders };
 }
 
@@ -80,23 +97,32 @@ async function bundle(dir: string, pages: string[]): Promise<Map<string, Blob>> 
   return new Map(built.outputs.map((file) => [posix.normalize(file.path), file]));
 }
 
-/** `imprint/index.html` is asked for as `imprint/`. */
-const addressOf = (page: string) => page.replace(/(^|\/)index\.html$/, "$1");
+/** `imprint/index.html` is asked for as `/imprint/`. */
+const addressOf = (page: string, origin: string) => `${origin}/${page.replace(/(^|\/)index\.html$/, "$1").split("/").map(encodeURIComponent).join("/")}`;
+const escaped = (text: string) => text.replaceAll("&", "&amp;");
+const isForeign = (url: URL | null, origin: string) => url !== null && url.protocol !== "data:" && url.origin !== origin && !OTHER_HOSTS.includes(url.origin);
+const foreign = (url: string) => `${url} is on another host, which would learn of every visitor; keep a copy in site/ or static/`;
 
 /** Adds the canonical address and the preview's data, and names what a browser or a search engine would stumble over. */
 function finish(page: string, source: string, origin: string, files: Map<string, Blob>): { html: string; problems: string[]; isListed: boolean } {
-  const url = `${origin}/${addressOf(page)}`;
+  const url = addressOf(page, origin);
   const problems: string[] = [];
-  let [lang, title, description, isListed, hasImage] = ["", "", "", true, false];
+  /** What the page says itself, and the build then does not add. */
+  const own = new Set<string>();
+  let [lang, title, description, isListed] = ["", "", "", true];
 
-  /** The full address; notes one that leads to no file of ours. */
-  const absolute = (value: string): string => {
+  /** The full address; notes one that leads to no file of ours or, of what the browser loads, to another host. */
+  const absolute = (value: string, isLoaded: boolean): string => {
     const target = URL.parse(value, url);
-    if (target === null) return problems.push(`${value} is no address`), value;
-    if (target.origin === origin) {
-      const path = decodeURIComponent(target.pathname).slice(1);
-      if (!files.has(path === "" || path.endsWith("/") ? `${path}index.html` : path)) problems.push(`${value} leads to no file`);
+    let path: string | undefined;
+    try {
+      path = target === null ? undefined : decodeURIComponent(target.pathname).slice(1);
+    } catch {
+      // As one that is none at all.
     }
+    if (target === null || path === undefined) return problems.push(`${value} is no address`), value;
+    if (isLoaded && isForeign(target, origin)) problems.push(foreign(value));
+    if (target.origin === origin && !files.has(path === "" || path.endsWith("/") ? `${path}index.html` : path)) problems.push(`${value} leads to no file`);
     return target.href;
   };
 
@@ -104,13 +130,11 @@ function finish(page: string, source: string, origin: string, files: Map<string,
     .on("html", { element: (element) => void (lang = element.getAttribute("lang") ?? "") })
     .on("head > title", { text: (chunk) => void (title += chunk.text) })
     .on('meta[name="description"]', { element: (element) => void (description = element.getAttribute("content") ?? "") })
-    .on('meta[name="robots"]', { element: (element) => void (isListed &&= !/noindex/i.test(element.getAttribute("content") ?? "")) })
-    .on('meta[property="og:image"]', {
-      element(element) {
-        hasImage = true;
-        element.setAttribute("content", absolute(element.getAttribute("content") ?? ""));
-      },
-    })
+    .on('meta[name="robots"]', { element: (element) => void (isListed &&= !/\b(?:noindex|none)\b/i.test(element.getAttribute("content") ?? "")) })
+    .on('meta[property="og:image"]', { element: (element) => void element.setAttribute("content", absolute(element.getAttribute("content") ?? "", false)) })
+    .on("meta[property], meta[name]", { element: (element) => void own.add(element.getAttribute("property") ?? element.getAttribute("name") ?? "") })
+    .on('link[rel="canonical"]', { element: () => void own.add("canonical") })
+    .on("base", { element: () => void problems.push("<base> changes where every other address leads: remove it") })
     .on("img:not([alt])", { element: (element) => void problems.push(`${element.getAttribute("src") ?? "an image"} has no alt text (alt="" if it is decoration)`) })
     // The page's policy refuses all of these, and only the browser's console would say so.
     .on("style, [style]", { element: () => void problems.push("a style in the HTML: it belongs in a .css file") })
@@ -122,16 +146,25 @@ function finish(page: string, source: string, origin: string, files: Map<string,
         else if (src === null && element.getAttribute("type") !== "application/ld+json") problems.push("a script in the HTML: it belongs in a file");
       },
     })
-    .on("a[href], link[href], [src]", {
+    .on("*", {
       element(element) {
         if (element.removed) return;
-        const name = element.hasAttribute("src") ? "src" : "href";
-        const value = element.getAttribute(name) ?? "";
-        const href = absolute(value);
-        const isLoaded = name === "src" || /stylesheet|icon|preload|manifest/.test(element.getAttribute("rel") ?? "");
-        if (isLoaded && href.startsWith("http") && !href.startsWith(`${origin}/`)) problems.push(`${value} comes from another host; keep a copy in site/ or static/`);
+        const { tagName } = element;
+        const rels = (element.getAttribute("rel") ?? "").toLowerCase().split(/\s+/);
+        const isOnlyNamed = tagName === "a" || tagName === "area" || (tagName === "link" && rels.every((rel) => ONLY_NAMES.includes(rel)));
+        let alternate: string | undefined;
+        for (const [name, value] of element.attributes) {
+          if (name.startsWith("on")) problems.push(`${name}="..." is a script in the HTML: it belongs in a file`);
+          else if (name === "srcset" || name === "imagesrcset") for (const each of value.split(",")) absolute(each.trim().split(/\s/)[0]!, true);
+          else if (name === "href" && tagName !== "base") {
+            const href = absolute(value, !isOnlyNamed);
+            if (tagName === "link" && element.hasAttribute("hreflang")) alternate = href;
+          } else if (["src", "poster", "data", "xlink:href"].includes(name)) absolute(value, true);
+          // An endpoint of the app's own is no file, so only another host is noted.
+          else if ((name === "action" || name === "formaction") && isForeign(URL.parse(value, url), origin)) problems.push(foreign(value));
+        }
         // Search engines want the languages of a page as full addresses.
-        if (element.tagName === "link" && element.hasAttribute("hreflang")) element.setAttribute("href", href);
+        if (alternate !== undefined) element.setAttribute("href", alternate);
       },
     })
     .transform(source);
@@ -140,16 +173,17 @@ function finish(page: string, source: string, origin: string, files: Map<string,
   if (title.trim() === "") problems.push("the page has no <title>");
   if (isListed && description.trim() === "") problems.push('the page has no <meta name="description">');
 
-  // Both texts come as they stand in the HTML, so only a quote could end the attribute.
+  // Title and description come as they stand in the HTML, so only a quote could end the attribute.
   const meta = (property: string, content: string) => `<meta property="${property}" content="${content.trim().replaceAll('"', "&quot;")}">`;
-  const added = [
-    `<link rel="canonical" href="${url}">`,
-    meta("og:type", "website"),
-    meta("og:url", url),
-    meta("og:title", title),
-    meta("og:description", description),
-    `<meta name="twitter:card" content="${hasImage ? "summary_large_image" : "summary"}">`,
-  ].join("");
+  const tags = {
+    canonical: `<link rel="canonical" href="${escaped(url)}">`,
+    "og:type": meta("og:type", "website"),
+    "og:url": meta("og:url", escaped(url)),
+    "og:title": meta("og:title", title),
+    "og:description": meta("og:description", description),
+    "twitter:card": `<meta name="twitter:card" content="${own.has("og:image") ? "summary_large_image" : "summary"}">`,
+  };
+  const added = Object.entries(tags).flatMap(([name, tag]) => (own.has(name) ? [] : [tag])).join("");
   const html = isListed ? new HTMLRewriter().on("head", { element: (element) => void element.append(added, { html: true }) }).transform(checked) : checked;
   return { html, problems, isListed };
 }

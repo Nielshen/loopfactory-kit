@@ -42,16 +42,18 @@ language and the `hreflang` lines.
 
 - It adds the canonical link and the preview's data (`og:`, `twitter:card`) to each
   page, from its `<title>` and description, and writes `sitemap.xml` and `robots.txt`.
-  A page with `<meta name="robots" content="noindex">` gets none of it.
+  What a page or `static/` has already stays. A page with
+  `<meta name="robots" content="noindex">` gets none of it.
 - It puts a Brotli and a gzip copy beside every text file.
 - It stops at a page without title, description or `lang`, an image without `alt`, a
-  link that leads to no file, a style or script in the HTML, and at anything loaded
-  from another host: the browser would refuse the last two.
-- To load from another host all the same, add it to `csp` of `loadWeb` in
-  `src/server.ts` and take that check out of the build. The other host then learns of
-  every visitor, and the privacy page must say so.
+  link that leads to no file, a style or script in the HTML, what the server would
+  refuse at its start, and what the HTML or the styles load from another host. What a
+  script loads it does not see: there the server's content security policy stops it.
+- To load from another host all the same, add it to `OTHER_HOSTS` in `scripts/build.ts`
+  and to `csp` of `loadWeb` in `src/server.ts`. That host then learns of every visitor,
+  and the privacy page must say so.
 
-`static/.well-known/security.txt` and other dot names need a line in `include` of `loadWeb`.
+Of the names with a dot only `static/.well-known/` is served.
 
 ## Its size
 

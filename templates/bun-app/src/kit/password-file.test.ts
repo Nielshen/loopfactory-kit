@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database, DatabaseUnavailable } from "./db.ts";
-import { type PasswordFile, passwordFile } from "./password-file.ts";
+import { passwordFile } from "./password-file.ts";
 import { startPostgres, type TestPostgres } from "./testing.ts";
 
 let dir: string;
@@ -58,99 +58,19 @@ describe("the file", () => {
     await expect(passwordFile(dir).password()).rejects.toThrow(`${dir} cannot be read (E`);
   });
 
-  /** Signs in as the client does, with the password it gets; `pause` hears of one that failed. */
-  const signIns = async (source: PasswordFile, count: number) => Promise.all(Array.from({ length: count }, () => source.password()));
-  const fail = (source: PasswordFile, count: number) => Array.from({ length: count }, (_, i) => source.pause(i + 1));
-
-  test("gives the other password once for all that were refused together, and `current` again after a change", async () => {
+  test("gives the other password after a refusal, and `current` again after a change", async () => {
     const source = passwordFile(file);
     await Bun.write(file, "one\ntwo");
-    const { turn } = source;
-    expect(await signIns(source, 2)).toEqual(["one", "one"]);
-    fail(source, 2);
-    expect([source.refused(turn), source.refused(turn)]).toEqual([true, true]);
-    // An old refusal told again, with no sign-in since.
-    source.refused(source.turn);
+    expect(await Promise.all([source.password(), source.password()])).toEqual(["one", "one"]);
+    // However many hear of it, it is one change.
+    expect([source.refused(), source.refused()]).toEqual([true, true]);
     expect(await source.password()).toBe("two");
-    fail(source, 1);
-    // One of the first two, late, as another pool can tell it.
-    source.refused(turn);
     expect(await source.password()).toBe("two");
-    source.refused(source.turn);
+    source.refused();
     expect(await source.password()).toBe("one");
+    source.refused();
     await Bun.write(file, "two\nthree");
     expect(await source.password()).toBe("two");
-  });
-
-  test("does not take a late refusal of the password before a change for one of the new `current`", async () => {
-    const source = passwordFile(file);
-    await Bun.write(file, "one\ntwo");
-    await source.password();
-    await Bun.write(file, "two\nthree");
-    await source.password();
-    source.connected({});
-    fail(source, 1);
-    expect(source.refused(source.turn)).toBe(true);
-    expect(await source.password()).toBe("two");
-    fail(source, 1);
-    source.refused(source.turn);
-    expect(await source.password()).toBe("three");
-  });
-
-  test("does not change it when the server refuses before it asks for one", async () => {
-    const source = passwordFile(file);
-    await Bun.write(file, "one\ntwo");
-    await source.password();
-    source.connected({});
-    fail(source, 1);
-    source.refused(source.turn);
-    expect(await source.password()).toBe("one");
-  });
-
-  test("lets the client go on at once after the first sign-ins that failed together, then never again without a pause", async () => {
-    const source = passwordFile(file);
-    await Bun.write(file, "one\ntwo");
-    for (const round of ["at first", "after a new connection worked"]) {
-      await signIns(source, 2);
-      expect([round, ...fail(source, 2)]).toEqual([round, 0, 0]);
-      expect(source.pause(3)).toBeWithin(0.13, 0.28);
-      // The same password again, because it was not the password.
-      await source.password();
-      expect(source.pause(4)).toBeWithin(0.4, 0.82);
-      source.refused(source.turn);
-      await source.password();
-      expect(source.pause(20)).toBeWithin(10, 20.001);
-      await source.password();
-      source.connected({});
-    }
-    // Both tried, though one of the first two is still under way.
-    await signIns(source, 2);
-    fail(source, 1);
-    source.refused(source.turn);
-    await source.password();
-    expect(source.pause(2)).toBeGreaterThan(0);
-    // A file that changed is a new start too; one password alone has none.
-    await Bun.write(file, "three\nfour");
-    await source.password();
-    // The one from before the change, then this one.
-    expect([source.pause(5), source.pause(6)]).toEqual([0, 0]);
-    await Bun.write(file, "one");
-    await source.password();
-    expect(source.pause(3)).toBeGreaterThan(0);
-  });
-
-  test("tells a new connection from one that has been open", async () => {
-    const source = passwordFile(file);
-    await Bun.write(file, "one\ntwo");
-    const open = {};
-    await source.password();
-    source.connected(open);
-    await signIns(source, 4);
-    const pauses = [1, 2, 3, 4].map((failures) => {
-      source.connected(open);
-      return source.pause(failures);
-    });
-    expect(pauses).toEqual([0, 0, 0, 0]);
   });
 
   test("has nothing else to try with one line, or two that are equal", async () => {
@@ -158,8 +78,7 @@ describe("the file", () => {
       const source = passwordFile(file);
       await Bun.write(file, content);
       await source.password();
-      fail(source, 1);
-      expect(source.refused(source.turn)).toBe(false);
+      expect(source.refused()).toBe(false);
       expect(await source.password()).toBe("one");
     }
   });
@@ -175,7 +94,7 @@ describe("signing in", () => {
   });
   afterAll(() => postgres.close());
   beforeEach(() => {
-    Object.assign(postgres, { password: undefined, refusal, refusalMs: 0, refused: 0 });
+    Object.assign(postgres, { password: undefined, refusal, refusalMs: 0, acceptMs: undefined, before: undefined, refused: 0 });
     db = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file });
   });
   afterEach(() => db.close());
@@ -248,14 +167,16 @@ describe("signing in", () => {
     expect(error).toBeInstanceOf(DatabaseUnavailable);
     expect((error as Error).message).toContain("password authentication failed");
     expect(Bun.inspect(error)).not.toContain("-secret");
-    expect(postgres.refused).toBe(2);
+    expect(postgres.refused).toBeWithin(2, 10);
     const end = Date.now() + 500;
     let asked = 0;
+    const answers: Promise<unknown>[] = [];
     while (Date.now() < end) {
-      await Promise.allSettled(Array.from({ length: 10 }, () => db.sql`select 1`));
+      answers.push(...Array.from({ length: 10 }, () => db.sql`select 1`));
       asked += 10;
-      await Bun.sleep(1);
+      await Bun.sleep(10);
     }
+    for (const { status } of await Promise.allSettled(answers)) expect(status).toBe("rejected");
     expect(asked).toBeGreaterThan(50);
     // The client waits longer after each refusal.
     expect(postgres.refused).toBeLessThan(12);
@@ -287,13 +208,112 @@ describe("signing in", () => {
       expect(answers.filter(({ status }) => status === "rejected")).toEqual([]);
     }
     expect(postgres.refused).toBeWithin(1, 5);
-    // And back, with the same file: what worked since is a new start.
+    // And back, with the same file.
     postgres.password = "one";
     postgres.cut();
     await Bun.sleep(50);
     const answers = await Promise.allSettled(Array.from({ length: 40 }, () => db.sql`select 1`));
     expect(answers.filter(({ status }) => status === "rejected")).toEqual([]);
   }, 20_000);
+
+  /** The first sign-in is fast, so it serves all queries, and the others open connections that nobody uses. */
+  const firstIsFast = () => {
+    let signIns = 0;
+    return () => (signIns++ === 0 ? 0 : 30);
+  };
+
+  test.each([
+    ["used", undefined],
+    ["never used", firstIsFast],
+  ])("a change beside a second connection that was %s refuses no query", async (_, accept) => {
+    await Bun.write(file, "one\ntwo");
+    for (let round = 0; round < 3; round += 1) {
+      Object.assign(postgres, { password: "one", refusalMs: 50, acceptMs: accept?.() });
+      const app = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file });
+      await Promise.all([app.sql`select 1`, app.sql`select 1`]);
+      await Bun.sleep(80);
+      Object.assign(postgres, { password: "two", acceptMs: undefined, before: () => Bun.sleep(2) });
+      const answers = Array.from({ length: 20 }, () => app.sql`select 1`);
+      for (let more = 0; more < 80; more += 1) {
+        await Bun.sleep(5);
+        answers.push(app.sql`select 1`);
+      }
+      const failed = (await Promise.allSettled(answers)).filter(({ status }) => status === "rejected");
+      expect(failed).toEqual([]);
+      postgres.before = undefined;
+      await app.close();
+    }
+  }, 20_000);
+
+  test("connections that closed unused before the file changed refuse no query after it", async () => {
+    await Bun.write(file, "one");
+    postgres.password = "one";
+    postgres.acceptMs = firstIsFast();
+    await Promise.all(Array.from({ length: 5 }, () => db.sql`select 1`));
+    await Bun.sleep(80);
+    postgres.cut();
+    await Bun.sleep(30);
+    await Bun.write(file, "one\ntwo");
+    await works();
+    postgres.password = "two";
+    postgres.cut();
+    await Bun.sleep(30);
+    for (let query = 0; query < 5; query += 1) await works();
+  });
+
+  // What a change can meet, in any order: connections that are open, new ones
+  // that nobody used yet or that were lost before, slow refusals, slow
+  // sign-ins, a file that changes before or after the server. As long as one
+  // of the file's passwords is right, no query may fail.
+  // SEED=<n> ROUNDS=<n> bun test src/kit/password-file.test.ts
+  test("a change in any order refuses no query", async () => {
+    const seed = Number(process.env["SEED"] ?? 3);
+    let state = seed;
+    const random = (below: number) => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return Math.floor((state / 2_147_483_648) * below);
+    };
+    const some = <T>(...of: T[]) => of[random(of.length)] as T;
+    /** Whole or not at all, as Kubernetes does it. */
+    const write = async (content: string) => {
+      await Bun.write(`${file}.new`, content);
+      await rename(`${file}.new`, file);
+    };
+    let now = 0;
+    const both = () => write(`p${now}\np${now + 1}`);
+    postgres.password = "p0";
+    await both();
+    const steps: string[] = [];
+    for (let round = 0; round < Number(process.env["ROUNDS"] ?? 60); round += 1) {
+      postgres.refusalMs = some(0, 0, 5, 40);
+      const signIn = some("fast", "slow", "first fast", "first fast");
+      postgres.acceptMs = signIn === "fast" ? undefined : signIn === "slow" ? () => 40 : firstIsFast();
+      const queries = some(1, 1, 3, 5, 20, 60);
+      const step = some("nothing", "server", "server", "server and file", "file late", "unused lost", "all lost", "back");
+      const before = random(3) === 0 ? 0 : random(30);
+      steps.push(`${round}: ${queries} queries, ${step} after ${before} ms, refusal ${postgres.refusalMs}, sign-in ${signIn}`);
+      if (step === "all lost") postgres.cut();
+      if (step === "unused lost") postgres.cut("unused");
+      // The client hears of it.
+      if (step.endsWith("lost")) await Bun.sleep(10);
+      postgres.refused = 0;
+      const answers = Promise.allSettled(Array.from({ length: queries }, () => db.sql`select 1`));
+      if (before > 0) await Bun.sleep(before);
+      if (step.startsWith("server")) postgres.password = `p${now + 1}`;
+      if (step === "back") postgres.password = `p${now}`;
+      if (step === "file late" || step === "server and file") {
+        postgres.password = `p${now + 1}`;
+        now += 1;
+        if (step === "file late") await answers;
+        await both();
+      }
+      const failed = (await answers).filter(({ status }) => status === "rejected");
+      const story = `seed ${seed}\n${steps.slice(-6).join("\n")}`;
+      expect(failed, story).toEqual([]);
+      // Every connection of the pool, and a few of those that came after.
+      expect(postgres.refused, story).toBeLessThanOrEqual(12);
+    }
+  }, 60_000);
 
   test("a refusal that took half of the time limit is not tried again", async () => {
     await Bun.write(file, "one\ntwo");

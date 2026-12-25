@@ -73,6 +73,13 @@ export interface DatabaseOptions {
   readonly queryMs?: number;
 }
 
+/**
+ * How long a query goes on trying the passwords of the file, and how long it
+ * waits in between. However many queries do so, a pool signs in once at a time
+ * after a refusal, and `pause` says when.
+ */
+const OTHER_PASSWORD_MS = 1_000;
+const PAUSE_MS = 30;
 const DEFAULTS = { max: 5, queryMs: 10_000 };
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -86,8 +93,8 @@ export function connect(env: Env, options: DatabaseOptions = {}): Database {
   const settings = clientOptions(env);
   const file = env["DATABASE_PASSWORD_FILE"];
   const login = file ? passwordFile(file) : undefined;
-  // The client asks these functions again for each connection.
-  return database(login ? { ...settings, password: login.password, backoff: login.pause } : settings, login, { ...DEFAULTS, ...options });
+  // The client asks this function again for each connection.
+  return database(login ? { ...settings, password: login.password } : settings, login, { ...DEFAULTS, ...options });
 }
 
 /** The settings for the client, with the password of the URL. Exported for its test. */
@@ -142,7 +149,7 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
   const open = (size: number, limitMs: number) => {
     const limit = limitMs / 1000;
     // `cancel_timeout`: how long a server that is asked to stop a query may stay silent before the connection is closed.
-    return postgres({ ...settings, max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit) });
+    return postgres({ ...settings, max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit), ...(login && { backoff: pause(size) }) });
   };
   const pool = open(max, queryMs);
 
@@ -166,11 +173,7 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
         // For this transaction only: through a pooler nothing else holds. Sent together with the first statement.
         tx`select set_config('statement_timeout', ${ms(0.9)}, true), set_config(
           case when current_setting('server_version_num')::int >= 170000
-          then 'transaction_timeout' else 'idle_in_transaction_session_timeout' end, ${ms(1)}, true)`.then(
-          // The client gives every answer of a connection the same object.
-          ({ state }) => login?.connected(state),
-          () => {},
-        );
+          then 'transaction_timeout' else 'idle_in_transaction_session_timeout' end, ${ms(1)}, true)`.catch(() => {});
         const result = await run(statements(tx, sent));
         // Also those nobody awaited, so that a failure comes out with its own error.
         await Promise.all(sent);
@@ -180,14 +183,16 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
       });
       return value as T;
     };
-    for (let again = false; ; again = true) {
-      const turn = login?.turn ?? 0;
+    let until = from + limitMs / 2;
+    for (let first = true; ; first = false) {
       try {
         return await once();
       } catch (error) {
-        // Refused at the sign-in, so nothing was sent: once more, with the other password of the file.
-        const other = !begun && refusedLogin(error) && login?.refused(turn) === true;
-        if (!other || again || performance.now() - from > limitMs / 2) throw explained(error, committing);
+        // Refused at the sign-in, so nothing was sent: again, with the other password of the file.
+        const other = !begun && refusedLogin(error) && login?.refused() === true;
+        if (first) until = Math.min(until, performance.now() + OTHER_PASSWORD_MS);
+        if (!other || performance.now() > until) throw explained(error, committing);
+        await Bun.sleep(PAUSE_MS);
       }
     }
   };
@@ -255,6 +260,15 @@ function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<un
  * so only the text tells. From `src/client.c` and `src/proto.c` of 1.26.2.
  */
 const PGBOUNCER_REFUSAL = { state: "08P01", texts: ["password authentication failed", "SASL authentication failed"] };
+
+/**
+ * The client's own pause in seconds after so many failures in a row, but a
+ * pool of `size` that failed as a whole counts as one: else a change of the
+ * password, which every sign-in under way meets, costs seconds.
+ */
+function pause(size: number): (failures: number) => number {
+  return (failures) => (0.5 + Math.random() / 2) * Math.min(3 ** Math.max(1, failures - size + 1) / 100, 20);
+}
 
 /** The server said no to the password: Postgres's SQLSTATE class 28, or the pooler. */
 function refusedLogin(error: unknown): boolean {

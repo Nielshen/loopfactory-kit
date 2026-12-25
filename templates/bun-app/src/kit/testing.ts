@@ -29,6 +29,8 @@ export interface TestPostgres {
   refusal: Buffer;
   /** Milliseconds before that answer; none by default. */
   refusalMs: number;
+  /** Milliseconds before a password that is right is accepted, asked for each sign-in; none by default. */
+  acceptMs: (() => number) | undefined;
   /** Sign-ins refused for a wrong password; set it to 0 to count anew. */
   refused: number;
   /** While true the server reads and never answers. */
@@ -39,8 +41,8 @@ export interface TestPostgres {
   readonly accepted: number;
   /** Connections open now. */
   readonly open: number;
-  /** Cuts every open connection, as a restart of the pooler does. */
-  cut(): void;
+  /** Cuts every open connection, as a restart of the pooler does, or only those that never asked anything. */
+  cut(which?: "unused"): void;
   close(): Promise<void>;
 }
 
@@ -65,6 +67,7 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
   const pglite = new PGlite();
   await pglite.waitReady;
   const sockets = new Set<Socket>();
+  const used = new WeakSet<Socket>();
   let accepted = 0;
 
   // Who has the one session: a connection keeps it until its transaction ends.
@@ -172,11 +175,14 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
             server.refused += 1;
             return void setTimeout(() => socket.end(server.refusal), server.refusalMs);
           }
+          const wait = server.acceptMs?.() ?? 0;
+          if (wait > 0) return void setTimeout(() => socket.destroyed || signedIn(), wait);
           signedIn();
           continue;
         }
         // Alone it asks for nothing.
         if (request[0] === FLUSH && batch.length === 0) continue;
+        used.add(socket);
         batch.push(request);
         if (type === "S" || type === "Q") submit();
       }
@@ -211,6 +217,7 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     password: undefined as TestPostgres["password"],
     refusal: fatal("28P01", "password authentication failed"),
     refusalMs: 0,
+    acceptMs: undefined as TestPostgres["acceptMs"],
     refused: 0,
     silent: false,
     before: undefined as TestPostgres["before"],
@@ -220,8 +227,8 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     get open() {
       return sockets.size;
     },
-    cut() {
-      for (const socket of sockets) socket.destroy();
+    cut(which?: "unused") {
+      for (const socket of sockets) if (which === undefined || !used.has(socket)) socket.destroy();
     },
     async close() {
       server.cut();

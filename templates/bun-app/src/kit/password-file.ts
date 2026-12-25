@@ -19,95 +19,33 @@ export class PasswordFileError extends Error {
 export interface PasswordFile {
   /** The password for one new connection: what the client asks for each time. */
   password(): Promise<string>;
-  /** Counts the changes from one password to the other. Note it before a sign-in, for `refused`. */
-  readonly turn: number;
   /**
-   * The server refused a sign-in that began at `turn`: from now on the other
-   * password is given, until it is refused too or the file changes. Of many
-   * connections refused at once only the first changes it. True if there are two.
+   * The server refused a sign-in: the next one gets the other password. False
+   * if there is no other. The client does not say which sign-in it was, so it
+   * counts for the password given last. When that is wrong, the next sign-in
+   * is refused too and turns it round: one more try, and nothing that lasts.
    */
-  refused(turn: number): boolean;
-  /** `connection` works. Only its first call counts, as only that tells of a new sign-in. */
-  connected(connection: object): void;
-  /**
-   * What the client asks after each connection that failed: the seconds it
-   * waits before it connects again, after `failures` in a row. None after the
-   * first sign-ins with one of two passwords, all begun before one failed, so
-   * that a change of the password costs no time; then longer each time, so
-   * that the server is not asked without end. Each pool of the client counts
-   * its own failures: a transaction with its own limit has its own pool, and
-   * does not wait for what another was told.
-   */
-  pause(failures: number): number;
+  refused(): boolean;
 }
 
+/** All it remembers is which password comes next. A file that changed starts with line 1. */
 export function passwordFile(path: string): PasswordFile {
   let known: readonly string[] = [];
-  let at = 0;
-  let turn = 0;
-  /** Sign-ins that were given a password and have not ended, and those of them that got it from the file before it changed. */
-  let open = 0;
-  let outdated = 0;
-  /** Whether a sign-in with the password given now has failed. */
-  let failed = false;
-  /** The passwords given since a sign-in worked, by their place in `known`. */
-  const tried = new Set<number>();
-  /** Sign-ins begun with the first of them before one failed. */
-  let first = 0;
-  let counting = true;
-  const worked = new WeakSet<object>();
-  const startOver = () => {
-    tried.clear();
-    first = 0;
-    counting = true;
-    failed = false;
-  };
+  let next = 0;
+  let given = 0;
   return {
     async password() {
       const found = parse(path, await read(path));
       if (found.join("\n") !== known.join("\n")) {
         known = found;
-        at = 0;
-        outdated = open;
-        startOver();
+        next = 0;
       }
-      open += 1;
-      tried.add(at);
-      if (counting) first += 1;
-      return known[at] as string;
+      given = next;
+      return known[given] as string;
     },
-    get turn() {
-      return turn;
-    },
-    refused(seen) {
-      // `failed` is not set when the client only repeats an old refusal while it waits, or no password was asked for.
-      if (known.length > 1 && seen === turn && failed) {
-        at = 1 - at;
-        turn += 1;
-        failed = false;
-      }
+    refused() {
+      next = known.length > 1 ? 1 - given : 0;
       return known.length > 1;
-    },
-    connected(connection) {
-      if (worked.has(connection)) return;
-      worked.add(connection);
-      open = Math.max(0, open - 1);
-      startOver();
-    },
-    pause(failures) {
-      // As the client does it by itself.
-      const usual = (0.5 + Math.random() / 2) * Math.min(3 ** failures / 100, 20);
-      if (open === 0) return usual;
-      open -= 1;
-      if (outdated > 0) {
-        outdated -= 1;
-        return known.length > 1 ? 0 : usual;
-      }
-      failed = true;
-      counting = false;
-      if (known.length < 2 || tried.size !== 1 || first === 0) return usual;
-      first -= 1;
-      return 0;
     },
   };
 }

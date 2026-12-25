@@ -291,6 +291,38 @@ describe('Channel, sending', () => {
     expect(await screen.findByText('rj – passt.')).toBeTruthy();
   });
 
+  test('k just after sending: the focus stays on the row when the server confirms it, and r answers it', async () => {
+    const user = userEvent.setup();
+    // The list that follows a send is held: until it comes, the row is the one of the outbox.
+    let sent = false;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const wrap =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        const messages = url.split('?')[0]?.endsWith('/messages') === true;
+        if (messages && init.method === 'POST') sent = true;
+        else if (messages && sent) await gate;
+        return fetch(url, init);
+      };
+    renderConsole('/chat/lager', { wrap });
+    await user.type(await screen.findByRole('textbox', { name: 'Nachricht an #lager' }), 'Gleich da.{Enter}');
+    const rowNow = () => screen.getByText('Gleich da.').closest('li') as HTMLElement;
+    await waitFor(() => expect(rowNow().textContent?.includes('gesendet') && !rowNow().textContent?.includes('wird gesendet')).toBe(true));
+    const outgoing = rowNow();
+    // Out of the field, k focuses the newest message.
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard('k');
+    expect(document.activeElement === outgoing).toBe(true);
+    release();
+    await waitFor(() => expect(rowNow() !== outgoing).toBe(true));
+    expect(document.activeElement === rowNow()).toBe(true);
+    expect(rowNow().id).toBe(outgoing.id);
+    await user.keyboard('r');
+    const field = await screen.findByRole('textbox', { name: /^Antwort an / });
+    expect(document.activeElement === field).toBe(true);
+  });
+
   test('Antworten, by mouse or touch, answers a message in its thread as r does', async () => {
     const user = userEvent.setup();
     const held = heldSends();

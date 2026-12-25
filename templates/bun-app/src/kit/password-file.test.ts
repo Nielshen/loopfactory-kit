@@ -63,12 +63,12 @@ describe("the file", () => {
     await Bun.write(file, "one\ntwo");
     expect(await Promise.all([source.password(), source.password()])).toEqual(["one", "one"]);
     // However many hear of it, it is one change.
-    expect([source.refused(), source.refused()]).toEqual([true, true]);
+    expect(await Promise.all([source.refused(), source.refused()])).toEqual([true, true]);
     expect(await source.password()).toBe("two");
     expect(await source.password()).toBe("two");
-    source.refused();
+    await source.refused();
     expect(await source.password()).toBe("one");
-    source.refused();
+    await source.refused();
     await Bun.write(file, "two\nthree");
     expect(await source.password()).toBe("two");
   });
@@ -78,12 +78,12 @@ describe("the file", () => {
     await Bun.write(file, "one\ntwo");
     const [early, late] = [source.own(), source.own()];
     expect([await early.password(), await late.password()]).toEqual(["one", "one"]);
-    early.refused();
+    await early.refused();
     expect(await early.password()).toBe("two");
     expect(await source.password()).toBe("one");
     early.worked();
     // This refusal is of a sign-in from before.
-    late.refused();
+    await late.refused();
     expect([await source.password(), await source.own().password()]).toEqual(["two", "two"]);
   });
 
@@ -92,7 +92,7 @@ describe("the file", () => {
       const source = passwordFile(file);
       await Bun.write(file, content);
       await source.password();
-      expect(source.refused()).toBe(false);
+      expect(await source.refused()).toBe(false);
       expect(await source.password()).toBe("one");
     }
   });
@@ -320,6 +320,24 @@ describe("signing in", () => {
     // It went on for 1 s before.
     expect(performance.now() - from).toBeLessThan(800);
   }, 10_000);
+
+  // The query gave line 1 of the file as it was, and hears of the refusal only after another sign-in has read the new one.
+  test.each([
+    ["one", "one\ntwo"],
+    ["one\ntwo", "two"],
+  ])("a file that changes from %j to %j during a refusal: the query goes on with the new one", async (before, after) => {
+    for (const other of ["a pool of its own", "the same pool"]) {
+      await Bun.write(file, before);
+      Object.assign(postgres, { password: "two", refusalMs: 150 });
+      const app = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file });
+      const early = app.sql`select 1 as a`;
+      await Bun.sleep(50);
+      await Bun.write(file, after);
+      const late = other === "the same pool" ? app.sql`select 1 as a` : app.transaction(({ sql }) => sql`select 1 as a`, { limitMs: 5_000 });
+      expect(await Promise.all([early, late])).toEqual([[{ a: 1 }], [{ a: 1 }]]);
+      await app.close();
+    }
+  });
 
   test("connections that closed unused before the file changed refuse no query after it", async () => {
     await Bun.write(file, "one");

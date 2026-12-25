@@ -20,13 +20,14 @@ export interface PasswordFile {
   /** The password for one new connection: what the client asks for each time. */
   password(): Promise<string>;
   /**
-   * The server refused a sign-in: the next one gets the other password. False
-   * if there is no other. The client does not say which sign-in it was, so it
-   * counts for the password given last. When that is wrong, the next sign-in
-   * is refused too and turns it round. A pool signs in once at a time after a
-   * refusal, so this ends with the refusals that were under way.
+   * The server refused a sign-in: the next one gets the first password the
+   * file has now that is another one. False if there is none. The client does
+   * not say which sign-in it was, so it counts for the password given last.
+   * When that is wrong, the next sign-in is refused too and turns it round. A
+   * pool signs in once at a time after a refusal, so this ends with the
+   * refusals that were under way.
    */
-  refused(): boolean;
+  refused(): Promise<boolean>;
   /**
    * The same file for a pool of its own. It starts with the password that is
    * next here and turns for itself: a refusal that comes late there must not
@@ -46,17 +47,22 @@ export function passwordFile(path: string): PasswordFile {
 }
 
 function at(path: string, place: Place): PasswordFile {
-  let given = 0;
+  const lines = async () => parse(path, await read(path));
+  let given: string | undefined;
   return {
     async password() {
-      const found = parse(path, await read(path));
+      const found = await lines();
       if (found.join("\n") !== place.known.join("\n")) Object.assign(place, { known: found, next: 0 });
-      given = place.next;
-      return place.known[given] as string;
+      given = place.known[place.next];
+      return given as string;
     },
-    refused() {
-      place.next = place.known.length > 1 ? 1 - given : 0;
-      return place.known.length > 1;
+    async refused() {
+      const wrong = given;
+      // It may have changed since; a file that is wrong now says so at the next sign-in.
+      const known = await lines().catch(() => place.known);
+      const other = known.findIndex((line) => line !== wrong);
+      Object.assign(place, { known, next: Math.max(other, 0) });
+      return other >= 0;
     },
     own() {
       const its = { ...place };

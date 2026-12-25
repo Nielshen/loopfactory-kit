@@ -200,7 +200,7 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
         return await once();
       } catch (error) {
         // Refused at the sign-in, so nothing was sent: again, with the other password of the file.
-        const other = !begun && refusedLogin(error) && file?.refused() === true;
+        const other = !begun && refusedLogin(error) && (await file?.refused()) === true;
         if (tried === 1) until = Math.min(until, performance.now() + OTHER_PASSWORD_MS);
         if (!other || tried === tries || performance.now() > until) throw explained(error, committing);
         await Bun.sleep(PAUSE_MS);

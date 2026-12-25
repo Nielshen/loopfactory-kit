@@ -253,13 +253,22 @@ function toHttpError(error: unknown, read: boolean): HttpError {
 }
 
 /** For the log. Postgres's `detail` holds the row's values, so it stays out. */
-function describe(error: unknown): Record<string, unknown> {
-  if (!(error instanceof Error)) return { error: String(error) };
+export function describe(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { error: inWords(error) };
   const state = sqlState(error);
   return {
-    error: `${error.name}: ${error.message}`,
+    error: inWords(error),
     ...(state === undefined ? {} : { sqlstate: state }),
-    ...(error.cause === undefined ? {} : { cause: describe(error.cause)["error"] }),
+    ...(error.cause === undefined ? {} : { cause: inWords(error.cause) }),
     stack: error.stack,
   };
+}
+
+/** Never throws: whatever was thrown, writing it to the log must not fail as well. */
+function inWords(error: unknown): string {
+  try {
+    return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  } catch {
+    return "something without a text was thrown";
+  }
 }

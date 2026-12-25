@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { Database } from "./kit/db.ts";
+import { cp, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connect, type Database } from "./kit/db.ts";
+import { migrate } from "./kit/migrate.ts";
 import { startPostgres } from "./kit/testing.ts";
 import { createApp, DEFAULT_PORT, parsePort, registerShutdown } from "./server.ts";
 
@@ -206,10 +210,19 @@ describe("registerShutdown", () => {
   });
 });
 
+const APP = join(import.meta.dir, "..");
+
+async function freePort(): Promise<string> {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+  const { port } = probe;
+  await probe.stop(true);
+  return String(port);
+}
+
 /** Runs `bun <args>`; `next()` returns the next piece of its output. */
-function start(args: string[], env: Record<string, string> = {}) {
+function start(args: string[], env: Record<string, string> = {}, cwd = APP) {
   const child = Bun.spawn([process.execPath, ...args], {
-    cwd: `${import.meta.dir}/..`,
+    cwd,
     env: { ...process.env, ...env },
     stdout: "pipe",
     stderr: "inherit",
@@ -253,9 +266,7 @@ describe("a real SIGTERM", () => {
   });
 
   test("ends the app itself with exit code 0", async () => {
-    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-    const port = String(probe.port);
-    await probe.stop(true);
+    const port = await freePort();
     const postgres = await startPostgres();
     const { child, next } = start(["src/server.ts"], { PORT: port, DATABASE_URL: postgres.url });
     try {
@@ -270,6 +281,41 @@ describe("a real SIGTERM", () => {
       await postgres.close();
     }
   });
+
+  test("tells a job that is on to stop, notes that and exits 0", async () => {
+    // A copy of the app with a job, since its own list is empty. The limit is long, for a busy machine.
+    const copy = await mkdtemp(join(tmpdir(), "bun-app-job-"));
+    const postgres = await startPostgres();
+    const db = connect({ DATABASE_URL: postgres.url });
+    let child: Bun.Subprocess | undefined;
+    try {
+      for (const part of ["src", "migrations", "app.toml"]) await cp(join(APP, part), join(copy, part), { recursive: true });
+      await symlink(await realpath(join(APP, "node_modules")), join(copy, "node_modules"));
+      await Bun.write(
+        join(copy, "src/jobs.ts"),
+        `export const jobs = { pull: { everyMinutes: 60, limitSeconds: 60, async run({ sql, transaction, http, signal }) {
+          await sql\`select 1\`;
+          console.log("begun with", typeof transaction, typeof http);
+          await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+        } } };`,
+      );
+      await migrate(db);
+      await db.sql`insert into kit_jobs (name, started_at) values ('pull', now() - interval '1 day')`;
+      const started = start(["src/server.ts"], { PORT: await freePort(), DATABASE_URL: postgres.url }, copy);
+      child = started.child;
+      let said = "";
+      for (let more = "-"; more !== "" && !said.includes("begun"); said += more) more = await started.next();
+      expect(said).toContain("begun with function function");
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(0);
+      expect(await db.sql`select again, lease_until from kit_jobs`).toEqual([{ again: true, lease_until: null }]);
+    } finally {
+      child?.kill("SIGKILL");
+      await db.close();
+      await postgres.close();
+      await rm(copy, { recursive: true });
+    }
+  }, 30_000);
 
   test("ends the app at once while it still waits for its database", async () => {
     const postgres = await startPostgres();

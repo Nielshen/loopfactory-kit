@@ -234,10 +234,10 @@ return async (request) => {
 };
 ```
 
-- What a private page loads goes out as `private, no-cache`, also with a hash in its
-  name: the browser asks again at each use, and without a session it gets the
-  sign-in, not a `304`. The page itself goes out as `private, no-store`: it is not to
-  be kept.
+- The scripts, styles, fonts and images of a private page go out as `private,
+  no-cache`, also with a hash in the name: the browser asks again at each use, and
+  without a session it gets the sign-in, not a `304`. The page itself, a PDF and
+  every other file go out as `private, no-store`: they are not to be kept.
 - **The browser's Back button** may still show the last private page after a
   sign-out, with the data it had loaded: a browser can keep the whole page in memory
   and ask nobody. On a shared computer, close the window.

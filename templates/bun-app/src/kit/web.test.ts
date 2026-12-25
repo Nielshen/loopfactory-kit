@@ -293,8 +293,8 @@ function raw(port: number, path: string): Promise<string> {
 }
 
 describe("a private folder", () => {
-  const files = { ...SITE, "members/index.html": SECRET, "members/list.html": SECRET, "members/assets/list-96ry3rq5.js": SECRET, "members.html": "<title>join</title>" };
-  const inside = ["/members/", "/members", "/%6dembers/", "/x/../members/", "/members/index.html", "/members/%6cist%2ehtml", "/members/list.html", "/members/assets/list-96ry3rq5.js"];
+  const files = { ...SITE, "members/index.html": SECRET, "members/list.html": SECRET, "members/assets/list-96ry3rq5.js": SECRET, "members/report-96ry3rq5.pdf": SECRET, "members/data.json": SECRET, "members.html": "<title>join</title>" };
+  const inside = ["/members/", "/members", "/%6dembers/", "/x/../members/", "/members/index.html", "/members/%6cist%2ehtml", "/members/list.html", "/members/assets/list-96ry3rq5.js", "/members/report-96ry3rq5.pdf", "/members/data.json"];
   const find = (web: Web, path: string, headers: Record<string, string> = {}) => web.find(new Request(`http://app.example.com${path}`, { headers }));
 
   test("is never served by `handle`, however an address is written", async () => {

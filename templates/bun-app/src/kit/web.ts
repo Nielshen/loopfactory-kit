@@ -126,6 +126,9 @@ const TYPES: Readonly<Record<string, string>> = {
 /** A browser downloads it and does not guess. */
 const UNKNOWN_TYPE = "application/octet-stream";
 
+/** What a page loads, and nobody opens by itself. */
+const PART_OF_A_PAGE = /^(?:text\/(?:css|javascript)|font\/|image\/|application\/wasm)/;
+
 /** The best first. A build may lay `main.js.br` and `main.js.gz` beside `main.js`. */
 const CODINGS = [
   { name: "br", ending: ".br" },
@@ -179,16 +182,15 @@ export async function loadWeb(options: WebOptions): Promise<Web> {
     const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
     const type = TYPES[extension] ?? UNKNOWN_TYPE;
     const isPrivate = privateFolders.some((folder) => path.startsWith(folder));
-    const isPage = type.startsWith("text/html");
-    const isForever = !isPage && (hasHash(path) || immutable.some((folder) => path.startsWith(folder)));
+    const isForever = !type.startsWith("text/html") && (hasHash(path) || immutable.some((folder) => path.startsWith(folder)));
     files.set(path, {
       path,
       ...(await read(path)),
       type,
       isPrivate,
       // A private file whatever its name: the browser asks each time, and so the session is asked for too.
-      // Going back it may not ask, so it is told not to keep a page at all.
-      cache: isPrivate ? `private, ${isPage ? "no-store" : "no-cache"}` : isForever ? "public, max-age=31536000, immutable" : "public, no-cache",
+      // Going back it may not ask, so it is told not to keep a page or a document at all.
+      cache: isPrivate ? `private, ${PART_OF_A_PAGE.test(type) ? "no-cache" : "no-store"}` : isForever ? "public, max-age=31536000, immutable" : "public, no-cache",
       coded,
     });
   }

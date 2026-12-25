@@ -73,6 +73,20 @@ describe("the file", () => {
     expect(await source.password()).toBe("two");
   });
 
+  test("for a pool of its own turns alone, and tells the others only what worked", async () => {
+    const source = passwordFile(file);
+    await Bun.write(file, "one\ntwo");
+    const [early, late] = [source.own(), source.own()];
+    expect([await early.password(), await late.password()]).toEqual(["one", "one"]);
+    early.refused();
+    expect(await early.password()).toBe("two");
+    expect(await source.password()).toBe("one");
+    early.worked();
+    // This refusal is of a sign-in from before.
+    late.refused();
+    expect([await source.password(), await source.own().password()]).toEqual(["two", "two"]);
+  });
+
   test("has nothing else to try with one line, or two that are equal", async () => {
     for (const content of ["one", "one\none\n"]) {
       const source = passwordFile(file);
@@ -245,6 +259,68 @@ describe("signing in", () => {
     }
   }, 20_000);
 
+  test("transactions with a pool of their own that overlap, and slow refusals: none is refused", async () => {
+    await Bun.write(file, "one\ntwo");
+    postgres.password = "one";
+    await works();
+    Object.assign(postgres, { password: "two", refusalMs: 50, acceptMs: () => 5 });
+    const answers: Promise<unknown>[] = [];
+    for (let started = 0; started < 60; started += 1) {
+      answers.push(db.transaction(({ sql }) => sql`select 1`, { limitMs: 5_000 }));
+      await Bun.sleep(20);
+    }
+    const failed = (await Promise.allSettled(answers)).filter(({ status }) => status === "rejected");
+    expect(failed).toEqual([]);
+    // Those that began before the first one had found the other password.
+    expect(postgres.refused).toBeLessThanOrEqual(15);
+    // The pool for all has heard of it.
+    postgres.refused = 0;
+    postgres.cut();
+    await db.ready(2_000);
+    expect(postgres.refused).toBe(0);
+  }, 20_000);
+
+  test("refusals of one pool that overlap come to an end, and no query fails", async () => {
+    await Bun.write(file, "one\ntwo");
+    for (const [low, high] of [
+      [20, 20],
+      [0, 100],
+      [20, 300],
+    ] as const) {
+      Object.assign(postgres, { password: "one", refusalMs: () => low + Math.random() * (high - low), refused: 0 });
+      const app = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file });
+      await app.sql`select 1`;
+      postgres.password = "two";
+      const answers: Promise<unknown>[] = [];
+      for (let burst = 0; burst < 8; burst += 1) {
+        answers.push(...Array.from({ length: 20 }, () => app.sql`select 1`));
+        await Bun.sleep(100);
+      }
+      const failed = (await Promise.allSettled(answers)).filter(({ status }) => status === "rejected");
+      expect(failed).toEqual([]);
+      // One for each connection, and each that came late can turn the others back once.
+      expect(postgres.refused).toBeLessThanOrEqual(10);
+      await app.close();
+    }
+  }, 20_000);
+
+  test("none valid: a transaction with a pool of its own tries each password once, and `ready` ends in its time", async () => {
+    postgres.password = "three";
+    for (const [content, tries] of [
+      ["one", 1],
+      ["one\ntwo", 2],
+    ] as const) {
+      await Bun.write(file, content);
+      postgres.refused = 0;
+      await expect(db.transaction(({ sql }) => sql`select 1`, { limitMs: 5_000 })).rejects.toThrow("password authentication failed");
+      expect(postgres.refused).toBe(tries);
+    }
+    const from = performance.now();
+    await expect(db.ready(300)).rejects.toThrow("password authentication failed");
+    // It went on for 1 s before.
+    expect(performance.now() - from).toBeLessThan(800);
+  }, 10_000);
+
   test("connections that closed unused before the file changed refuse no query after it", async () => {
     await Bun.write(file, "one");
     postgres.password = "one";
@@ -289,15 +365,21 @@ describe("signing in", () => {
       const signIn = some("fast", "slow", "first fast", "first fast");
       postgres.acceptMs = signIn === "fast" ? undefined : signIn === "slow" ? () => 40 : firstIsFast();
       const queries = some(1, 1, 3, 5, 20, 60);
+      const own = some(0, 0, 1, 5);
       const step = some("nothing", "server", "server", "server and file", "file late", "unused lost", "all lost", "back");
       const before = random(3) === 0 ? 0 : random(30);
-      steps.push(`${round}: ${queries} queries, ${step} after ${before} ms, refusal ${postgres.refusalMs}, sign-in ${signIn}`);
+      steps.push(`${round}: ${queries} queries, ${own} own pools, ${step} after ${before} ms, refusal ${postgres.refusalMs}, sign-in ${signIn}`);
+      // An own pool tries each password once. Were its first the wrong one, and the server changed to it just then, both would be refused.
+      if (own > 0) await db.transaction(({ sql }) => sql`select 1`, { limitMs: 5_000 });
       if (step === "all lost") postgres.cut();
       if (step === "unused lost") postgres.cut("unused");
       // The client hears of it.
       if (step.endsWith("lost")) await Bun.sleep(10);
       postgres.refused = 0;
-      const answers = Promise.allSettled(Array.from({ length: queries }, () => db.sql`select 1`));
+      const answers = Promise.allSettled([
+        ...Array.from({ length: queries }, () => db.sql`select 1`),
+        ...Array.from({ length: own }, () => db.transaction(({ sql }) => sql`select 1`, { limitMs: 5_000 })),
+      ]);
       if (before > 0) await Bun.sleep(before);
       if (step.startsWith("server")) postgres.password = `p${now + 1}`;
       if (step === "back") postgres.password = `p${now}`;
@@ -310,8 +392,8 @@ describe("signing in", () => {
       const failed = (await answers).filter(({ status }) => status === "rejected");
       const story = `seed ${seed}\n${steps.slice(-6).join("\n")}`;
       expect(failed, story).toEqual([]);
-      // Every connection of the pool, and a few of those that came after.
-      expect(postgres.refused, story).toBeLessThanOrEqual(12);
+      // Every connection of the pool, a few of those that came after, and one for each own pool.
+      expect(postgres.refused, story).toBeLessThanOrEqual(12 + own);
     }
   }, 60_000);
 

@@ -23,29 +23,44 @@ export interface PasswordFile {
    * The server refused a sign-in: the next one gets the other password. False
    * if there is no other. The client does not say which sign-in it was, so it
    * counts for the password given last. When that is wrong, the next sign-in
-   * is refused too and turns it round: one more try, and nothing that lasts.
+   * is refused too and turns it round. A pool signs in once at a time after a
+   * refusal, so this ends with the refusals that were under way.
    */
   refused(): boolean;
+  /**
+   * The same file for a pool of its own. It starts with the password that is
+   * next here and turns for itself: a refusal that comes late there must not
+   * turn the others back. `worked` tells them which password it was.
+   */
+  own(): PasswordFile & { worked(): void };
+}
+
+interface Place {
+  known: readonly string[];
+  next: number;
 }
 
 /** All it remembers is which password comes next. A file that changed starts with line 1. */
 export function passwordFile(path: string): PasswordFile {
-  let known: readonly string[] = [];
-  let next = 0;
+  return at(path, { known: [], next: 0 });
+}
+
+function at(path: string, place: Place): PasswordFile {
   let given = 0;
   return {
     async password() {
       const found = parse(path, await read(path));
-      if (found.join("\n") !== known.join("\n")) {
-        known = found;
-        next = 0;
-      }
-      given = next;
-      return known[given] as string;
+      if (found.join("\n") !== place.known.join("\n")) Object.assign(place, { known: found, next: 0 });
+      given = place.next;
+      return place.known[given] as string;
     },
     refused() {
-      next = known.length > 1 ? 1 - given : 0;
-      return known.length > 1;
+      place.next = place.known.length > 1 ? 1 - given : 0;
+      return place.known.length > 1;
+    },
+    own() {
+      const its = { ...place };
+      return { ...at(path, its), worked: () => void Object.assign(place, its) };
     },
   };
 }

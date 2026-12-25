@@ -27,8 +27,8 @@ export interface TestPostgres {
   password: string | readonly string[] | undefined;
   /** The bytes of the answer to a wrong password; Postgres's own by default. */
   refusal: Buffer;
-  /** Milliseconds before that answer; none by default. */
-  refusalMs: number;
+  /** Milliseconds before that answer, or a function asked for each; none by default. */
+  refusalMs: number | (() => number);
   /** Milliseconds before a password that is right is accepted, asked for each sign-in; none by default. */
   acceptMs: (() => number) | undefined;
   /** Sign-ins refused for a wrong password; set it to 0 to count anew. */
@@ -173,7 +173,7 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
         if (phase === "password") {
           if (![server.password].flat().includes(request.subarray(5, -1).toString())) {
             server.refused += 1;
-            return void setTimeout(() => socket.end(server.refusal), server.refusalMs);
+            return void setTimeout(() => socket.end(server.refusal), typeof server.refusalMs === "number" ? server.refusalMs : server.refusalMs());
           }
           const wait = server.acceptMs?.() ?? 0;
           if (wait > 0) return void setTimeout(() => socket.destroyed || signedIn(), wait);
@@ -216,7 +216,7 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     pglite,
     password: undefined as TestPostgres["password"],
     refusal: fatal("28P01", "password authentication failed"),
-    refusalMs: 0,
+    refusalMs: 0 as TestPostgres["refusalMs"],
     acceptMs: undefined as TestPostgres["acceptMs"],
     refused: 0,
     silent: false,

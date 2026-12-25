@@ -52,12 +52,13 @@ bun run start      # the production server
   file and signs in with `current`; if the server refuses it, the next one uses
   the other password, which stays in use until it is refused too or the file
   changes. A query goes on trying for up to 1 s, so with two wrong passwords
-  the 503 comes that much later. Any other error does not try `next`.
-  PgBouncer's refusal is known by its text, as version 1.26 words it. Open
-  connections go on with the password they signed in with. An empty line 1, a
-  third line, a line break other than LF or CRLF, spaces around a password or
-  more than 8 KiB are refused. A file that is missing or refused counts as the
-  database being away: 503, and the reason, without the content, in the log.
+  the 503 comes that much later. A transaction with its own `limitMs` tries
+  each password once. Any other error does not try `next`. PgBouncer's refusal
+  is known by its text, as version 1.26 words it. Open connections go on with
+  the password they signed in with. An empty line 1, a third line, a line break
+  other than LF or CRLF, spaces around a password or more than 8 KiB are
+  refused. A file that is missing or refused counts as the database being away:
+  503, and the reason, without the content, in the log.
 - **Time limit:** a query, or a whole transaction, has 10 s, the wait for a
   connection included; then it is undone and answers 503. This needs **Postgres
   17 or later**. An older one limits each statement and each pause between two,

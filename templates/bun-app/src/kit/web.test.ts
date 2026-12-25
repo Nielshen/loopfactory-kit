@@ -311,15 +311,17 @@ describe("a private folder", () => {
 
   test("stays with no cache in between, and the browser asks for each file each time", async () => {
     const web = await load({ privateFolders: ["/members/"], immutable: ["/members/assets/"] }, files);
-    for (const path of inside) expect([path, find(web, path)?.response().headers.get("cache-control")]).toEqual([path, "private, no-cache"]);
+    for (const path of inside) expect([path, find(web, path)?.response().headers.get("cache-control")]).toEqual([path, path.endsWith(".js") ? "private, no-cache" : "private, no-store"]);
     const page = find(web, "/members/list.html")?.response();
     expect(await page?.text()).toBe(SECRET);
-    expect(find(web, "/members/list.html", { "if-none-match": page?.headers.get("etag") ?? "" })?.response().headers.get("cache-control")).toBe("private, no-cache");
+    expect(find(web, "/members/list.html", { "if-none-match": page?.headers.get("etag") ?? "" })?.response().headers.get("cache-control")).toBe("private, no-store");
   });
 
   test("can be all there is, the page for a missing file too", async () => {
     const web = await load({ privateFolders: ["/"] }, { ...SITE, "404.html": "gone" });
     for (const path of ["/", "/styles.css", "/missing"]) expect([path, find(web, path)?.isPrivate, ask(web, path)]).toEqual([path, true, undefined]);
+    const routed = await load({ privateFolders: ["/"], spa: true });
+    expect([find(routed, "/items/7")?.isPrivate, ask(routed, "/items/7")]).toEqual([true, undefined]);
   });
 
   test("the file, not the address, is what a missing page and a folder are known by", async () => {

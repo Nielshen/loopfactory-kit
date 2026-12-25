@@ -136,7 +136,7 @@ answers from memory: no path of a request reaches the file system.
 - **Without pages:** delete `src/web/` and `src/kit/web.ts` with its test, the
   script `build` and its call in `dev`, the stage `pages` and its `COPY` in the
   `Containerfile`, `web` in `src/server.ts`, and in `src/server.test.ts` the build
-  and the lines on the page. `GET /` then answers what `src/routes.ts` says.
+  and the lines on the page, and "Add a page" in `AGENTS.md`. `GET /` then answers what `src/routes.ts` says.
 
 | A request for | gets |
 |---|---|
@@ -198,14 +198,19 @@ return async (request) => {
 };
 ```
 
-- A private file goes out as `private, no-cache`, also with a hash in its name: the
-  browser asks again at each use, and without a session it gets the sign-in, not a
-  `304`.
+- What a private page loads goes out as `private, no-cache`, also with a hash in its
+  name: the browser asks again at each use, and without a session it gets the
+  sign-in, not a `304`. The page itself goes out as `private, no-store`: it is not to
+  be kept.
+- **The browser's Back button** may still show the last private page after a
+  sign-out, with the data it had loaded: a browser can keep the whole page in memory
+  and ask nobody. On a shared computer, close the window.
 - Never decide by the address: `/%6dembers/` is `/members/` too. `found.path` is the
   file that would go out.
 - `privateFolders: ["/"]` for an app that has nothing public.
-- With `spa: true` every page is the public `/index.html`, so this hides nothing. The
-  data is kept safe where it comes from: no endpoint answers without a session.
+- With `spa: true` every route is the one `/index.html`, so a private folder hides no
+  route of a public one. The data is kept safe where it comes from: let no endpoint
+  answer without a session.
 
 On the platform this needs nothing in `app.toml` but `kind = "service"` and the
 host. It is not `kind = "static"`, which has no pod.

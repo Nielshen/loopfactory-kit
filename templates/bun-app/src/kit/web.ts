@@ -179,14 +179,16 @@ export async function loadWeb(options: WebOptions): Promise<Web> {
     const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
     const type = TYPES[extension] ?? UNKNOWN_TYPE;
     const isPrivate = privateFolders.some((folder) => path.startsWith(folder));
-    const isForever = !type.startsWith("text/html") && (hasHash(path) || immutable.some((folder) => path.startsWith(folder)));
+    const isPage = type.startsWith("text/html");
+    const isForever = !isPage && (hasHash(path) || immutable.some((folder) => path.startsWith(folder)));
     files.set(path, {
       path,
       ...(await read(path)),
       type,
       isPrivate,
       // A private file whatever its name: the browser asks each time, and so the session is asked for too.
-      cache: isPrivate ? "private, no-cache" : isForever ? "public, max-age=31536000, immutable" : "public, no-cache",
+      // Going back it may not ask, so it is told not to keep a page at all.
+      cache: isPrivate ? `private, ${isPage ? "no-store" : "no-cache"}` : isForever ? "public, max-age=31536000, immutable" : "public, no-cache",
       coded,
     });
   }
@@ -210,7 +212,7 @@ export async function loadWeb(options: WebOptions): Promise<Web> {
       const location = `${path.split("/").map(encodeURIComponent).join("/")}/${url.search}`;
       return found(inside, () => new Response(null, { status: 308, headers: { ...headers, location, "cache-control": inside.cache } }));
     }
-    const index = spa && isPage(path) ? files.get("/index.html") : undefined;
+    const index = spa && isRoute(path) ? files.get("/index.html") : undefined;
     if (index !== undefined) return found(index, () => answer(request, index, headers));
     const missing = files.get("/404.html");
     return missing && found(missing, () => notFound(request, missing, headers));
@@ -293,7 +295,7 @@ function decodedPath(pathname: string): string | undefined {
 const isNotWeb = (path: string) => NOT_WEB.some((own) => path === own || path.startsWith(`${own}/`));
 
 /** A missing file stays missing: taken for a script, `index.html` would only confuse. */
-const isPage = (path: string) => !path.includes("/.") && !path.startsWith("/assets/") && !path.slice(path.lastIndexOf("/")).includes(".");
+const isRoute = (path: string) => !path.includes("/.") && !path.startsWith("/assets/") && !path.slice(path.lastIndexOf("/")).includes(".");
 
 const beforeEnding = (name: string) => new RegExp(`[-.](?:${name})(?:\\.[A-Za-z0-9]+)?\\.[A-Za-z0-9]+$`);
 /** Eight letters and digits with a digit before a letter, or 16 or more hex digits: `main-96ry3rq5.js`, `main.96ry3rq5.js.map`. */

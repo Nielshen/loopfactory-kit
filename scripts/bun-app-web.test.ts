@@ -62,18 +62,21 @@ test('a private page and all it loads need the session, a public one needs none'
   const [, login] = await told('/members/?a=1');
   const back = await browser.signIn(alice, String(login));
   expect(`${back.headers.get('location')}${await back.text()}`).toContain('/members/?a=1');
-  for (const path of ['/members/', ...loaded]) expect([path, ...(await told(path))]).toEqual([path, 200, 'private, no-cache']);
+  expect(await told('/members/')).toEqual([200, 'private, no-store']);
+  for (const path of loaded) expect([path, ...(await told(path))]).toEqual([path, 200, 'private, no-cache']);
   expect(await told('/members')).toEqual([308, '/members/']);
 
   // The page's form signs out: its policy and its referrer let the browser send our own origin.
   const page = await open('/members/');
   expect(page.headers.get('content-security-policy')).toContain("form-action 'self'");
   expect(page.headers.get('referrer-policy')).toBe('same-origin');
-  const known = { 'if-none-match': page.headers.get('etag') ?? '' };
-  expect((await told('/members/', known))[0]).toBe(304);
+  const [script = ''] = loaded;
+  const known = { 'if-none-match': (await open(script)).headers.get('etag') ?? '' };
+  expect((await told(script, known))[0]).toBe(304);
   expect((await browser.open('/auth/logout', { method: 'POST', headers: { origin: ORIGIN } })).status).toBe(200);
   // The browser may still have the file, and is told no longer that it is good.
-  expect((await told('/members/', known))[0]).toBe(303);
+  expect((await told(script, known))[0]).toBe(303);
+  expect((await told('/members/'))[0]).toBe(303);
   // A request that names another origin where a session needs ours is refused, not passed on.
   await browser.signIn();
   expect((await told('/members/', { upgrade: 'websocket', origin: 'https://other.example.com' }))[0]).toBe(403);

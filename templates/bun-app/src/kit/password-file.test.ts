@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rename, rm } from "node:fs/promises";
-import { type AddressInfo, createServer } from "node:net";
+import { type AddressInfo, connect as dial, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database, DatabaseUnavailable } from "./db.ts";
@@ -43,7 +43,7 @@ describe("the file", () => {
     for (const [content, why] of wrong) {
       const error = (await read(content).catch((e: unknown) => e)) as Error;
       expect(error).toBeInstanceOf(Error);
-      expect(error.message).toContain(`${file} ${why}`);
+      expect(error.message).toContain(`DATABASE_PASSWORD_FILE: the file ${why}`);
       expect([error.message, error.stack, Bun.inspect(error.cause), JSON.stringify(error)].join()).not.toContain("hunter2");
     }
   });
@@ -56,7 +56,7 @@ describe("the file", () => {
     expect(await waiting).toBe("one");
     await rm(file);
     await expect(source.password()).rejects.toThrow("cannot be read (ENOENT)");
-    await expect(passwordFile(dir).password()).rejects.toThrow(`${dir} cannot be read (E`);
+    await expect(passwordFile(dir).password()).rejects.toThrow("DATABASE_PASSWORD_FILE: the file cannot be read (E");
   });
 
   test("gives the other password after a refusal, and `current` again after a change", async () => {
@@ -172,6 +172,14 @@ describe("signing in", () => {
     db = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file });
   });
   afterEach(() => db.close());
+  /** The client has read that its connections were cut: a later one has come and gone. A sleep can end before that on a busy machine. */
+  const heard = () =>
+    new Promise<void>((resolve, reject) => {
+      const socket = dial({ host: "127.0.0.1", port: postgres.port });
+      socket.once("error", reject);
+      socket.once("close", () => resolve());
+      socket.once("connect", () => socket.destroy());
+    });
   const works = async () => expect(await db.sql`select 1 as a`).toEqual([{ a: 1 }]);
 
   test("a password changed between two connections needs no restart and ends none that is open", async () => {
@@ -286,7 +294,7 @@ describe("signing in", () => {
     // And back, with the same file.
     postgres.password = "one";
     postgres.cut();
-    await Bun.sleep(50);
+    await heard();
     const answers = await Promise.allSettled(Array.from({ length: 40 }, () => db.sql`select 1`));
     expect(answers.filter(({ status }) => status === "rejected")).toEqual([]);
   }, 20_000);
@@ -407,12 +415,12 @@ describe("signing in", () => {
     await Promise.all(Array.from({ length: 5 }, () => db.sql`select 1`));
     await Bun.sleep(80);
     postgres.cut();
-    await Bun.sleep(30);
+    await heard();
     await Bun.write(file, "one\ntwo");
     await works();
     postgres.password = "two";
     postgres.cut();
-    await Bun.sleep(30);
+    await heard();
     for (let query = 0; query < 5; query += 1) await works();
   });
 
@@ -452,8 +460,7 @@ describe("signing in", () => {
       if (own > 0) await db.transaction(({ sql }) => sql`select 1`, { limitMs: 5_000 });
       if (step === "all lost") postgres.cut();
       if (step === "unused lost") postgres.cut("unused");
-      // The client hears of it.
-      if (step.endsWith("lost")) await Bun.sleep(10);
+      if (step.endsWith("lost")) await heard();
       postgres.refused = 0;
       const answers = Promise.allSettled([
         ...Array.from({ length: queries }, () => db.sql`select 1`),
@@ -485,6 +492,36 @@ describe("signing in", () => {
     expect(postgres.refused).toBe(1);
     await app.close();
   }, 10_000);
+
+  test("the second try has only what is left of the time limit, and a sign-in that works after it runs nothing", async () => {
+    await Bun.write(file, "one\ntwo");
+    postgres.password = "two";
+    await db.sql`create table late (a int)`;
+    // Refused after 1 s, and signed in 3.7 s after the start: past the limit, but not past a second whole one.
+    Object.assign(postgres, { refusalMs: 1_000, acceptMs: () => 2_700 });
+    for (const own of [false, true]) {
+      const app = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: file }, { queryMs: 3_000 });
+      const from = performance.now();
+      const answer = own ? app.transaction(({ sql }) => sql`insert into late values (1)`, { limitMs: 3_000 }) : app.sql`insert into late values (1)`;
+      await expect(answer).rejects.toThrow("password authentication failed");
+      expect(performance.now() - from).toBeWithin(2_900, 3_500);
+      await Bun.sleep(1_000);
+      await app.close();
+    }
+    expect(await db.sql`select a from late`).toEqual([]);
+    await db.sql`drop table late`;
+  }, 20_000);
+
+  test("the file is not named in any message: its path may be the password, put there by mistake", async () => {
+    postgres.password = "one";
+    for (const wrong of ["hunter2", "hunter2/again", "hunter2".repeat(100)]) {
+      const app = connect({ DATABASE_URL: postgres.url, DATABASE_PASSWORD_FILE: wrong });
+      const error = (await app.sql`select 1`.catch((e: unknown) => e)) as Error;
+      await app.close();
+      expect(error.message).toContain("DATABASE_PASSWORD_FILE: the file cannot be read (E");
+      expect([error.stack, Bun.inspect(error), Bun.inspect(error.cause), JSON.stringify(error)].join()).not.toContain("hunter2");
+    }
+  });
 
   test("the file wins over a password in the URL, which does not stand in for it either", async () => {
     postgres.password = "one";

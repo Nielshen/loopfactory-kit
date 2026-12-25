@@ -137,6 +137,8 @@ interface Trying {
   readonly tries?: number;
   readonly tryMs?: number;
   readonly begins?: (() => void) | undefined;
+  /** The time was over while a further try still waited for its connection. */
+  readonly gaveUp?: () => void;
 }
 
 function database(settings: Settings, login: PasswordFile | undefined, { max, queryMs }: Required<DatabaseOptions>): Database {
@@ -157,12 +159,15 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
    * that takes too long, also when it is this app that does not go on.
    */
   const transact = async <T>(client: postgres.Sql, limitMs: number, run: (tx: Transaction) => Promise<T>, trying: Trying = {}): Promise<T> => {
-    const { file = login, tries = Number.POSITIVE_INFINITY, tryMs = limitMs / 2, begins } = trying;
+    const { file = login, tries = Number.POSITIVE_INFINITY, tryMs = limitMs / 2, begins, gaveUp } = trying;
     const from = performance.now();
     let begun = false;
+    let late = false;
     let committing = false;
     const once = async (): Promise<T> => {
       const { value } = await client.begin(async (tx) => {
+        // The caller has its answer already: nothing may run any more.
+        if (late) throw new Error("over the time limit");
         begun = true;
         begins?.();
         const left = Math.max(1, limitMs - (performance.now() - from));
@@ -181,15 +186,31 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
       });
       return value as T;
     };
+    /** The client gives each try the whole limit to wait for a connection; a further one has only what is left. */
+    const again = (refusal: unknown) =>
+      new Promise<T>((resolve, reject) => {
+        const stop = () => {
+          if (begun) return;
+          late = true;
+          gaveUp?.();
+          reject(refusal);
+        };
+        const timer = setTimeout(stop, limitMs - (performance.now() - from));
+        once()
+          .then(resolve, reject)
+          .finally(() => clearTimeout(timer));
+      });
+    let refusal: unknown;
     let until = from + tryMs;
     for (let tried = 1; ; tried += 1) {
       try {
-        return await once();
+        return await (tried === 1 ? once() : again(refusal));
       } catch (error) {
         // Refused at the sign-in, so nothing was sent: again, with the other password of the file.
-        const other = !begun && refusedLogin(error) && (await file?.refused(limitMs - (performance.now() - from))) === true;
+        const other = !late && !begun && refusedLogin(error) && (await file?.refused(limitMs - (performance.now() - from))) === true;
         if (tried === 1) until = Math.min(until, performance.now() + OTHER_PASSWORD_MS);
         if (!other || tried === tries || performance.now() > until) throw explained(error, committing);
+        refusal = error;
         await Bun.sleep(PAUSE_MS);
       }
     }
@@ -203,11 +224,12 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
       if (limitMs === undefined) return transact(pool, queryMs, run);
       const file = login?.own();
       const own = open(1, limitMs, file);
+      let timeout = 1;
       try {
         // One sign-in at a time, so each password is tried once.
-        return await transact(own, limitMs, run, { file, tries: 2, begins: file?.worked });
+        return await transact(own, limitMs, run, { file, tries: 2, begins: file?.worked, gaveUp: () => void (timeout = 0) });
       } finally {
-        await own.end({ timeout: 1 });
+        await own.end({ timeout });
       }
     },
     ready: async (withinMs) => {

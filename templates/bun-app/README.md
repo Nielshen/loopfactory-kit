@@ -78,9 +78,11 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   password, which stays in use until it is refused too or the file changes. A
   query goes on trying for up to 1 s, so with two wrong passwords the 503 comes
   that much later. A transaction with its own `limitMs` tries each password
-  once. Any other error does not try `next`. PgBouncer's refusal is known by
-  its text, as version 1.26 words it. Open connections go on with the password
-  they signed in with. An empty line 1, a third line, a line break other than
+  once; it has a connection of its own and so no pause in common with others:
+  with two wrong passwords each such transaction makes two sign-ins. Any other
+  error does not try `next`. PgBouncer's refusal is known by its text, as
+  version 1.26 words it. Open connections go on with the password they signed in
+  with. An empty line 1, a third line, a line break other than
   LF or CRLF, spaces around a password or more than 8 KiB are refused. A file
   that is missing or refused counts as the database being away: 503, and the
   reason, without the content, in the log.

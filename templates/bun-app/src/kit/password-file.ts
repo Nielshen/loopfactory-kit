@@ -6,7 +6,8 @@
  *           server refused `current`
  *
  * The file is read again for each new connection; those that are open stay.
- * No message here holds anything of what the file says.
+ * No message here holds anything of what the file says, nor its path: someone
+ * may have put the password there instead.
  */
 const MAX_BYTES = 8 * 1024;
 const AGAIN_MS = 100;
@@ -50,7 +51,7 @@ export function passwordFile(path: string): PasswordFile {
 }
 
 function at(path: string, place: Place): PasswordFile {
-  const lines = async () => parse(path, await read(path));
+  const lines = async () => parse(await read(path));
   let given: string | undefined;
   let look: Promise<readonly string[]> | undefined;
   return {
@@ -80,6 +81,8 @@ function at(path: string, place: Place): PasswordFile {
   };
 }
 
+const refuse = (why: string) => new PasswordFileError(`DATABASE_PASSWORD_FILE: the file ${why}`);
+
 function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("too slow")), ms);
@@ -96,15 +99,14 @@ async function read(path: string): Promise<Uint8Array> {
       const code = (error as { code?: unknown }).code;
       // Kubernetes swaps a mounted Secret whole, but between the two the path can be gone for a moment.
       if (code !== "ENOENT" || again) {
-        throw new PasswordFileError(`DATABASE_PASSWORD_FILE: ${path} cannot be read (${typeof code === "string" ? code : "unknown reason"})`);
+        throw refuse(`cannot be read (${typeof code === "string" ? code : "unknown reason"})`);
       }
       await Bun.sleep(AGAIN_MS);
     }
   }
 }
 
-function parse(path: string, bytes: Uint8Array): readonly string[] {
-  const refuse = (why: string) => new PasswordFileError(`DATABASE_PASSWORD_FILE: ${path} ${why}`);
+function parse(bytes: Uint8Array): readonly string[] {
   if (bytes.length > MAX_BYTES) throw refuse(`is larger than ${MAX_BYTES} bytes`);
   let text: string;
   try {

@@ -67,6 +67,13 @@ export interface DatabaseOptions {
  */
 const OTHER_PASSWORD_MS = 1_000;
 const PAUSE_MS = 30;
+/**
+ * The longest the client stays away after a failed sign-in, in seconds; a
+ * query in that time fails at once. So this is also how long the app is still
+ * away once the database or the password is back. The client's own 20 s cost
+ * a sign-in every 10 to 20 s at the least; this costs one every 2.5 to 5 s.
+ */
+export const PAUSE_MAX_S = 5;
 const DEFAULTS = { max: 5, queryMs: 10_000 };
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -147,7 +154,7 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
     // `cancel_timeout`: how long a server that is asked to stop a query may stay silent before the connection is closed.
     const limits = { max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit) };
     // The client asks for the password again for each connection.
-    return postgres({ ...settings, ...limits, ...(file && { password: file.password, backoff: pause(size) }) });
+    return postgres({ ...settings, ...limits, backoff: pause(size), ...(file && { password: file.password }) });
   };
   const pool = open(max, queryMs);
 
@@ -286,10 +293,13 @@ const PGBOUNCER_REFUSAL = { state: "08P01", texts: ["password authentication fai
 /**
  * The client's own pause in seconds after so many failures in a row, but a
  * pool of `size` that failed as a whole counts as one: else a change of the
- * password, which every sign-in under way meets, costs seconds.
+ * password, or a database that was away for a moment, which every sign-in
+ * under way meets, costs seconds. Half of it is
+ * by chance (`random`, 0 to 1), and it never exceeds `PAUSE_MAX_S`. Exported
+ * for its test.
  */
-function pause(size: number): (failures: number) => number {
-  return (failures) => (0.5 + Math.random() / 2) * Math.min(3 ** Math.max(1, failures - size + 1) / 100, 20);
+export function pause(size: number, random: () => number = Math.random): (failures: number) => number {
+  return (failures) => (0.5 + random() / 2) * Math.min(3 ** Math.max(1, failures - size + 1) / 100, PAUSE_MAX_S);
 }
 
 /** The server said no to the password: Postgres's SQLSTATE class 28, or the pooler. */

@@ -19,9 +19,10 @@ bun run start      # the production server
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
 `schema.ts` (server), `client.ts` (browser), `db.ts` with `db-errors.ts` and
 `password-file.ts`, `secret.ts`, `mounted-file.ts` (which those two read their
-files with), `http.ts`, `migrate.ts` with `migrations/` (how the files are
-read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
-`dev.ts`, which never reach the image.
+files with), `http.ts`, `jobs.ts` (what runs on a schedule), `migrate.ts` with
+`migrations/` (how the files are read, checked and run, a copy of
+`@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which never reach the
+image.
 
 ## After copying it
 
@@ -36,12 +37,17 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
    - `migrations/`, its `COPY` in the `Containerfile`, and in `package.json` the
      script `migrate` and `bun run migrate check` in `check`
    - `src/items.ts` and `src/items.test.ts`, and its line in `src/routes.ts`
+   - `src/jobs.ts`, and in `src/server.ts` what uses `jobs` and `runner`: whose
+     turn it is stands in the database
    - what uses `db` or `sql` in `src/server.ts` and `src/context.ts`, and with it
      `src/test-app.ts` and the tests in `src/server.test.ts` that need it
-   - in `AGENTS.md` the migrations, the steps of a table and the rules on SQL
-   - `dev`: `bun --watch src/server.ts`; `src/kit/dev.ts` starts a database
-   - in `src/kit/`: `db.ts`, `password-file.ts`, `migrate.ts`, `migrations/`,
-     `testing.ts`, `dev.ts` and the tests of the first three; then the packages
+   - in `AGENTS.md` the migrations, the steps of a table, the jobs and the rules on SQL
+   - `src/web/main.ts`: the example page shows the items, so write your own, or take
+     the pages out too ("Web files")
+   - `dev`: `bun run build && bun --watch src/server.ts`, without pages only the
+     second; `src/kit/dev.ts` starts a database
+   - in `src/kit/`: `db.ts`, `password-file.ts`, `migrate.ts`, `jobs.ts`, `migrations/`,
+     `testing.ts`, `dev.ts` and the tests of the first four; then the packages
      `postgres` and `@electric-sql/pglite`. `db-errors.ts` stays: `endpoint.ts`
      reads it. So does `mounted-file.ts`: `secret.ts` reads it.
 
@@ -108,7 +114,37 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   17 or later**. An older one limits each statement and each pause between two,
   but not their sum.
 - **`SIGTERM`** closes the port, finishes the open requests and exits 0. After
-  10 s it cuts what is still open and exits 1.
+  10 s it cuts what is still open and exits 1. A job that is on is told to stop
+  and has 5 s; it begins again with the next start.
+- **Jobs** (`src/jobs.ts`, how in [AGENTS.md](AGENTS.md)) run inside the app, so
+  only while it runs.
+  - The database decides what is due and who runs it, by its own clock, in the
+    table `kit_jobs`: two copies of the app do not both begin a run. A run begins
+    up to 30 s late, at a minute that follows from the names of app and job.
+  - A time that passed while the app was away is made up for once, at the start.
+    A new job waits for its first time. A run that fails is not repeated before
+    the next one. A daily job so waits a day.
+  - A run whose process died keeps the job for its time limit and 30 s. It is
+    then told as `lost`, and the job begins at its next time.
+  - **A run that ignores its signal** goes on after its limit, as nothing can end
+    it. While it does, this copy of the app does not begin the job again, so at
+    most one run of a job hangs. **A job that hangs for good stands still until the
+    app starts again,** by a release or a restart. The line of that run says so,
+    and so does the job's last error. Another copy of the app does begin the job:
+    then two run at once.
+  - Each run that ended writes one line to the log, always with the same fields:
+
+    ```json
+    {"level":"error","event":"job","job":"pull-prices","outcome":"failed","ms":1204,"error":"OutboundError: api.example.com cannot be reached"}
+    ```
+
+    `outcome` is `succeeded`, `failed`, `timeout`, `stopped` or `lost`. A line
+    with `event` `jobs` says that the table cannot be read, so nothing runs.
+    **No alert reads these lines yet:** nobody gets a message.
+  - An app copied before the kit had jobs takes `src/kit/jobs.ts`,
+    `src/kit/endpoint.ts`, `src/jobs.ts`, the lines with `jobs` and `runner` in
+    `src/server.ts`, and `migrations/0002_create_kit_jobs.sql` as its next
+    migration.
 - **Memory:** a release or a restart starts the app anew. Keep nothing in memory
   that must survive.
 - **Migrations:** the start runs what is missing in `migrations/`, in one
@@ -219,7 +255,8 @@ host. It is not `kind = "static"`, which has no pod.
 
 - **Sleep.** The platform refuses `[scaling]` in `app.toml` so far and runs one
   copy. Once it can, the app scales to zero after `idle_seconds` without a
-  request, and the next one waits for the start.
+  request, and the next one waits for the start. Not for an app with jobs: only a
+  request wakes it. Planned: jobs in `app.toml` that the platform starts itself.
 - **A check of `app.toml`** in `bun run check`. It needs `@loopfactory/manifest`
   on npm, or a copy of its parser in `src/kit/`.
 - **Sign-in. Every endpoint is public,** the deletes too. Before real data, add

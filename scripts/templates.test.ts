@@ -270,8 +270,8 @@ test('bun-app keeps the names a static site keeps for a year', () => {
 });
 
 test("the migrations of bun-app, and those a package gives it, pass its check", async () => {
-  for (const dir of ['templates/bun-app/migrations', 'packages/files/migrations']) {
-    expect([dir, await checkMigrations(new URL(`../${dir}`, import.meta.url).pathname)]).toEqual([dir, { count: 1, findings: [] }]);
+  for (const [dir, count] of [['templates/bun-app/migrations', 2], ['packages/files/migrations', 1]] as const) {
+    expect([dir, await checkMigrations(new URL(`../${dir}`, import.meta.url).pathname)]).toEqual([dir, { count, findings: [] }]);
   }
 });
 

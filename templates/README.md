@@ -8,7 +8,7 @@ dependencies.
 
 | Path | What |
 |---|---|
-| `bun-app/` | a CRUD app in TypeScript on Bun with one runtime package: Postgres with migrations, endpoints with one schema for server and typed client, outgoing HTTP to the hosts in `app.toml`, its built pages from its own pod with a strict content security policy, tests on PGlite without Docker, open requests finished on `SIGTERM`, a non-root image for a read-only root file system |
+| `bun-app/` | a CRUD app in TypeScript on Bun with one runtime package: Postgres with migrations, endpoints with one schema for server and typed client, outgoing HTTP to the hosts in `app.toml`, its built pages from its own pod with a strict content security policy, jobs on a schedule, tests on PGlite without Docker, open requests finished on `SIGTERM`, a non-root image for a read-only root file system |
 | `static-site/` | a static site without pods (`kind = "static"`): Bun bundles the pages into the directory `app.toml` names, with content-hashed files in `assets/`; it refuses foreign scripts, styles and fonts, missing `alt` texts and pages over their size budget |
 | `portal/` | the Loopfactory console as a native Rust server in a container (`hyper` and `axum`, `async-nats`, non-root, read-only root file system) that serves its embedded UI (Vite, React, Tailwind, shadcn/ui on `@loopfactory/tokens`, mock data for now) and reserves `/api` |
 | `wasm-app/` | a tenant app as a wasmCloud 2 Rust component: `wasi:http` with an embedded React frontend, config, NATS request/reply and key-value behind thin adapters |

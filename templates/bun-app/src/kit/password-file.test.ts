@@ -3,7 +3,7 @@ import { mkdtemp, rename, rm } from "node:fs/promises";
 import { type AddressInfo, connect as dial, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, type Database, DatabaseUnavailable } from "./db.ts";
+import { connect, type Database, DatabaseUnavailable, PAUSE_MAX_S, pause } from "./db.ts";
 import { passwordFile } from "./password-file.ts";
 import { startPostgres, type TestPostgres } from "./testing.ts";
 
@@ -262,10 +262,30 @@ describe("signing in", () => {
     expect(asked).toBeGreaterThan(50);
     // The client waits longer after each refusal.
     expect(postgres.refused).toBeLessThan(12);
-    // Either line works again: were it the one tried second, the client's pause, by now of seconds, would come twice.
+    // Either line works again: were it the one tried second, the client's pause would come twice.
     postgres.password = ["one-secret", "two-secret"];
-    await db.ready(5_000);
-  }, 10_000);
+    const { refused } = postgres;
+    // The app is back after what is left of one pause, however many refusals there were. Twice its longest: the other half is for a busy machine.
+    await db.ready(2 * PAUSE_MAX_S * 1000);
+    expect(postgres.refused).toBe(refused);
+  }, 20_000);
+
+  test("the pause after a refusal: one for a pool that failed as a whole, then longer, and never more than 5 s", () => {
+    expect(PAUSE_MAX_S).toBe(5);
+    for (const size of [1, 5]) {
+      const [shortest, longest] = [pause(size, () => 0), pause(size, () => 1)];
+      const whole = Array.from({ length: size }, (_, at) => at + 1);
+      for (const failures of whole) expect([shortest(failures), longest(failures)]).toEqual([0.015, 0.03]);
+      const later = Array.from({ length: 40 }, (_, more) => longest(size + more));
+      expect(later.slice(0, 6)).toEqual([0.03, 0.09, 0.27, 0.81, 2.43, PAUSE_MAX_S]);
+      for (const [at, seconds] of later.entries()) {
+        expect(seconds).toBeLessThanOrEqual(PAUSE_MAX_S);
+        expect(shortest(size + at)).toBe(seconds / 2);
+        if (at > 0) expect(seconds).toBeGreaterThanOrEqual(later[at - 1] as number);
+      }
+      expect(pause(size)(size + 40)).toBeWithin(PAUSE_MAX_S / 2, PAUSE_MAX_S + 1e-9);
+    }
+  });
 
   test("many at once: at most one refusal per connection of the pool, and none after that", async () => {
     await Bun.write(file, "one\ntwo");

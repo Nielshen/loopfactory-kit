@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { connect, type Database, type Sql } from "./db.ts";
-import { type Job, type JobOptions, type JobRunner, type Jobs, jobStates, startJobs } from "./jobs.ts";
+import { type Job, type JobOptions, type JobRunner, type Jobs, jobStates, spreadOf, startJobs } from "./jobs.ts";
 import { migrate } from "./migrate.ts";
 import { startPostgres, type TestPostgres } from "./testing.ts";
 
@@ -13,6 +13,8 @@ let postgres: TestPostgres;
 let db: Database;
 let runners: JobRunner[];
 let log: Entry[];
+/** Of this test, from its first start on. */
+let app: string | undefined;
 
 // Long, for a busy machine: each test starts a database and waits for real runs, and none measures how fast.
 setDefaultTimeout(30_000);
@@ -22,6 +24,7 @@ beforeEach(async () => {
   await migrate(db);
   runners = [];
   log = [];
+  app = undefined;
 });
 afterEach(async () => {
   await Promise.all(runners.map((runner) => runner.stop()));
@@ -29,8 +32,22 @@ afterEach(async () => {
   await postgres.close();
 });
 
+/**
+ * An app's name with which none of these jobs has its time of the hour within
+ * five minutes from now. At that time a job begins, and rightly so: a test that
+ * says "not again" must not meet it.
+ */
+const quietApp = (names: readonly string[]): string => {
+  const now = Date.now() / 1000;
+  const isFar = (name: string, candidate: string) => {
+    const left = (((spreadOf(candidate, name) - now) % 3600) + 3600) % 3600;
+    return left > 300 && left < 3300;
+  };
+  for (let n = 0; ; n += 1) if (names.every((name) => isFar(name, `web-${n}`))) return `web-${n}`;
+};
 const start = async (jobs: Jobs<Context>, options: JobOptions = {}, on = db) => {
-  const runner = await startJobs(jobs, { sql: on.sql }, { log: (entry) => log.push(entry), app: "web", pollMs: 20, graceMs: 100, ...options });
+  app ??= quietApp(Object.keys(jobs));
+  const runner = await startJobs(jobs, { sql: on.sql }, { log: (entry) => log.push(entry), app, pollMs: 20, graceMs: 100, ...options });
   runners.push(runner);
   return runner;
 };
@@ -75,9 +92,10 @@ const deaf = () => {
 };
 /** Another copy of the app, as a process of its own; `start(run)` in `code` starts its one job, `pull`. `next` is its next line. */
 const copyOfApp = (code: string) => {
+  app ??= quietApp(["pull"]);
   const head = `import { connect } from "./db.ts";
     import { startJobs } from "./jobs.ts";
-    const start = (run) => startJobs({ pull: { everyMinutes: 60, limitSeconds: 60, run } }, { sql: connect(process.env).sql }, { app: "web", pollMs: 20 });`;
+    const start = (run) => startJobs({ pull: { everyMinutes: 60, limitSeconds: 60, run } }, { sql: connect(process.env).sql }, { app: ${JSON.stringify(app)}, pollMs: 20 });`;
   const env = { ...process.env, DATABASE_URL: postgres.url };
   const child = Bun.spawn([process.execPath, "-e", head + code], { cwd: import.meta.dir, env, stdout: "pipe", stderr: "inherit" });
   const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();

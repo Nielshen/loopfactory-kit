@@ -206,10 +206,12 @@ function planned(app: string, name: string, { everyMinutes, dailyHour, limitSeco
   const every = everyMinutes === undefined ? 86_400 : everyMinutes * 60;
   const longest = Math.min(MAX_LIMIT_SECONDS, every);
   if (!within(limitSeconds, 1, longest)) throw refuse(`\`limitSeconds\` is a whole number from 1 to ${longest}`);
-  // Not all apps of a machine at the full hour.
-  const spread = createHash("sha256").update(`${app}/${name}`).digest().readUInt32BE();
+  const spread = spreadOf(app, name);
   return { name, every, at: dailyHour === undefined ? spread % every : dailyHour * 3600 + (spread % 3600), lease: limitSeconds + margin };
 }
+
+/** Not all apps of a machine at the full hour: a job's second is this, within its hour or its interval. Exported for its test. */
+export const spreadOf = (app: string, name: string): number => createHash("sha256").update(`${app}/${name}`).digest().readUInt32BE();
 
 const within = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
 

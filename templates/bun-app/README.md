@@ -6,7 +6,8 @@ client `postgres`), as an OCI image for a Kata microVM. Adding a feature:
 
 ```sh
 bun install        # from bun.lock, like the image: commit it with every change of package.json
-bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
+bun run build      # the pages: src/web/ into dist/
+bun run dev        # both: http://localhost:8080 with a database in memory (PGlite, no Docker)
 bun test           # every test, each file with its own database
 bun run typecheck
 bun run migrate check   # what may stand in migrations/; needs no database
@@ -41,7 +42,10 @@ image.
    - what uses `db` or `sql` in `src/server.ts` and `src/context.ts`, and with it
      `src/test-app.ts` and the tests in `src/server.test.ts` that need it
    - in `AGENTS.md` the migrations, the steps of a table, the jobs and the rules on SQL
-   - `dev`: `bun --watch src/server.ts`; `src/kit/dev.ts` starts a database
+   - `src/web/main.ts`: the example page shows the items, so write your own, or take
+     the pages out too ("Web files")
+   - `dev`: `bun run build && bun --watch src/server.ts`, without pages only the
+     second; `src/kit/dev.ts` starts a database
    - in `src/kit/`: `db.ts`, `password-file.ts`, `migrate.ts`, `jobs.ts`, `migrations/`,
      `testing.ts`, `dev.ts` and the tests of the first four; then the packages
      `postgres` and `@electric-sql/pglite`. `db-errors.ts` stays: `endpoint.ts`
@@ -154,6 +158,99 @@ image.
   release, as a role that owns only this app's schema, and the app's own role
   never changes it.
 
+## Web files
+
+`bun run build` bundles `src/web/` into `dist/`, and `src/kit/web.ts` serves that
+folder from the app's own pod. It reads the folder once, at the start, and
+answers from memory: no path of a request reaches the file system.
+
+- **Another build,** such as Vite's: let the script `build` write to `dist/`. If it
+  needs packages, install them in the stage `pages` of the `Containerfile`.
+  `immutable: ["/assets/"]` says that every name there changes with its content;
+  a file that keeps its name must lie elsewhere.
+- **In `bun run dev`** a change of a page needs `bun run build` and a restart.
+- **Without pages:** delete `src/web/` and `src/kit/web.ts` with its test, the
+  script `build` and its call in `dev`, the stage `pages` and its `COPY` in the
+  `Containerfile`, `web` in `src/server.ts`, and in `src/server.test.ts` the build
+  and the lines on the page, and "Add a page" in `AGENTS.md`. `GET /` then answers what `src/routes.ts` says.
+
+| A request for | gets |
+|---|---|
+| a file | its type, an `ETag`, `304` to who has it, parts of it (`Range`, which video in Safari needs), and `main.js.br` or `main.js.gz` where the build made one |
+| `/` or `/docs/` | the `index.html` there; `/docs` is sent to `/docs/` |
+| a page without a file | with `spa: true` the `index.html`, for an app that routes in the browser; not below `/assets/`, and not for a name with a dot |
+| anything else | `404.html` with status 404 if there is one, else what the endpoints say: 404 as JSON |
+| `/api`, `/auth`, `/healthz` | never a file. Keep endpoints below `/api`: elsewhere a file, `spa` or `404.html` would answer a `GET` first |
+
+- **Kept for a year** is what lies in an `immutable` folder or shows a hash in its
+  name (`main-96ry3rq5.js`), except in a private folder. A page and every other
+  name is asked for again each time (`no-cache`), which costs a `304`.
+- **Never served,** and named in the log at the start: a name that begins with a
+  dot, also of a folder, and source maps. `include: ["/.well-known/security.txt"]`
+  serves one all the same.
+- **The start ends with a reason** when the folder is missing, holds a link or a name
+  no request can reach, when an option is not valid, or past a limit: 2,000 files,
+  8 MiB for one, 32 MiB for all, which stay in memory (`maxFiles`, `maxFileBytes`,
+  `maxBytes`). Large downloads do not belong here: the platform ends an answer
+  after 25 s.
+- **A page loads and calls only what comes from the app itself:** no script or
+  style in the HTML, no other host, no frame around it. A page that needs more
+  says in the console of the browser what was refused. Add just that:
+
+  ```ts
+  loadWeb({ dir, csp: { "connect-src": ["https://api.example.com"] }, headers: { "cross-origin-opener-policy": "same-origin-allow-popups" } });
+  ```
+
+  For a script in the HTML add its hash (`"'sha256-...'"`, with both quotes), never
+  `'unsafe-inline'`. `strict-transport-security` comes from the platform's route.
+
+**Pages behind a sign-in,** with `@loopfactory/auth` (see "Not here yet"), lie in a
+folder of their own, built on their own: **what a private page loads is private only
+if it lies in that folder too,** as `/assets/` is for everybody. For `src/members/`
+add to the script `build`:
+
+```sh
+bun build src/members/index.html --outdir dist/members --minify --public-path /members/ --chunk-naming 'assets/[name]-[hash].[ext]' --asset-naming 'assets/[name]-[hash].[ext]'
+```
+
+and to `loadWeb` `privateFolders: ["/members/"]`. `web.handle` serves nothing from
+there. `web.find` does, and says so; the session comes first:
+
+```ts
+return async (request) => {
+  const answer = await auth.handle(request);
+  if (answer !== undefined) return answer;
+  const found = web.find(request);
+  if (found === undefined) return endpoints(request);
+  if (!found.isPrivate) return found.response();
+  try {
+    if ((await auth.session(request)) !== undefined) return found.response();
+  } catch (error) {
+    if (error instanceof AuthError) return error.response();
+    throw error;
+  }
+  const { pathname, search } = new URL(request.url);
+  return Response.redirect(`/auth/login?return_to=${encodeURIComponent(pathname + search)}`, 303);
+};
+```
+
+- The scripts, styles, fonts and images of a private page go out as `private,
+  no-cache`, also with a hash in the name: the browser asks again at each use, and
+  without a session it gets the sign-in, not a `304`. The page itself, a PDF and
+  every other file go out as `private, no-store`: they are not to be kept.
+- **The browser's Back button** may still show the last private page after a
+  sign-out, with the data it had loaded: a browser can keep the whole page in memory
+  and ask nobody. On a shared computer, close the window.
+- Never decide by the address: `/%6dembers/` is `/members/` too. `found.path` is the
+  file that would go out.
+- `privateFolders: ["/"]` for an app that has nothing public.
+- With `spa: true` every route is the one `/index.html`, so a private folder hides no
+  route of a public one. The data is kept safe where it comes from: let no endpoint
+  answer without a session.
+
+On the platform this needs nothing in `app.toml` but `kind = "service"` and the
+host. It is not `kind = "static"`, which has no pod.
+
 ## Not here yet
 
 - **Sleep.** The platform refuses `[scaling]` in `app.toml` so far and runs one
@@ -168,8 +265,6 @@ image.
   `db` as its `sql`, its `handle` before the app's own handler, its `session` in
   `createApp`. It is not on npm yet, and the platform refuses `[login]` in
   `app.toml` so far.
-- **Pages.** The server answers JSON only. `client.ts` expects a page on the
-  same origin; a page needs its own `content-security-policy`.
 - **Files.** `@loopfactory/files` fits as it is: take its `0001_files.sql` as
   your next migration, pass `db` from `src/server.ts` to
   `postgresFileRepository(db)`, and send `/api/files` to its handler before

@@ -98,13 +98,17 @@ pub fn is_cookie_value(value: &str) -> bool {
 /// across all its `Cookie` headers. Pairs are split on the raw bytes, so
 /// one pair that is not ASCII (another host of the parent domain may set
 /// such a cookie) is skipped alone and does not hide the others.
+///
+/// Around a pair only space and tab are left out (RFC 6265, `OWS`). Any
+/// other blank belongs to the name: a browser holds `\u{2000}__Host-x` to
+/// none of the rules of `__Host-x`, so here it must not become that name.
 pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut values = headers
         .get_all(COOKIE)
         .iter()
         .flat_map(|header| header.as_bytes().split(|b| *b == b';'))
         .filter_map(|pair| std::str::from_utf8(pair).ok())
-        .filter_map(|pair| pair.trim().split_once('='))
+        .filter_map(|pair| pair.trim_matches([' ', '\t']).split_once('='))
         .filter(|(key, _)| *key == name)
         .map(|(_, value)| value);
     match (values.next(), values.next()) {
@@ -172,6 +176,25 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(session_handle(&h).as_deref(), Some("fx-default-owner-0001"));
+        // Neither is a blank that is not space or tab left out of a name.
+        for blank in [
+            "\u{a0}", "\u{85}", "\u{1680}", "\u{2000}", "\u{2028}", "\u{3000}",
+        ] {
+            for name in [
+                format!("{blank}__Host-lf_session"),
+                format!(" {blank} __Host-lf_session"),
+                format!("__Host-lf_session{blank}"),
+            ] {
+                let mut h = HeaderMap::new();
+                let line = format!("a=1; {name}=fx-default-owner-0001");
+                h.insert(COOKIE, HeaderValue::from_bytes(line.as_bytes()).unwrap());
+                assert_eq!(session_handle(&h), None, "{name:?}");
+                // Nor does it hide the real one.
+                let line = format!("{line};\t__Host-lf_session=fx-default-owner-0002");
+                h.insert(COOKIE, HeaderValue::from_bytes(line.as_bytes()).unwrap());
+                assert_eq!(session_handle(&h).as_deref(), Some("fx-default-owner-0002"));
+            }
+        }
         // A name without the prefix is another cookie.
         let h = with_cookies(&["lf_session=abcdefghijklmnop"]);
         assert_eq!(session_handle(&h), None);

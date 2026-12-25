@@ -9,7 +9,7 @@ for it is `createApp` in `src/server.ts`, see the README.
 
 ## Add a resource
 
-1. `migrations/0002_create_<name>.sql`: the next number, plain SQL. Never edit
+1. `migrations/0003_create_<name>.sql`: the next number, plain SQL. Never edit
    a file that has run; write the next one. `bun run migrate check` names what
    may not stand in one, such as `COMMIT` or `CREATE EXTENSION`, and what to do
    instead.
@@ -22,17 +22,63 @@ for it is `createApp` in `src/server.ts`, see the README.
 
 One more endpoint on a resource is steps 2 and 4 only.
 
+## Add a job
+
+What the app does by itself, on a schedule, goes into `src/jobs.ts`:
+
+```ts
+export const jobs: Jobs<Context> = {
+  "pull-prices": {
+    everyMinutes: 15, // or once a day: dailyHour: 2, between 02:00 and 03:00 UTC
+    limitSeconds: 300,
+    async run({ sql, http, signal }) {
+      const answer = await http("https://api.example.com/prices", { signal });
+      if (!answer.ok) throw new Error(`the prices answered ${answer.status}`);
+      for (const { id, price } of (await answer.json()) as Price[]) {
+        signal.throwIfAborted();
+        await sql`insert into prices (id, price) values (${id}, ${price}) on conflict (id) do update set price = excluded.price`;
+      }
+    },
+  },
+};
+```
+
+- **A job must be safe to repeat.** It can run twice, or stop in the middle at a
+  release and begin again. So write with `on conflict`, and never count on "the
+  last run finished".
+- **Stop when `signal` is aborted:** at the time limit, and when the app stops.
+  Hand it to `http`, and call `signal.throwIfAborted()` before each step. A job
+  that ignores it and hangs stands still until the app starts again. If another
+  copy of the app runs meanwhile, as during a release, two run at once.
+- **Work in pieces.** The job shares memory and processor with the requests: one
+  that needs too much memory takes the whole app down. No loop without an `await`.
+- **It never sleeps with the app:** an app with jobs must not ask for
+  `scale_to_zero`, because nothing wakes it for a job.
+- **Nobody gets a message when it fails.** Tell the user so. The log has one line
+  for each run, and `jobStates(sql, jobs)` from `src/kit/jobs.ts` says for each
+  job when it last began, succeeded and failed, and the last error. An endpoint
+  for a page of the app, without the error, since every endpoint is public:
+
+  ```ts
+  "GET /api/jobs": endpoint(
+    { output: s.array(s.object({ name: s.string(), running: s.boolean(), succeededAt: s.nullable(s.dateTime()), failedAt: s.nullable(s.dateTime()) })) },
+    ({ sql }) => jobStates(sql, jobs),
+  ),
+  ```
+- Test the function that does the work with `startTestApp()`; the tests start no
+  jobs by themselves.
+
 ## Change a table: expand, then contract
 
 The version before keeps running on the new schema, during a release and after a
 rollback. So a file only adds, and what the old code still uses goes in a later
 release. To rename `note` to `remark`:
 
-1. Release 1, `0003_add_remark.sql`: `alter table items add column remark text;`.
+1. Release 1, `0004_add_remark.sql`: `alter table items add column remark text;`.
    The code writes both columns and reads `coalesce(remark, note)`.
-2. Release 2, `0004_fill_remark.sql`: `update items set remark = note where
+2. Release 2, `0005_fill_remark.sql`: `update items set remark = note where
    remark is distinct from note;`. The code uses `remark` only.
-3. Release 3, `0005_drop_note.sql`, with the reason the check asks for:
+3. Release 3, `0006_drop_note.sql`, with the reason the check asks for:
 
    ```sql
    -- contract: no code uses note since release 2

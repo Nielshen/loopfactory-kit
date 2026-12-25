@@ -1,6 +1,8 @@
+import { jobs } from "./jobs.ts";
 import { connect, type Database } from "./kit/db.ts";
 import { createHandler } from "./kit/endpoint.ts";
 import { createHttp, type Http, outboundHosts } from "./kit/http.ts";
+import { type JobRunner, startJobs } from "./kit/jobs.ts";
 import { migrate } from "./kit/migrate.ts";
 import { routes } from "./routes.ts";
 
@@ -121,10 +123,14 @@ async function main(): Promise<void> {
   const port = parsePort(process.env["PORT"]);
   const db = connect(process.env);
   let server: Bun.Server<undefined> | undefined;
+  let runner: JobRunner | undefined;
   // Before the first wait: a stop during the start ends the process at once.
   registerShutdown({
     async stop(force) {
+      // Together, for both have the same 10 s. The end of a job is still noted in the database.
+      const ended = runner?.stop();
       await server?.stop(force);
+      if (!force) await ended;
       await db.close();
     },
   });
@@ -134,6 +140,7 @@ async function main(): Promise<void> {
   if (ran.length > 0) console.log(`migrations: ran ${ran.join(", ")}`);
   const http = createHttp(outboundHosts(await Bun.file(new URL("../app.toml", import.meta.url)).text()));
   server = createServer(createApp(db, http), { port });
+  runner = await startJobs(jobs, { sql: db.sql, transaction: db.transaction, http });
   console.log(`bun-app listening on http://${server.hostname}:${server.port}`);
 }
 

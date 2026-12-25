@@ -7,6 +7,8 @@ import type { Finding, Migration, MigrationFiles } from "./index.ts";
 import { lint } from "./lint.ts";
 
 const FILE = /^(\d{4})_[a-z0-9_]+\.sql$/;
+/** Longer ones are refused by the platform; only the check says so, for one that ran keeps its name. */
+const LONGEST = "0001_.sql".length + 100;
 
 const normalized = (text: string) => text.replaceAll("\r\n", "\n");
 
@@ -41,9 +43,12 @@ export async function readMigrations(dir: string): Promise<MigrationFiles> {
 /** Everything `lf-migrate check` finds in a directory: names, order and every rule of `lint`. */
 export async function checkMigrations(dir: string): Promise<{ count: number; findings: Finding[] }> {
   const { files, problems } = await readMigrations(dir);
-  const strays = (await readdir(dir)).filter((name) => /\.sql$/i.test(name) && !name.endsWith(".sql")).toSorted();
+  // A README too: the platform takes a release's migrations only from a directory that holds nothing else.
+  // The Finder's own file stays out of git, so it reaches nobody.
+  const strays = (await readdir(dir)).filter((name) => !name.endsWith(".sql") && name !== ".DS_Store").toSorted();
   const unread = strays.map((name) => nameFinding(name, "never runs, because its name does not end in .sql", "Rename it, or move it elsewhere."));
-  return { count: files.length, findings: [...unread, ...problems, ...files.flatMap(({ name, text }) => lint(name, text))] };
+  const long = files.filter(({ name }) => name.length > LONGEST).map(({ name }) => nameFinding(name, "the name is too long", "At most 100 characters between the number and .sql."));
+  return { count: files.length, findings: [...unread, ...problems, ...long, ...files.flatMap(({ name, text }) => lint(name, text))] };
 }
 
 const nameFinding = (file: string, what: string, instead: string): Finding => ({ file, line: 1, rule: "file-name", what, instead, contract: false });

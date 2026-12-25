@@ -35,8 +35,8 @@ export const KNOWN_FIELDS = {
   root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling"],
   network: ["outbound", "public"],
   capabilities: ["postgres", "blobstore", "keyvalue", "messaging", "platform"],
-  keyvalue: ["buckets"],
-  messaging: ["streams"],
+  keyvalue: ["buckets", "no_backup"],
+  messaging: ["streams", "no_backup"],
   call: ["app", "subject"],
   service: ["name", "runtime"],
   static: ["dir", "spa"],
@@ -58,6 +58,9 @@ const MAX_HOST = 253;
 const MAX_SUBJECT = 255;
 const MAX_STATIC_DIR = 255;
 const STATIC_DIR_SEGMENT = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
+
+/** The names of an app's stores, and what else their table says. */
+type StoreNames = { names: string[]; rest: { no_backup?: string[] } };
 
 type Problem = { code: ManifestErrorCode; message: string };
 
@@ -312,9 +315,9 @@ class Validator {
       else this.error("type", `capabilities.${key}`, `expected true or false, found ${describe(flag)}`);
     }
     const keyvalue = this.option(value["keyvalue"], "capabilities.keyvalue", "buckets");
-    if (keyvalue !== undefined) capabilities.keyvalue = typeof keyvalue === "boolean" ? keyvalue : { buckets: keyvalue };
+    if (keyvalue !== undefined) capabilities.keyvalue = typeof keyvalue === "boolean" ? keyvalue : { buckets: keyvalue.names, ...keyvalue.rest };
     const messaging = this.option(value["messaging"], "capabilities.messaging", "streams");
-    if (messaging !== undefined) capabilities.messaging = typeof messaging === "boolean" ? messaging : { streams: messaging };
+    if (messaging !== undefined) capabilities.messaging = typeof messaging === "boolean" ? messaging : { streams: messaging.names, ...messaging.rest };
     const platform = this.platform(value["platform"]);
     if (platform) capabilities.platform = platform;
     return capabilities;
@@ -337,22 +340,30 @@ class Validator {
     return names && known;
   }
 
-  /** A capability given as `true`/`false` or as a table with one list of names. */
-  private option(value: unknown, path: string, field: "buckets" | "streams"): boolean | string[] | undefined {
+  /**
+   * A capability given as `true`/`false` or as a table with a list of names,
+   * and optionally those of them the backup leaves out.
+   */
+  private option(value: unknown, path: string, field: "buckets" | "streams"): boolean | StoreNames | undefined {
     if (value === undefined) return undefined;
     if (typeof value === "boolean") return value;
     if (!isTable(value)) {
       this.error("type", path, `expected true, false or a table with ${field}, found ${describe(value)}`);
       return undefined;
     }
-    this.unknownFields(value, [field], path);
+    this.unknownFields(value, [field, "no_backup"], path);
     if (value[field] === undefined) {
       this.error("required", `${path}.${field}`, "missing; use `true` for no fixed list");
       return undefined;
     }
     const names = this.strings(value[field], `${path}.${field}`, (name, p) => this.name(name, p));
     if (names && names.length === 0) this.error("required", `${path}.${field}`, "is empty; use `true` for no fixed list");
-    return names;
+    const left = this.strings(value["no_backup"], `${path}.no_backup`, (name, p) => {
+      if (names && !names.includes(name)) {
+        this.error("incompatible", p, `${JSON.stringify(name)} is not one of ${field}`);
+      }
+    });
+    return names && { names, rest: left === undefined ? {} : { no_backup: left } };
   }
 
   private calls(value: unknown): CallV1[] | undefined {

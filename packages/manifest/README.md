@@ -31,7 +31,7 @@ max_replicas = 3                         # 1..10
 [capabilities]
 postgres = true                          # own role, through the pooler
 blobstore = true                         # own prefix, presigned URLs
-keyvalue = { buckets = ["sessions"] }    # or true
+keyvalue = { buckets = ["carts", "cache"], no_backup = ["cache"] } # or true
 messaging = true                         # or { streams = [...] }
 platform = ["identity", "insight"]       # the platform's own services
 
@@ -92,6 +92,11 @@ spa = false                              # index.html for unknown paths (default
 - **`public`:** exact domain names, no port, no wildcard.
 - **Names** of apps, services, buckets and streams: lower-case letters,
   digits and `-`, starting with a letter, at most 32 characters.
+- **`no_backup`:** those of the app's `buckets` or `streams` that the
+  platform's backup leaves out. Without it all are backed up, also with
+  `keyvalue = true` or `messaging = true`. Name only what the app can make
+  again, such as a cache or sessions: after a loss it comes back empty.
+  Outside the platform the field says nothing: back the streams up yourself.
 - **`[[call]]`:** one NATS subject, no `*` or `>`.
 - **`platform`:** services the platform itself offers the app, from a
   closed list: `identity` (sign-in and sessions), `delivery` (projects,

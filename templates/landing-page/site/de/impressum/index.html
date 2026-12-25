@@ -12,20 +12,21 @@
   </head>
   <body>
     <header>
-      <a href="/de/">Product</a>
+      <a href="/de/">{{name}}</a>
       <a href="/imprint/" hreflang="en" lang="en">English</a>
     </header>
     <main>
+      <p class="draft" data-draft>Ein Entwurf: noch nicht öffentlich und nicht rechtlich geprüft.</p>
       <h1>Impressum</h1>
-      <p>[[voller Name oder Firma mit Rechtsform]]<br>
-        [[Straße und Hausnummer]]<br>
-        [[Postleitzahl, Ort, Land]]</p>
-      <p>Vertreten durch: [[Namen, bei einer Firma]]</p>
-      <p>E-Mail: [[Adresse]]<br>
-        Telefon: [[Nummer oder ein anderer schneller Weg zu Ihnen]]</p>
-      <p>Register: [[Gericht und Nummer, falls vorhanden]]<br>
-        USt-IdNr.: [[Nummer, falls vorhanden]]</p>
-      <p>Verantwortlich für den Inhalt: [[Name und Anschrift, bei redaktionellen Inhalten]]</p>
+      <p>{{imprint.company}}<br>
+        {{imprint.street}}<br>
+        {{imprint.town}}</p>
+      <p data-field="imprint.representedBy">Vertreten durch: {{imprint.representedBy}}</p>
+      <p>E-Mail: {{contact.email}}</p>
+      <p data-field="contact.phone">Telefon: {{contact.phone}}</p>
+      <p data-field="imprint.register">Register: {{imprint.register}}</p>
+      <p data-field="imprint.vatId">USt-IdNr.: {{imprint.vatId}}</p>
+      <p data-field="imprint.responsible">Verantwortlich für den Inhalt: {{imprint.responsible}}</p>
     </main>
     <footer>
       <a href="/de/impressum/">Impressum</a>

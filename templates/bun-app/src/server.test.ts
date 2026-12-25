@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { cp, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,12 @@ import { connect, type Database } from "./kit/db.ts";
 import { migrate } from "./kit/migrate.ts";
 import { startPostgres } from "./kit/testing.ts";
 import { createApp, DEFAULT_PORT, parsePort, registerShutdown } from "./server.ts";
+
+// The server reads the pages at its start.
+beforeAll(async () => {
+  const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "ignore", stderr: "ignore" });
+  expect(await build.exited).toBe(0);
+});
 
 /** These answers need no database. */
 const handleRequest = createApp({} as Database, () => Promise.reject(new Error("no network")));
@@ -274,6 +280,11 @@ describe("a real SIGTERM", () => {
       expect(await next()).toContain(`:${port}`);
       expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
       expect((await fetch(`http://127.0.0.1:${port}/api/items`)).status).toBe(200);
+      const page = await fetch(`http://127.0.0.1:${port}/`);
+      expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      const [, script] = /src="(\/assets\/index-[^"]+\.js)"/.exec(await page.text()) ?? [];
+      const loaded = await fetch(`http://127.0.0.1:${port}${script}`);
+      expect([loaded.status, loaded.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
       child.kill("SIGTERM");
       expect(await child.exited).toBe(0);
     } finally {
@@ -289,7 +300,7 @@ describe("a real SIGTERM", () => {
     const db = connect({ DATABASE_URL: postgres.url });
     let child: Bun.Subprocess | undefined;
     try {
-      for (const part of ["src", "migrations", "app.toml"]) await cp(join(APP, part), join(copy, part), { recursive: true });
+      for (const part of ["src", "migrations", "dist", "app.toml"]) await cp(join(APP, part), join(copy, part), { recursive: true });
       await symlink(await realpath(join(APP, "node_modules")), join(copy, "node_modules"));
       await Bun.write(
         join(copy, "src/jobs.ts"),

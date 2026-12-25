@@ -115,3 +115,20 @@ and does not see SQL made at run time (`EXECUTE` in a `DO` block).
   `fetch`. Add the host to `[network] outbound` in `app.toml` first.
 - **Browser:** `createClient<Api>()` from `src/kit/client.ts`, with
   `import type { Api } from "./routes.ts"`.
+
+## Add a page
+
+1. `src/web/index.html` is the example: a page with its script and its style in
+   files of their own. The content security policy refuses both in the HTML, and
+   everything from another host.
+2. For another page add `src/web/<name>.html` and its path to the script `build`
+   in `package.json`. Its address is `/<name>.html`.
+3. Put text from users or the server into a page with `textContent`, never with
+   `innerHTML`.
+4. If the browser's console says that the policy refused something the page needs,
+   add that one source to `csp` in `loadWeb` (`src/server.ts`), never `*` or
+   `'unsafe-inline'` for scripts.
+5. Keep endpoints below `/api`. **Every page is public,** as every endpoint is. A
+   page behind a sign-in never goes into `src/web/`: its script and images would be
+   public in `/assets/`. It gets a folder and a build of its own, see "Pages behind a
+   sign-in" in the README.

@@ -48,7 +48,8 @@ export const jobs: Jobs<Context> = {
   last run finished".
 - **Stop when `signal` is aborted:** at the time limit, and when the app stops.
   Hand it to `http`, and call `signal.throwIfAborted()` before each step. A job
-  that ignores it goes on while the next run begins, so two run at once.
+  that ignores it and hangs stands still until the app starts again. If another
+  copy of the app runs meanwhile, as during a release, two run at once.
 - **Work in pieces.** The job shares memory and processor with the requests: one
   that needs too much memory takes the whole app down. No loop without an `await`.
 - **It never sleeps with the app:** an app with jobs must not ask for

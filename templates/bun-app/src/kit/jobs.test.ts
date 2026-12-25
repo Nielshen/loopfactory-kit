@@ -158,6 +158,28 @@ test("a failed run is noted without stopping the others, is not repeated at once
   expect(error).toBe(failed.error);
 });
 
+test("whatever a job throws costs that run only", async () => {
+  const itself = new Error("its own cause");
+  itself.cause = itself;
+  const unprintable = Object.assign(new Error(), { message: Object.create(null) as string });
+  const thrown = { a: itself, b: Object.create(null) as unknown, c: unprintable, d: undefined };
+  const jobs: Record<string, Job<Context>> = { last: every(async () => {}) };
+  for (const [name, what] of Object.entries(thrown)) {
+    await lastBegan(name, "2 days");
+    jobs[name] = every(() => Promise.reject(what));
+  }
+  await lastBegan("last");
+  await start(jobs);
+  await until(async () => (await state("last")).succeededAt);
+  expect(outcomes()).toEqual(["failed", "failed", "failed", "failed", "succeeded"]);
+  expect((await jobStates(db.sql, thrown)).map(({ error }) => error)).toEqual([
+    "Error: its own cause",
+    "something without a text was thrown",
+    "something without a text was thrown",
+    "undefined",
+  ]);
+});
+
 test("a job that throws before its first wait is a failed run too", async () => {
   await lastBegan("pull");
   await start({
@@ -289,28 +311,55 @@ test("a run that still succeeds when told to stop at its limit has succeeded", a
   expect(outcomes()).toEqual(["succeeded"]);
 });
 
-test("a run that ignores its signal goes on while the next one begins: two at once, and the late end changes nothing", async () => {
+test("a run that never ends stops its job in this copy of the app, however many times pass, and no other job", async () => {
   await lastBegan("deaf", "3 days");
   await lastBegan("other");
-  const first = deaf();
-  const second = deaf();
-  const runs = [first.run, second.run];
-  await start({ deaf: every(async () => runs.shift()?.(), 1), other: every(async () => {}) });
-  // The others get their turn.
-  await until(() => log.length === 2);
+  const long = deaf();
+  let others = 0;
+  await start({
+    deaf: every(long.run, 1),
+    other: every(async () => {
+      others += 1;
+    }),
+  });
+  await until(() => others === 1);
   expect(log).toMatchObject([
-    { job: "deaf", outcome: "timeout", error: expect.stringContaining("ignores its signal") },
+    { job: "deaf", outcome: "timeout", level: "error", error: expect.stringContaining("does not begin the job again") },
     { job: "other", outcome: "succeeded" },
   ]);
+  for (let interval = 2; interval <= 5; interval += 1) {
+    await lastBegan("deaf", "3 days");
+    await lastBegan("other");
+    await until(() => others === interval);
+    await rounds();
+  }
+  expect(long.begun).toBe(1);
+  expect(outcomes("deaf")).toEqual(["timeout"]);
+  // What a page of the app shows.
+  expect(await state("deaf")).toMatchObject({ running: false, succeededAt: null, failedAt: expect.any(Date), error: expect.stringContaining("ignores its signal") });
+  // It ends after all: the job is due and begins.
+  long.end();
+  await until(async () => (await state("deaf")).succeededAt);
+  expect(long.begun).toBe(2);
+}, 30_000);
+
+test("another copy of the app does begin it: two at once, and the late end of the first changes nothing", async () => {
   await lastBegan("deaf");
+  const first = deaf();
+  const second = deaf();
+  await start({ deaf: every(first.run, 1) });
+  await until(() => log.length === 1);
+  await lastBegan("deaf");
+  await start({ deaf: every(second.run) });
   await until(() => second.begun === 1);
-  // Both are on now. The first one's end does not end the second one's lease.
+  // Both are on now.
   first.end();
   await rounds();
+  expect(first.begun).toBe(1);
   expect(await state("deaf")).toMatchObject({ running: true, succeededAt: null });
   second.end();
   await until(async () => (await state("deaf")).succeededAt);
-  expect(outcomes("deaf")).toEqual(["timeout", "succeeded"]);
+  expect(outcomes()).toEqual(["timeout", "succeeded"]);
 });
 
 test("the end of a run that lost its job to another copy meanwhile changes nothing", async () => {
@@ -366,6 +415,17 @@ test("a stop during a run that ignores it ends in time, and the next copy waits 
   long.end();
 });
 
+test("a stop stays a stop, also when the limit passes while the run is given time to obey", async () => {
+  await lastBegan("pull");
+  const long = deaf();
+  const runner = await start({ pull: every(long.run, 1) }, { graceMs: 1_500 });
+  await until(() => long.begun === 1);
+  await runner.stop();
+  expect(outcomes()).toEqual(["stopped"]);
+  expect((await row("pull"))?.again).toBe(true);
+  long.end();
+});
+
 test("nothing begins after a stop", async () => {
   await lastBegan("a", "2 days");
   await lastBegan("b");
@@ -379,6 +439,26 @@ test("nothing begins after a stop", async () => {
   await runner.stop();
   expect(begun).toBe(1);
   expect(outcomes()).toEqual(["succeeded"]);
+});
+
+test("a stop while the database hands out a job begins nothing, and the next start does", async () => {
+  await lastBegan("pull");
+  let begun = 0;
+  const run = async () => {
+    begun += 1;
+  };
+  let stopped: Promise<void> | undefined;
+  const { promise, resolve } = Promise.withResolvers<JobRunner>();
+  postgres.before = async (request) => {
+    if (request.includes("with plan as")) stopped ??= (await promise).stop();
+  };
+  resolve(await start({ pull: every(run) }));
+  await until(() => stopped !== undefined);
+  await stopped;
+  expect(begun).toBe(0);
+  expect(outcomes()).toEqual(["stopped"]);
+  await start({ pull: every(run) });
+  await until(() => begun === 1);
 });
 
 test("while the database is away nothing runs, one line says so, and it goes on by itself", async () => {
@@ -416,7 +496,8 @@ test("the end of a run is noted once the database is back, and the run is not re
 }, 30_000);
 
 test("a claim whose answer got lost is taken up again, not left for lost", async () => {
-  await lastBegan("pull");
+  await lastBegan("first", "3 days");
+  await lastBegan("second", "2 days");
   let claim = "";
   let cuts = 0;
   postgres.before = async (request) => {
@@ -427,12 +508,14 @@ test("a claim whose answer got lost is taken up again, not left for lost", async
     await postgres.pglite.exec("commit");
     postgres.cut();
   };
-  await start({ pull: every(async () => {}) });
-  await until(() => outcomes().length > 0);
+  await start({ first: every(async () => {}), second: every(async () => {}) });
+  await until(() => outcomes().length === 2);
   expect(cuts).toBe(1);
-  expect(log.map(({ event, outcome }) => [event, outcome])).toEqual([
-    ["jobs", undefined],
-    ["job", "succeeded"],
+  // Not the other one, which waits longer now.
+  expect(log.map(({ event, job, outcome }) => [event, job, outcome])).toEqual([
+    ["jobs", undefined, undefined],
+    ["job", "first", "succeeded"],
+    ["job", "second", "succeeded"],
   ]);
 });
 

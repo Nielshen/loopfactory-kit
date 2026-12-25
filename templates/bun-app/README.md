@@ -105,9 +105,12 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
     the next one. A daily job so waits a day.
   - A run whose process died keeps the job for its time limit and 30 s. It is
     then told as `lost`, and the job begins at its next time.
-  - **Two at once are possible** when a run ignores its signal, as nothing can end
-    it. The kit does not keep the second one waiting: a job that hangs would
-    otherwise never run again.
+  - **A run that ignores its signal** goes on after its limit, as nothing can end
+    it. While it does, this copy of the app does not begin the job again, so at
+    most one run of a job hangs. **A job that hangs for good stands still until the
+    app starts again,** by a release or a restart. The line of that run says so,
+    and so does the job's last error. Another copy of the app does begin the job:
+    then two run at once.
   - Each run that ended writes one line to the log, always with the same fields:
 
     ```json

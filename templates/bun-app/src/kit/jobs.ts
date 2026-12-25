@@ -12,9 +12,11 @@
  * - **At least once, not exactly once.** A run can end after its work and
  *   before that is noted, so a job must be safe to repeat.
  * - **At the time limit, and when the app stops,** the job's `signal` is
- *   aborted. Nothing can end code that ignores it: such a run goes on while the
- *   next one begins, here or in another copy, and then **two run at once**.
- *   Code that never waits (`while (true)`) stops the whole app.
+ *   aborted. Nothing can end code that ignores it. While such a run goes on,
+ *   this process does not begin the job again, so a run that hangs for good
+ *   stops its job until the next start. Another copy of the app does begin it,
+ *   and then **two run at once**. Code that never waits (`while (true)`) stops
+ *   the whole app.
  * - A process runs one job at a time; a second one that is due waits.
  *
  * It works only while the app runs, so an app with jobs must not sleep.
@@ -97,6 +99,8 @@ export async function startJobs<Context extends { readonly sql: Sql }>(jobs: Job
   await register(sql, plan);
 
   const stopping = new AbortController();
+  /** Jobs with a run here that goes on past its limit. */
+  const unended = new Set<string>();
   let away = false;
   /** Once, not every few seconds, while the database is away. */
   const missed = (error: unknown) => {
@@ -118,6 +122,10 @@ export async function startJobs<Context extends { readonly sql: Sql }>(jobs: Job
       ms: Math.round(performance.now() - from),
       ...(failed ? describe(end.error) : {}),
     });
+    if (end.goesOn !== undefined) {
+      unended.add(name);
+      void end.goesOn.then(() => unended.delete(name));
+    }
     const until = from + (job.limitSeconds + marginSeconds) * 1000;
     for (;;) {
       try {
@@ -135,7 +143,11 @@ export async function startJobs<Context extends { readonly sql: Sql }>(jobs: Job
     while (!stopping.signal.aborted) {
       let claimed: Claimed | undefined;
       try {
-        claimed = await claim(sql, plan, id);
+        claimed = await claim(
+          sql,
+          plan.filter(({ name }) => !unended.has(name)),
+          id,
+        );
         away = false;
       } catch (error) {
         missed(error);
@@ -228,7 +240,7 @@ async function claim(sql: Sql, plan: readonly Planned[], id: string): Promise<Cl
       from kit_jobs j join plan on plan.name = j.name
       where (j.run = ${id}::uuid and j.lease_until is not null)
         or ((j.lease_until is null or j.lease_until <= now()) and (j.again or coalesce(j.started_at, j.created_at) < plan.due))
-      order by coalesce(j.started_at, j.created_at), j.name
+      order by j.run is not distinct from ${id}::uuid desc, coalesce(j.started_at, j.created_at), j.name
       limit 1
       for update of j skip locked
     )
@@ -244,8 +256,8 @@ async function claim(sql: Sql, plan: readonly Planned[], id: string): Promise<Cl
 interface End {
   readonly outcome: "succeeded" | "failed" | "timeout" | "stopped";
   readonly error?: unknown;
-  /** It ignored its signal. */
-  readonly goesOn?: boolean;
+  /** It ignored its signal: settles once it ends after all. */
+  readonly goesOn?: Promise<unknown>;
 }
 
 /** One run, until it ends or has ignored its signal for `graceMs`. Never throws. */
@@ -265,20 +277,21 @@ async function attempt(run: (signal: AbortSignal) => Promise<unknown>, limitSeco
   clearTimeout(timer);
   end ??= await Promise.race([result, Bun.sleep(graceMs).then(() => undefined)]);
   if (end?.outcome === "succeeded" || (end !== undefined && !signal.aborted)) return end;
-  const goesOn = end === undefined;
-  if (!limit.signal.aborted) return { outcome: "stopped", goesOn };
-  return { outcome: "timeout", error: goesOn ? new Error(`${late.message}, and it goes on: it ignores its signal`) : late, goesOn };
+  const rest = end === undefined ? { goesOn: result } : {};
+  if (!limit.signal.aborted) return { outcome: "stopped", ...rest };
+  if (end !== undefined) return { outcome: "timeout", error: late };
+  return { outcome: "timeout", error: new Error(`${late.message}, and it goes on, since it ignores its signal: until it ends, this copy of the app does not begin the job again`), ...rest };
 }
 
 /** Only if the row is still this run's. */
-async function note(sql: Sql, name: string, id: string, { outcome, error, goesOn = false }: End, marginSeconds: number): Promise<void> {
+async function note(sql: Sql, name: string, id: string, { outcome, error, goesOn }: End, marginSeconds: number): Promise<void> {
   const stopped = outcome === "stopped";
   const failed = outcome === "failed" || outcome === "timeout";
   const text = failed ? String(describe(error)["error"]).replaceAll("\0", "").slice(0, MAX_ERROR) : null;
   // A stopped process is gone in a moment: until then the lease keeps the next one away from what still runs.
   await sql`
     update kit_jobs
-    set lease_until = case when ${stopped && goesOn}::boolean then now() + ${marginSeconds}::int * interval '1 second' end,
+    set lease_until = case when ${stopped && goesOn !== undefined}::boolean then now() + ${marginSeconds}::int * interval '1 second' end,
       again = ${stopped}::boolean,
       succeeded_at = case when ${outcome === "succeeded"}::boolean then now() else succeeded_at end,
       failed_at = case when ${failed}::boolean then now() else failed_at end,

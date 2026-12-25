@@ -63,6 +63,16 @@ async function handle(request: Request): Promise<Response> {
 | `signOut(request)` | what `POST /auth/logout` does |
 | `endSessionsOf(userId)` | ends all sessions of a user, after you removed them for instance |
 
+5. **After a sign-out** the browser's Back button must not show the last page. Send
+   private pages and data with `cache-control: private, no-store`, and call this in
+   the script of every page that shows something private:
+
+```ts
+import { neverFromHistory } from "@loopfactory/auth/browser";
+
+neverFromHistory(); // hidden when it is left, loaded anew when the browser had kept it
+```
+
 `failurePage` in the options replaces the page of a failed sign-in, for your
 own words and language.
 
@@ -90,8 +100,24 @@ own words and language.
   `Origin` of exactly the host it came to; `session` throws otherwise. So a
   `GET` must not change anything.
 - **The host** is one of `AUTH_HOSTS`, and the `Host` header only chooses which.
+- **The sign-out** ends the session in the database, takes the cookie away and tells
+  the browser to drop the answers it kept (`Clear-Site-Data: "cache"`).
 - **The client's key** is read again at each sign-in, so a new one needs no
   restart. While the file is unusable, the last good key serves.
+
+**What no server can prevent:** a browser can keep a page in memory as it was left and
+show it again without a request, so neither the ended session nor a header of the
+sign-out reaches it. Tried with Chrome 159: a page sent with `no-cache` came back
+with its data after the sign-out, `Clear-Site-Data` or not. With `no-store` it did
+not, nor with `neverFromHistory`. Safari and Firefox are not tried. And:
+
+- Another tab or window that is open goes on showing what it has loaded, until its
+  next request.
+- What the page itself stored (`localStorage`, `IndexedDB`, a service worker's
+  cache), a download or a printout stays. Clear the first before you sign out.
+- Without JavaScript only `no-store` is left, which a browser may read in its own way.
+
+On a shared computer the last step is to close the browser.
 
 Good to know:
 

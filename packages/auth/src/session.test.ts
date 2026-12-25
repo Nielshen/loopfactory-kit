@@ -273,7 +273,7 @@ describe("signing out", () => {
     await browser.signIn();
     const cookie = browser.cookies.get("__Host-session") ?? "";
     const response = await signOut(browser);
-    expect(response.status).toBe(200);
+    expect([response.status, response.headers.get("clear-site-data"), response.headers.get("cache-control")]).toEqual([200, '"cache"', "no-store"]);
     const url = new URL((await next(response)) ?? "");
     expect([url.origin + url.pathname, Object.fromEntries(url.searchParams)]).toEqual([
       "https://id.example.com/end",

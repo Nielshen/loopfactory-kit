@@ -16,7 +16,11 @@ export interface Brand {
    * The build refuses `true` while anything in `[[ ]]` is left.
    */
   readonly open: boolean;
-  readonly contact: { readonly email: string; readonly phone: string | null };
+  readonly contact: {
+    readonly email: string;
+    /** The number, or another quick way to reach you. */
+    readonly phone: string | null;
+  };
   readonly imprint: {
     /** The company with its legal form, or the full name of a person. */
     readonly company: string;

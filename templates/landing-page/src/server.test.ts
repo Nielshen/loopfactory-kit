@@ -71,7 +71,7 @@ test("the server starts, answers and ends with 0 on SIGTERM", async () => {
     const page = await fetch(`http://127.0.0.1:${port}/`);
     expect(await page.text()).toMatch(/<h1[ >]/);
     // What `open` says today reaches the server that runs.
-    expect(page.headers.get("x-robots-tag")).toBe(brand.open ? null : "noindex, nofollow");
+    for (const answer of [page, await fetch(`http://127.0.0.1:${port}/healthz`)]) expect(answer.headers.get("x-robots-tag")).toBe(brand.open ? null : "noindex, nofollow");
     expect((await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "x".repeat(2048) })).status).toBe(413);
     child.kill("SIGTERM");
     expect(await child.exited).toBe(0);

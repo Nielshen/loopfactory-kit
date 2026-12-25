@@ -15,8 +15,9 @@ bun run build      # site/ and static/ into dist/
 
 1. **Who you are,** in `src/brand.ts` alone: the name, the contact and the imprint.
    The build writes them into every page. For another name, change it there; a test
-   finds the old one in any other file.
-2. **The texts** in `site/`. `site/imprint/index.html` is the page `/imprint/`.
+   finds the old one in any other file but this README. Delete that test if your name
+   is an everyday word or part of one.
+2. **The texts** in `site/`. What stands in `[[ ]]` is a sample to replace. `site/imprint/index.html` is the page `/imprint/`.
 3. **The privacy page:** fill in what stands in `[[ ]]`. It says that there are no
    cookies, no counting and nothing from other companies. Change it when that changes.
 4. **The app's name** `landing-page` in `package.json` and `src/server.ts`. Take one

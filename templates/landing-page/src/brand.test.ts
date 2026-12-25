@@ -8,8 +8,8 @@ import { type Brand, brand, textsOf } from "./brand.ts";
 import { createApp, loadPages } from "./server.ts";
 
 const APP = join(import.meta.dir, "..");
-/** Not the site's own, or not written by a person. */
-const SKIPPED = /^(?:node_modules|dist|\.git|bun\.lock)(?:\/|$)/;
+/** Not the site's own, or not written by a person; and the README, which may say whose site this is. */
+const SKIPPED = /^(?:node_modules|dist|\.git|bun\.lock|README\.md)(?:\/|$)/;
 const closed: Brand = { ...opened, open: false };
 
 let root = "";
@@ -32,6 +32,9 @@ async function build(who: Brand, change?: Change): Promise<Map<string, string>> 
   return new Map(await Promise.all(files.map(async (path) => [path, await Bun.file(join(dir, "dist", path)).text()] as const)));
 }
 const lastDist = () => join(root, String(count - 1), "dist");
+/** A page of the test's own in place of the first one, so that it does not matter what that says. */
+const firstPage = (body: string, head = ""): Change => ["site/index.html", () => `<!doctype html><html lang="en"><head><title>T</title><meta name="description" content="D">${head}</head><body>${body}</body></html>`];
+const sourceOf = (path: string) => Bun.file(join(APP, "site", path)).text();
 const pagesOf = (files: Map<string, string>) => [...files].filter(([path]) => path.endsWith(".html"));
 
 // A name that is an everyday word is in the texts too: then compare without them.
@@ -67,12 +70,13 @@ describe("a closed site", () => {
   test("has no host, and neither a page nor a file opens it alone", async () => {
     await expect(build(closed, ["app.toml", (toml) => `${toml}[network]\npublic = ["www.example.org"]\n`])).rejects.toThrow("app.toml: [network] public names www.example.org, but open is false in src/brand.ts");
     await expect(build(closed, ["static/robots.txt", () => "User-agent: *\nDisallow: /\n"])).rejects.toThrow("static/robots.txt: while open is false");
-    const own = await build(closed, ["site/index.html", (html) => html.replace("</title>", '</title><meta name="Robots" content="index, follow">')]);
+    const own = await build(closed, firstPage("", '<meta name="Robots" content="index, follow">'));
     expect(own.get("index.html")!.match(/<meta name="robots"[^>]*>/gi)).toEqual(['<meta name="robots" content="noindex, nofollow">']);
   });
 
   test("calls its pages drafts, also with everything filled in, and shows what is missing", async () => {
-    const page: Change = ["site/index.html", (html) => html.replace("<h1>", "<p data-draft>only a draft</p><h1>")];
+    for (const [path] of pagesOf(await build(closed))) expect([path, await sourceOf(path)]).toEqual([path, expect.stringContaining(" data-draft>")]);
+    const page = firstPage("<p data-draft>only a draft</p>");
     expect((await build(closed, page)).get("index.html")).toContain("<p>only a draft</p>");
     expect((await build(opened, page)).get("index.html")).not.toContain("only a draft");
     const files = await build({ ...closed, name: " " });
@@ -84,24 +88,50 @@ describe("an open site", () => {
   test("says nothing of noindex or a draft", async () => {
     const files = await build(opened);
     expect(files.get("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://www.example.org/sitemap.xml\n");
-    for (const [path, html] of pagesOf(files)) expect([path, /data-(?:draft|field)|class="draft"/.test(html), path !== "404.html" && html.includes("noindex")]).toEqual([path, false, false]);
+    const robots = /<meta name="robots"/gi;
+    for (const [path, html] of pagesOf(files)) {
+      expect([path, /data-(?:draft|field)|class="draft"/.test(html)]).toEqual([path, false]);
+      // A page may ask for noindex itself; the build adds none.
+      expect([path, html.match(robots)?.length]).toEqual([path, (await sourceOf(path)).match(robots)?.length]);
+    }
     const app = createApp(await loadPages(lastDist(), opened), opened);
     for (const path of ["/", "/healthz"]) expect(app(new Request(`http://localhost${path}`)).headers.has("x-robots-tag")).toBe(false);
   });
 
   test("needs a host and every text", async () => {
     await expect(build(opened, ["app.toml", () => "schema = 1"])).rejects.toThrow("[network] public in app.toml names no host");
+    // The two lines of app.toml's comment, as they stand there.
+    const lines = (await Bun.file(join(APP, "app.toml")).text()).replace(/^# {3}/gm, "");
+    if (!brand.open) await expect(build(opened, ["app.toml", () => lines])).rejects.toThrow(/^app\.toml: \[\[your host, .* is not filled in$/);
+    await expect(build({ ...opened, contact: { ...opened.contact, email: "see below?" } })).rejects.toThrow("contact.email is no address: see below?");
+    await expect(build(opened, ["static/legal.html", () => "<p>{{name}}</p>"])).rejects.toThrow("static/legal.html: {{name}} is filled in below site/ alone");
     await expect(build({ ...opened, name: "" })).rejects.toThrow("site/index.html: [[name]] is not filled in");
   });
 });
 
+test("the imprint shows, in each language, everything that applies", async () => {
+  const full: Brand = { ...opened, contact: { ...opened.contact, phone: "0123" }, imprint: { ...opened.imprint, vatId: "XX1" } };
+  const applies = textsOf(brand);
+  const texts = [...textsOf(full)].filter(([field]) => field !== "name" && applies.get(field) !== null);
+  for (const [path, html] of pagesOf(await build(full))) {
+    if (/(?:^|\/)(?:imprint|impressum)\//.test(path)) for (const [field, text] of texts) expect([path, field, html.includes(text!)]).toEqual([path, field, true]);
+  }
+});
+
 describe("a text in a page", () => {
-  const withText = (text: string, who = closed) => build(who, ["site/index.html", (html) => html.replace("<h1>", `${text}<h1>`)]);
+  const withText = (text: string, who = closed) => build(who, firstPage(text));
 
   test("goes with its element when it does not apply, and is not looked at again once it stands there", async () => {
     const line = '<p data-field="contact.phone">Phone: {{contact.phone}}</p>';
     expect((await withText(line)).get("index.html")).not.toContain("Phone");
     expect((await withText(line, { ...closed, contact: { ...closed.contact, phone: " {{name}} " } })).get("index.html")).toContain("<p>Phone: {{name}}</p>");
+  });
+
+  test("stands in JSON-LD as JSON has it, where }} may end two objects", async () => {
+    const name = 'Smith & "Sons" </script>';
+    const data = { "@type": "Organization", name: "{{name}}", address: { geo: { latitude: 1 } } };
+    const html = (await withText(`<script type="application/ld+json">${JSON.stringify(data)}</script>`, { ...closed, name })).get("index.html")!;
+    expect(JSON.parse(/<script[^>]*>([^]*?)<\/script>/.exec(html)![1]!)).toEqual({ ...data, name });
   });
 
   test.each([

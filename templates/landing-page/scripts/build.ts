@@ -31,6 +31,7 @@ const hostsOf = (appToml: string) => (Bun.TOML.parse(appToml) as { network?: { p
 export function originOf(appToml: string): string {
   const [host] = hostsOf(appToml);
   if (host === undefined) throw new Error("[network] public in app.toml names no host");
+  if (host.search(PLACEHOLDER) !== -1) throw new Error(`app.toml: ${host} is not filled in`);
   return `https://${host}`;
 }
 
@@ -44,6 +45,8 @@ export async function buildSite(root: string, outDir = join(root, "dist"), who: 
   const problems: string[] = [];
   // The host is what makes a site public, so it comes with the switch and not before.
   if (!who.open && hostsOf(appToml).length > 0) problems.push(`app.toml: [network] public names ${hostsOf(appToml).join(", ")}, but open is false in src/brand.ts`);
+  const email = who.contact.email.trim();
+  if (email !== "" && !/^[^\s@?&]+@[^\s@?&]+$/.test(email)) problems.push(`src/brand.ts: contact.email is no address: ${email}`);
   const listed: string[] = [];
   const placeholders: string[] = [];
   for (const path of await filesIn(join(root, "static"))) {
@@ -52,6 +55,7 @@ export async function buildSite(root: string, outDir = join(root, "dist"), who: 
     const file = Bun.file(join(root, "static", path));
     files.set(path, file);
     if (/\.(?:html|txt)$/.test(path)) for (const [placeholder] of (await file.text()).matchAll(PLACEHOLDER)) placeholders.push(`static/${path}: ${placeholder}`);
+    if (path.endsWith(".html")) for (const [token] of (await file.text()).matchAll(TOKEN)) problems.push(`static/${path}: ${token} is filled in below site/ alone`);
   }
   for (const [path, file] of files) {
     if (!path.endsWith(".css")) continue;
@@ -99,6 +103,9 @@ export async function buildSite(root: string, outDir = join(root, "dist"), who: 
  * still empty there. An element with `data-field="imprint.vatId"` goes when that is
  * `null`, one with `data-draft` once the site is open. While it is closed, the page
  * says `noindex`, whatever it says itself.
+ *
+ * Give such an element its end tag, also where HTML does without, as after a `<p>`:
+ * else it takes along all that follows in its parent.
  */
 function filled(page: string, source: string, who: Brand): string {
   const texts = textsOf(who);
@@ -121,12 +128,18 @@ function filled(page: string, source: string, who: Brand): string {
       },
     })
     .transform(source);
-  if (/\{\{|\}\}/.test(kept.replace(TOKEN, ""))) throw new Error(`site/${page}: a {{ or }} is left; a text from src/brand.ts stands as {{name}}`);
-  const html = kept.replace(TOKEN, (_, field: string) => {
-    const text = textOf(field);
-    if (text === null) throw new Error(`site/${page}: ${field} is null in src/brand.ts, so its element needs data-field="${field}"`);
-    return Bun.escapeHTML(text);
-  });
+  const fill = (part: string, isLeft: RegExp, escape: (text: string) => string) => {
+    if (isLeft.test(part.replace(TOKEN, ""))) throw new Error(`site/${page}: a {{ or }} is left; a text from src/brand.ts stands as {{name}}`);
+    return part.replace(TOKEN, (_, field: string) => {
+      const text = textOf(field);
+      if (text === null) throw new Error(`site/${page}: ${field} is null in src/brand.ts, so its element needs data-field="${field}"`);
+      return escape(text);
+    });
+  };
+  // Every second part is a script, so JSON-LD: there }} ends two objects, and a text stands in a JSON string.
+  const inJson = (text: string) => JSON.stringify(text).slice(1, -1).replaceAll("<", "\\u003c");
+  const parts = kept.split(/(<script\b[^>]*>[^]*?<\/script>)/i);
+  const html = parts.map((part, i) => (i % 2 === 1 ? fill(part, /\{\{/, inJson) : fill(part, /\{\{|\}\}/, Bun.escapeHTML))).join("");
   if (who.open) return html;
   return new HTMLRewriter()
     .on('meta[name="robots" i]', { element: (element) => void element.remove() })

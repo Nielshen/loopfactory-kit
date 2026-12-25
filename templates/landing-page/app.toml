@@ -5,6 +5,6 @@
 # one without the other:
 #
 #   [network]
-#   public = ["www.example.com"]   # the first is the site's address: the build writes it into the pages and the sitemap
+#   public = ["[[your host, such as www.example.com]]"]   # the first is the site's address: the build writes it into the pages and the sitemap
 schema = 1
 kind = "service"

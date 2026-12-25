@@ -17,6 +17,7 @@ const GATEWAY = ["--gateway", "edge/public:https", "--ingress-namespace", "edge"
 const service = (name: string, ...more: string[]) => ["--name", name, "--image", `registry.example.com/${name}@${DIGEST}`, ...GATEWAY, ...more];
 const APPS: Readonly<Record<string, { dir: string; args: string[] }>> = {
   "bun-app": { dir: "templates/bun-app", args: service("hello") },
+  "landing-page": { dir: "templates/landing-page", args: service("site") },
   portal: { dir: "templates/portal", args: service("console", "--health-port", "8081", "--env", "ORIGIN=https://portal.example.com") },
   "static-site": { dir: "templates/static-site", args: ["--name", "site"] },
   "wasm-app": { dir: "templates/wasm-app", args: ["--name", "notes", ...GATEWAY, "--nats-url", "nats://nats.nats:4222"] },

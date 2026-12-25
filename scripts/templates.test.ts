@@ -8,7 +8,7 @@ import { checkMigrations } from '../templates/bun-app/src/kit/migrations/index.t
 import { hasHash } from '../templates/bun-app/src/kit/web.ts';
 import { staticDir } from '../templates/static-site/scripts/build.ts';
 
-const allTemplates = ['wasm-app', 'portal', 'bun-app', 'static-site'] as const;
+const allTemplates = ['wasm-app', 'portal', 'bun-app', 'landing-page', 'static-site'] as const;
 type Template = (typeof allTemplates)[number];
 
 const read = (template: Template, path: string) =>
@@ -311,6 +311,38 @@ test('the static-site template declares kind = static, asks for no SPA fallback 
   });
   const report = await validator.validateString(html, 'templates/static-site/src/index.html');
   expect(report.results.flatMap((r) => r.messages)).toEqual([]);
+});
+
+test('the landing-page template is a Bun service without a package, on the base and the web files of bun-app', async () => {
+  const { manifest: app } = await manifest('landing-page');
+  expect(app).toEqual({ schema: 1, kind: 'service', network: { public: ['site.example.com'] } });
+  const pkg = JSON.parse(await read('landing-page', 'package.json')) as Record<string, unknown>;
+  expect(pkg['dependencies']).toBeUndefined();
+  // A copy until the kit ships it as a package; its tests are bun-app's.
+  expect(await read('landing-page', 'src/kit/web.ts')).toBe(await read('bun-app', 'src/kit/web.ts'));
+
+  const containerfile = await read('landing-page', 'Containerfile');
+  const bases = (file: string) => [...file.matchAll(/^FROM (\S+)/gm)].map((match) => match[1]);
+  expect(new Set(bases(containerfile))).toEqual(new Set(bases(await read('bun-app', 'Containerfile'))));
+  expect(containerfile.slice(containerfile.lastIndexOf('FROM ')).split('\n').filter((line) => line.startsWith('COPY '))).toEqual([
+    'COPY --chown=0:0 --chmod=0444 package.json ./',
+    'COPY --chown=0:0 src ./src',
+    'COPY --from=pages --chown=0:0 /app/dist ./dist',
+  ]);
+  expect(containerfile).toContain('USER 1000:1000');
+  const dockerignore = (await read('landing-page', '.dockerignore')).split('\n');
+  for (const entry of ['.git', '.env*', 'node_modules', '**/*.test.ts']) expect(dockerignore).toContain(entry);
+});
+
+test('the pages of landing-page are valid HTML', async () => {
+  const validator = new HtmlValidate({ extends: ['html-validate:recommended', 'html-validate:document'], rules: { 'doctype-style': 'off', 'void-style': 'off', 'long-title': 'off', 'require-sri': ['error', { target: 'crossorigin' }] } });
+  const site = new URL('../templates/landing-page/site', import.meta.url).pathname;
+  const pages = await Array.fromAsync(new Bun.Glob('**/*.html').scan(site));
+  expect(pages).toHaveLength(7);
+  for (const page of pages) {
+    const report = await validator.validateString(await Bun.file(`${site}/${page}`).text(), page);
+    expect([page, report.results.flatMap((r) => r.messages)]).toEqual([page, []]);
+  }
 });
 
 test('the static-site build writes where the manifest parser says the platform uploads from', () => {

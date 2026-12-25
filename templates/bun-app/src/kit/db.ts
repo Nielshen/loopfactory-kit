@@ -78,7 +78,10 @@ const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** Reads `DATABASE_URL`, `PGSSLROOTCERT` and `DATABASE_PASSWORD_FILE`. Connects on the first query. */
+/**
+ * Reads `DATABASE_URL`, `PGSSLROOTCERT` and `DATABASE_PASSWORD_FILE`, whose
+ * password wins over one in the URL. Connects on the first query.
+ */
 export function connect(env: Env, options: DatabaseOptions = {}): Database {
   const settings = clientOptions(env);
   const file = env["DATABASE_PASSWORD_FILE"];
@@ -157,14 +160,17 @@ function database(settings: Settings, login: PasswordFile | undefined, { max, qu
     const once = async (): Promise<T> => {
       const { value } = await client.begin(async (tx) => {
         begun = true;
-        login?.accepted();
         const left = Math.max(1, limitMs - (performance.now() - from));
         const ms = (part: number) => `${Math.ceil(left * part)}ms`;
         const sent: Promise<unknown>[] = [];
         // For this transaction only: through a pooler nothing else holds. Sent together with the first statement.
         tx`select set_config('statement_timeout', ${ms(0.9)}, true), set_config(
           case when current_setting('server_version_num')::int >= 170000
-          then 'transaction_timeout' else 'idle_in_transaction_session_timeout' end, ${ms(1)}, true)`.catch(() => {});
+          then 'transaction_timeout' else 'idle_in_transaction_session_timeout' end, ${ms(1)}, true)`.then(
+          // The client gives every answer of a connection the same object.
+          ({ state }) => login?.connected(state),
+          () => {},
+        );
         const result = await run(statements(tx, sent));
         // Also those nobody awaited, so that a failure comes out with its own error.
         await Promise.all(sent);

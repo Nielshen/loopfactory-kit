@@ -47,7 +47,8 @@ bun run start      # the production server
 
   Line 1 is the password now (`current`); line 2, if there is one, the password
   after it (`next`). To change it, write both, change it in Postgres, then write
-  the new one as line 1. Each new connection reads the file and signs in with
+  the new one as line 1. The file wins over a password in the URL, and that one
+  is not used when the file is missing. Each new connection reads the file and signs in with
   `current`; if the server refuses it, the query signs in once more with `next`,
   which then stays in use until it is refused too or the file changes. Any other
   error does not try `next`. PgBouncer's refusal is known by its text, as version

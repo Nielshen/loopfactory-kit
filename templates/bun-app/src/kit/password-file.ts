@@ -27,13 +27,16 @@ export interface PasswordFile {
    * connections refused at once only the first changes it. True if there are two.
    */
   refused(turn: number): boolean;
-  /** A connection is open, so the next refusal is a new one. */
-  accepted(): void;
+  /** `connection` works. Only its first call counts, as only that tells of a new sign-in. */
+  connected(connection: object): void;
   /**
-   * Seconds the client waits before it connects again, after `failures` in a
-   * row. None after the first sign-ins with one of two passwords, all begun
-   * before one failed, so that a change of the password costs no time; then
-   * longer each time, so that the server is not asked without end.
+   * What the client asks after each connection that failed: the seconds it
+   * waits before it connects again, after `failures` in a row. None after the
+   * first sign-ins with one of two passwords, all begun before one failed, so
+   * that a change of the password costs no time; then longer each time, so
+   * that the server is not asked without end. Each pool of the client counts
+   * its own failures: a transaction with its own limit has its own pool, and
+   * does not wait for what another was told.
    */
   pause(failures: number): number;
 }
@@ -42,50 +45,69 @@ export function passwordFile(path: string): PasswordFile {
   let known: readonly string[] = [];
   let at = 0;
   let turn = 0;
-  let given = false;
-  /** The passwords given since a connection opened, by their place in `known`. */
+  /** Sign-ins that were given a password and have not ended, and those of them that got it from the file before it changed. */
+  let open = 0;
+  let outdated = 0;
+  /** Whether a sign-in with the password given now has failed. */
+  let failed = false;
+  /** The passwords given since a sign-in worked, by their place in `known`. */
   const tried = new Set<number>();
   /** Sign-ins begun with the first of them before one failed. */
   let first = 0;
-  let failed = false;
+  let counting = true;
+  const worked = new WeakSet<object>();
+  const startOver = () => {
+    tried.clear();
+    first = 0;
+    counting = true;
+    failed = false;
+  };
   return {
     async password() {
       const found = parse(path, await read(path));
       if (found.join("\n") !== known.join("\n")) {
         known = found;
         at = 0;
-        tried.clear();
+        outdated = open;
+        startOver();
       }
-      if (tried.size === 0) {
-        first = 0;
-        failed = false;
-      }
+      open += 1;
       tried.add(at);
-      if (!failed) first += 1;
-      given = true;
+      if (counting) first += 1;
       return known[at] as string;
     },
     get turn() {
       return turn;
     },
     refused(seen) {
-      // The client repeats an old refusal while it waits before the next sign-in: then nothing new was tried.
-      if (known.length > 1 && seen === turn && given) {
+      // `failed` is not set when the client only repeats an old refusal while it waits, or no password was asked for.
+      if (known.length > 1 && seen === turn && failed) {
         at = 1 - at;
         turn += 1;
-        given = false;
+        failed = false;
       }
       return known.length > 1;
     },
-    accepted: () => tried.clear(),
+    connected(connection) {
+      if (worked.has(connection)) return;
+      worked.add(connection);
+      open = Math.max(0, open - 1);
+      startOver();
+    },
     pause(failures) {
-      failed = true;
-      if (known.length > 1 && tried.size === 1 && first > 0) {
-        first -= 1;
-        return 0;
-      }
       // As the client does it by itself.
-      return (0.5 + Math.random() / 2) * Math.min(3 ** failures / 100, 20);
+      const usual = (0.5 + Math.random() / 2) * Math.min(3 ** failures / 100, 20);
+      if (open === 0) return usual;
+      open -= 1;
+      if (outdated > 0) {
+        outdated -= 1;
+        return known.length > 1 ? 0 : usual;
+      }
+      failed = true;
+      counting = false;
+      if (known.length < 2 || tried.size !== 1 || first === 0) return usual;
+      first -= 1;
+      return 0;
     },
   };
 }

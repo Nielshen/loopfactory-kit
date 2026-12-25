@@ -98,11 +98,44 @@ test("a job that is due runs once with its context, and says so in the log and i
   await until(async () => (await state("pull")).succeededAt);
   await rounds();
   expect(seen).toBe(1);
-  expect(log).toEqual([{ level: "info", event: "job", job: "pull", outcome: "succeeded", ms: expect.any(Number) }]);
+  expect(log).toEqual([{ level: "info", event: "job", job: "pull", outcome: "succeeded", ms: expect.any(Number), every: 3600, sinceSuccess: 0 }]);
   const { startedAt, succeededAt, ...rest } = await state("pull");
   expect(startedAt).toBeInstanceOf(Date);
   expect(succeededAt).toBeInstanceOf(Date);
   expect(rest).toEqual({ name: "pull", running: false, failedAt: null, error: null });
+});
+
+test("each line says how often the job is to run and how long ago it last succeeded, or was new", async () => {
+  await db.sql`insert into kit_jobs (name, created_at, started_at, succeeded_at) values
+    ('new', now() - interval '3 days', null, null),
+    ('late', now() - interval '9 days', now() - interval '1 day', now() - interval '2 days')`;
+  const fail = async () => {
+    await Bun.sleep(1100);
+    throw new Error("no");
+  };
+  await start({ new: every(fail), late: { dailyHour: 0, limitSeconds: 60, run: fail } });
+  await until(() => outcomes().length === 2);
+  const day = 86_400;
+  const line = (job: string) => log.find((entry) => entry["job"] === job) as { every: number; sinceSuccess: number };
+  expect(line("new").every).toBe(3600);
+  expect(line("late").every).toBe(day);
+  // The time of the run counts, and that of the other before it.
+  for (const [job, days] of [["new", 3], ["late", 2]] as const) {
+    expect(line(job).sinceSuccess).toBeInteger();
+    expect(line(job).sinceSuccess).toBeWithin(days * day + 1, days * day + 60);
+  }
+});
+
+test("a run that was lost says so too, and a success begins the count anew", async () => {
+  await db.sql`insert into kit_jobs (name, created_at, started_at, lease_until, run) values
+    ('pull', now() - interval '3 hours', now() - interval '2 hours', now() - interval '1 hour', gen_random_uuid())`;
+  await start({ pull: every(async () => {}) });
+  await until(() => outcomes().length === 2);
+  expect(log[0]?.["sinceSuccess"]).toBeWithin(3 * 3600, 3 * 3600 + 60);
+  expect(log).toMatchObject([
+    { outcome: "lost", every: 3600 },
+    { outcome: "succeeded", every: 3600, sinceSuccess: 0 },
+  ]);
 });
 
 test("a new job waits for its first time, and another start does not change that", async () => {
@@ -382,7 +415,7 @@ test("a stop aborts the run that is on; the next start runs it again at once", a
   const before = performance.now();
   await runner.stop();
   expect(performance.now() - before).toBeLessThan(10_000);
-  expect(log).toEqual([{ level: "info", event: "job", job: "pull", outcome: "stopped", ms: expect.any(Number) }]);
+  expect(log).toEqual([{ level: "info", event: "job", job: "pull", outcome: "stopped", ms: expect.any(Number), every: 3600, sinceSuccess: expect.any(Number) }]);
   expect(await row("pull")).toEqual({ lease_until: null, again: true, left: null });
   expect(await state("pull")).toMatchObject({ running: false, failedAt: null, error: null });
 

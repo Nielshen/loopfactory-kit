@@ -15,6 +15,7 @@ import {
   MIN_IDLE_SECONDS,
   MIN_MAX_REPLICAS,
   MIN_REPLICAS,
+  PASSWORD_FILE_FORMS,
   PLATFORM_CAPABILITIES,
   outboundHost,
   parseAppManifest,
@@ -380,6 +381,38 @@ describe("[login]", () => {
   });
 });
 
+describe("[postgres]", () => {
+  const toml = (lines: string, capability = "postgres = true") => `schema = 1\n[capabilities]\n${capability}\n[postgres]\n${lines}\n`;
+
+  test("the form of the password file the app reads, or nothing about it", () => {
+    for (const form of PASSWORD_FILE_FORMS) {
+      expect(parseAppManifest(toml(`password_file = ${form}`))).toEqual({ manifest: { schema: 1, capabilities: { postgres: true }, postgres: { password_file: form } }, warnings: [] });
+    }
+    expect(parseAppManifest(toml(""))).toMatchObject({ manifest: { postgres: {} } });
+    // An app from before the field, and one without a database.
+    expect(parseAppManifest("schema = 1\n[capabilities]\npostgres = true\n")).toEqual({ manifest: { schema: 1, capabilities: { postgres: true } }, warnings: [] });
+    expect("manifest" in parseAppManifest("schema = 1\n")).toBe(true);
+  });
+
+  test("an unknown form is refused, and the error says what the known one is", () => {
+    for (const form of ["1", "3", "0", "-2", "20000000000000000002"]) {
+      const error = only(toml(`password_file = ${form}`));
+      expect(error).toMatchObject({ code: "password-file", path: "postgres.password_file" });
+      expect(error.message).toStartWith(`form ${form} is not known; expected 2, and only with code that reads it: the password now in line 1`);
+    }
+    for (const value of ['"2"', "2.0", "true", "[2]"]) expect([value, only(toml(`password_file = ${value}`))]).toMatchObject([value, { code: "type", path: "postgres.password_file", message: expect.stringContaining("expected the integer 2") }]);
+    expect(only(toml("passwordfile = 2"))).toMatchObject({ code: "unknown-field", path: "postgres.passwordfile", message: expect.stringContaining("did you mean password_file?") });
+  });
+
+  test("not without a database, not on a static site, not as a plain value", () => {
+    for (const text of ["schema = 1\n[postgres]\npassword_file = 2\n", toml("password_file = 2", "postgres = false"), toml("password_file = 2", "blobstore = true")]) {
+      expect(only(text)).toMatchObject({ code: "incompatible", path: "postgres", message: expect.stringContaining("postgres = true") });
+    }
+    expect(only('schema = 1\nkind = "static"\n[postgres]\npassword_file = 2\n')).toMatchObject({ code: "incompatible", path: "postgres" });
+    expect(only("schema = 1\npostgres = true\n[capabilities]\npostgres = true\n")).toMatchObject({ code: "type", path: "postgres" });
+  });
+});
+
 const GOOD_REASONS = ["send mail", "send mail through the provider, sender@example.com", `x ${"y".repeat(MAX_SECRET_REASON - 2)}`, `x ${"\u{1F511}".repeat(MAX_SECRET_REASON - 2)}`];
 const BAD_REASONS = ["", " ", "sk_live_4242", "send ", " send mail", "send\nmail now", "send\tmail", "send mail\u0007", "send\u2028mail now", `x ${"y".repeat(MAX_SECRET_REASON - 1)}`, `x ${"\u{1F511}".repeat(MAX_SECRET_REASON - 1)}`];
 const secretsToml = (reason: string) => `schema = 1\n[secrets]\nmail-key = ${JSON.stringify(reason).replaceAll("\u2028", "\\u2028")}\n`;
@@ -459,6 +492,7 @@ describe("schema/app.v1.json agrees with the parser", () => {
     expect(props(p["static"])).toEqual([...KNOWN_FIELDS.static]);
     expect(props(p["scaling"])).toEqual([...KNOWN_FIELDS.scaling]);
     expect(props(p["login"])).toEqual([...KNOWN_FIELDS.login]);
+    expect(props(p["postgres"])).toEqual([...KNOWN_FIELDS.postgres]);
   });
 
   test("the same app kinds", () => {
@@ -476,6 +510,16 @@ describe("schema/app.v1.json agrees with the parser", () => {
     expect(needs?.if).toEqual({ required: ["login"] });
     expect(needs?.then).toEqual({ required: ["capabilities"], properties: { capabilities: { required: ["postgres"], properties: { postgres: { const: true } } } } });
     expect(root.allOf?.[0]?.then?.properties?.["login"] as unknown).toBe(false);
+  });
+
+  test("the same forms of the password file, and what the table needs", () => {
+    const form = p["postgres"]!.properties!["password_file"] as Node & { enum: number[] };
+    expect(form.enum).toEqual([...PASSWORD_FILE_FORMS]);
+    expect(p["postgres"]!.required).toBeUndefined();
+    const needs = root.allOf?.[2];
+    expect(needs?.if).toEqual({ required: ["postgres"] });
+    expect(needs?.then).toEqual(root.allOf?.[1]?.then as Node);
+    expect(root.allOf?.[0]?.then?.properties?.["postgres"] as unknown).toBe(false);
   });
 
   test("the same secrets: how many, and what a reason is", () => {

@@ -55,7 +55,22 @@ export interface AppManifestV1 {
    * password.
    */
   secrets?: Record<string, string>;
+  /** How the app uses its database; needs `capabilities.postgres`. */
+  postgres?: PostgresV1;
 }
+
+/** What the app's code can do, in its author's word: nothing here asks for more. */
+export interface PostgresV1 {
+  /**
+   * The form of the file in `DATABASE_PASSWORD_FILE` that the app's code reads.
+   * 2: line 1 is the password now, line 2, if there is one, the next; the app
+   * reads the file for each new connection, only takes a whole one, and tries
+   * the other line once one is refused. The code and this field change together.
+   */
+  password_file?: PasswordFileFormV1;
+}
+
+export type PasswordFileFormV1 = 2;
 
 /**
  * The app gets a client of its own at the platform's OpenID Connect issuer.
@@ -170,6 +185,7 @@ export type ManifestErrorCode =
   | "login-users"
   | "login-address"
   | "secret-reason"
+  | "password-file"
   | "incompatible";
 
 export interface ManifestError {

@@ -310,6 +310,19 @@
         "maxLength": 200,
         "pattern": "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+(?: +[^\\s\\u0000-\\u001f\\u007f-\\u009f]+)+$"
       }
+    },
+    "postgres": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the app uses its database, in its author's word. Needs capabilities.postgres; an app without a database leaves it out.",
+      "properties": {
+        "password_file": {
+          "enum": [
+            2
+          ],
+          "description": "The form of the file in DATABASE_PASSWORD_FILE that the app's code reads. 2: the password now in line 1, the next one, if there is one, in line 2; read whole, for each new connection, and the other line tried once one is refused. Change it only together with that code."
+        }
+      }
     }
   },
   "allOf": [
@@ -364,7 +377,8 @@
             "maxItems": 0
           },
           "login": false,
-          "secrets": false
+          "secrets": false,
+          "postgres": false
         }
       },
       "else": {
@@ -379,6 +393,30 @@
       "if": {
         "required": [
           "login"
+        ]
+      },
+      "then": {
+        "required": [
+          "capabilities"
+        ],
+        "properties": {
+          "capabilities": {
+            "required": [
+              "postgres"
+            ],
+            "properties": {
+              "postgres": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "postgres"
         ]
       },
       "then": {

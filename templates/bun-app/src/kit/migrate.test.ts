@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { connect, type Database } from "./db.ts";
 import { migrate } from "./migrate.ts";
 import { checkMigrations } from "./migrations/index.ts";
-import { startPostgres, type TestPostgres } from "./testing.ts";
+import { START_MS, startPostgres, type TestPostgres } from "./testing.ts";
 
 let postgres: TestPostgres;
 let db: Database;
@@ -14,8 +14,6 @@ const write = (name: string, text: string) => Bun.write(join(dir, name), text);
 const run = (app = "web", on = db) => migrate(on, { dir, app });
 const count = async (table: string) => (await postgres.pglite.query<{ n: number }>(`select count(*)::int as n from ${table}`)).rows[0]?.n;
 
-// Long, for a busy machine: each test starts a database, and none measures how fast.
-const START_MS = 30_000;
 beforeEach(async () => {
   postgres = await startPostgres();
   db = connect({ DATABASE_URL: postgres.url });

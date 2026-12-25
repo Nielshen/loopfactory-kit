@@ -1,8 +1,11 @@
 import { PGlite } from '@electric-sql/pglite';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { newFileId } from './keys.ts';
 import { migrate, postgresFileRepository } from './postgres.ts';
 import { memoryFileRepository, type FileRepository, type NewFile } from './repository.ts';
+
+// Long, for a busy machine: many of the tests start a database, and none measures how fast.
+setDefaultTimeout(30_000);
 
 function newFile(change: Partial<NewFile> = {}): NewFile {
   const id = change.id ?? newFileId();

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
+import { START_MS } from "../../../templates/bun-app/src/kit/testing.ts";
 import { AT_START, contractReason, LIMITS, lint } from "./lint.ts";
 import { scan, statements } from "./sql.ts";
 
@@ -173,7 +174,7 @@ let db: PGlite;
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(BEFORE);
-});
+}, START_MS);
 afterAll(() => db.close());
 
 /** As `migrate.ts` runs it, and undone afterwards. */

@@ -1,8 +1,8 @@
 # @loopfactory/console-protocol
 
 The protocol between a console component and the platform's capabilities
-`identity`, `delivery` and `insight`, version 1: wire types, NATS subjects
-and headers, error codes, the op list, the permission table, guards, and a
+`identity`, `delivery`, `insight` and `secrets`, version 1: wire types, NATS
+subjects and headers, error codes, the op list, the permission table, guards, and a
 catalogue of test scenarios.
 
 **Why it is a package:** three parties speak this protocol and must not
@@ -47,6 +47,7 @@ import { loadScenario, answer } from "@loopfactory/console-protocol/scenarios";
   |---|---|
   | 1 | the first list of ops |
   | 2 | `Environment.site`, a static website's release; the reason codes `asleep` and `waking` |
+  | 3 | the capability `secrets` with `secrets.set`, and the kind `write` |
 
 - **The package version** follows semver on top: an addition is a minor
   release, a fix a patch. A major release of the package means a new wire
@@ -145,6 +146,7 @@ so no body can change an object's prototype when a consumer merges it. A reply i
 | `insight.alerts` | read | pending and firing alerts, and those resolved in the last 24 hours |
 | `insight.tasks` | read | owner tasks that are due (secrets to rotate by hand); never a secret value |
 | `insight.health` | read | health per project and environment |
+| `secrets.set` | write | sets a value of an app's own secret; answers its version, never the value |
 | `<cap>.intent.create`, `<cap>.intent.status` | intent | **reserved** for writes through the platform's confirm page; not served, refused for everyone |
 
 An environment is named by `name`, unique within its project (`dev`,
@@ -177,6 +179,45 @@ field it ignores. It shows a sleeping app as healthy and a website as a
 healthy app without a version. That is why neither is a new `Health` or
 `ProjectKind`: a reader matches on those, so a new value there is `v2`.
 `src/revision-1.test.ts` holds every scenario to it.
+
+### Setting a secret
+
+`secrets.set` puts a value into an app's own secret, one of those `[secrets]`
+in its `app.toml` names. It goes in only: no op reads one.
+
+```jsonc
+{ "project": "shop", "env": "prod", "name": "mail-key", "version": 3, "value": "…" }
+{ "value": { "version": 4 } }
+```
+
+- **`version`** is the one the value replaces, `0` for one never set. When
+  somebody else set it since, the answer is `conflict` and nothing is written.
+  So a request that comes twice is set once. No op tells the version that is
+  set now: until one does, a console knows it only from its own last answer.
+- **`value`** is text of at most 32 KiB in UTF-8 (less where most of its
+  characters need a `\` in JSON, since a capability may bound the whole body),
+  not blank, and of all
+  control characters has only tabs and line ends. A capability may drop one
+  line end at the very end, which editors add and nobody means.
+- **`not-found`** is an environment that is not the organisation's. Whether an
+  app reads a secret of that name is not checked.
+- **After `timeout`, `unavailable` or `internal`** the value may be set.
+  A console says so and does not send it again by itself. Sending the same
+  request again does no harm: if the first one went through, the answer is
+  `conflict`.
+- **Nobody repeats what was sent.** The guard's problems name a field and its
+  rule, not the value and not the name of an unknown field, which may be the
+  value in the wrong place. A console keeps the value out of every log line,
+  error text, trace and cache. A capability answers the version alone, and its
+  error messages say nothing of the value. `guardReply` ignores fields it does
+  not know, as everywhere in v1, so a capability checks its own answer for this
+  op strictly before it sends it.
+- **`owner` and `admin` only.** `platform-admin` is left out on purpose: the
+  organisation sets its own secrets.
+
+A session lists `secrets.set` in its `permissions` by its roles alone. Whether
+the console has the capability at all is for its `app.toml` and the platform's
+grant to say; without them the call finds no responder.
 
 ## The permission table
 
@@ -218,7 +259,7 @@ healthy app without a version. That is why neither is a new `Health` or
 | `demo` | the template's demo world with three accounts: owner and platform-admin, entwickler, lesen |
 | `empty` | a new tenant: no apps, nothing open |
 | `busy` | 60 apps, 400 open alerts and 100 tasks, 250 deploys over five pages |
-| `lesen` | `default` as a reader: owner tasks are `forbidden` |
+| `lesen` | `default` as a reader: owner tasks and setting a secret are `forbidden` |
 | `degraded-insight` | `default` with insight timing out |
 | `degraded-delivery` | `default` with no responder for delivery |
 | `identity-down` | `default` with no responder for identity |
@@ -267,10 +308,10 @@ v1/scenarios/<name>/<cap>/<op>.json      {"fault": "timeout", "delayMs": 0, "exc
 - Every fixture request passes `guardRequest`; every reply not marked
   malformed passes `guardReply`; every malformed one is refused for
   exactly its `expectProblems`, and `malformed` has one for every op.
-- Every account of a scenario gets an answer from every read op, so
+- Every account of a scenario gets an answer from every read and write op, so
   inheriting from a base cannot leave an account without one.
-- A session's `permissions` equal `permissionsFor(roles)`. A read op's
-  reply is `forbidden` for an account exactly when the table refuses its
+- A session's `permissions` equal `permissionsFor(roles)`. A read or write
+  op's reply is `forbidden` for an account exactly when the table refuses its
   roles. Only accounts with `console.platform.view` see the platform's
   project.
 - **No real names:** every URL, e-mail address and dotted name whose last

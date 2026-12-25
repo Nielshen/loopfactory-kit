@@ -2,9 +2,9 @@
  * Wire types of the console's capability protocol, version 1.
  *
  * A console component calls the platform's capabilities (`identity`,
- * `delivery`, `insight`) over NATS request and reply. Each call carries a
- * JSON request body and gets one JSON reply. `ops.v1.json` lists the ops;
- * this file types their bodies.
+ * `delivery`, `insight`, `secrets`) over NATS request and reply. Each call
+ * carries a JSON request body and gets one JSON reply. `ops.v1.json` lists the
+ * ops; this file types their bodies.
  *
  * Rules every type here follows, so that Rust (serde, ts-rs) and
  * TypeScript read the same bytes the same way:
@@ -25,7 +25,7 @@
 // Common
 
 /** The platform's own services an app may ask for in `app.toml`. */
-export type CapabilityName = "identity" | "delivery" | "insight";
+export type CapabilityName = "identity" | "delivery" | "insight" | "secrets";
 
 /** An RFC 3339 time in UTC, such as `2026-03-02T09:00:00Z`. */
 export type Timestamp = string;
@@ -415,6 +415,35 @@ export interface HealthReport {
 }
 
 // ---------------------------------------------------------------------------
+// secrets
+
+/**
+ * Sets a value of an app's own secret, one of those `[secrets]` in its
+ * `app.toml` names. The value goes in and never comes out: no reply, error,
+ * log line or other op has it.
+ */
+export interface SetSecretRequest {
+  /** The app, as `delivery` names a project. */
+  project: string;
+  /** One of the organisation's environments, by its name. */
+  env: string;
+  /** The secret's name in `app.toml`. */
+  name: string;
+  /**
+   * The version this value replaces, 0 for one never set. So a request that
+   * comes twice is set once, and `conflict` says that somebody was faster.
+   */
+  version: number;
+  /** Text of at most 32 KiB in UTF-8, not blank; of all control characters only tabs and line ends. */
+  value: string;
+}
+
+export interface SetSecret {
+  /** The version the value has now; at least 1. */
+  version: number;
+}
+
+// ---------------------------------------------------------------------------
 // Reserved: intents, writes through the platform's confirm page. Not served
 // yet; no role may call them.
 
@@ -458,12 +487,15 @@ export interface OpMap {
   "insight.alerts": { request: AlertsRequest; value: Alerts };
   "insight.tasks": { request: TasksRequest; value: Tasks };
   "insight.health": { request: HealthRequest; value: HealthReport };
+  "secrets.set": { request: SetSecretRequest; value: SetSecret };
   "identity.intent.create": { request: IntentCreateRequest; value: IntentCreate };
   "identity.intent.status": { request: IntentStatusRequest; value: IntentStatus };
   "delivery.intent.create": { request: IntentCreateRequest; value: IntentCreate };
   "delivery.intent.status": { request: IntentStatusRequest; value: IntentStatus };
   "insight.intent.create": { request: IntentCreateRequest; value: IntentCreate };
   "insight.intent.status": { request: IntentStatusRequest; value: IntentStatus };
+  "secrets.intent.create": { request: IntentCreateRequest; value: IntentCreate };
+  "secrets.intent.status": { request: IntentStatusRequest; value: IntentStatus };
 }
 
 export type OpId = keyof OpMap;
@@ -473,10 +505,10 @@ export type ReplyOf<Id extends OpId> = Reply<ValueOf<Id>>;
 
 /**
  * `login`: no session yet. `session`: about the caller's own session.
- * `read`: platform data, cacheable by `rev`. `intent`: a write through the
- * confirm page (reserved).
+ * `read`: platform data, cacheable by `rev`. `write`: changes something at
+ * once. `intent`: a write through the confirm page (reserved).
  */
-export type OpKind = "login" | "session" | "read" | "intent";
+export type OpKind = "login" | "session" | "read" | "write" | "intent";
 
 /** `stable`: served. `reserved`: named so nobody takes the name; not served yet. */
 export type OpStatus = "stable" | "reserved";

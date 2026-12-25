@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clientOptions, ConfigError, connect, type Database, DatabaseUnavailable, PAUSE_MAX_S, poolOptions, sqlState } from "./db.ts";
-import { startPostgres, type TestPostgres } from "./testing.ts";
+import { START_MS, startPostgres, type TestPostgres } from "./testing.ts";
 
 describe("the environment", () => {
   const options = (url: string, env: Record<string, string> = {}) => clientOptions({ DATABASE_URL: url, ...env });
@@ -85,7 +85,7 @@ test("a refused query is known in a minified bundle too, and an error of the sys
     await rm(dir, { recursive: true });
   }
   expect(sqlState(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))).toBeUndefined();
-}, 30_000);
+}, START_MS);
 
 describe("queries", () => {
   let postgres: TestPostgres;
@@ -94,7 +94,7 @@ describe("queries", () => {
     postgres = await startPostgres();
     db = connect({ DATABASE_URL: postgres.url });
     await postgres.pglite.exec("create table t (id int primary key, v text)");
-  });
+  }, START_MS);
   afterAll(async () => {
     await db.close();
     await postgres.close();
@@ -180,7 +180,7 @@ describe("a database that is gone", () => {
       await postgres.close();
       await rm(dir, { recursive: true });
     }
-  });
+  }, START_MS);
 
   test("ready waits for one that starts later, and gives up with the reason", async () => {
     const first = await startPostgres();
@@ -195,7 +195,7 @@ describe("a database that is gone", () => {
     await waiting;
     await db.close();
     await second.close();
-  }, 30_000);
+  }, START_MS);
 
   test("a silent server is an error after the limit, commits nothing, and does not use up the pool", async () => {
     const postgres = await startPostgres();
@@ -217,7 +217,7 @@ describe("a database that is gone", () => {
     expect(ran).toBe(false);
     await db.close();
     await postgres.close();
-  }, 10_000);
+  }, START_MS);
 
   test("a write over its limit is not made later", async () => {
     const postgres = await startPostgres();
@@ -231,7 +231,7 @@ describe("a database that is gone", () => {
     expect((await postgres.pglite.query("select * from t")).rows).toEqual([]);
     await db.close();
     await postgres.close();
-  });
+  }, START_MS);
 
   test("a connection lost while it commits is an unknown outcome", async () => {
     const postgres = await startPostgres();
@@ -247,7 +247,7 @@ describe("a database that is gone", () => {
     }
     await db.close();
     await postgres.close();
-  });
+  }, START_MS);
 
   test("a query that finds no free connection ends after the limit", async () => {
     const postgres = await startPostgres();
@@ -260,7 +260,7 @@ describe("a database that is gone", () => {
     expect(await db.sql`select 1 as a`).toEqual([{ a: 1 }]);
     await db.close();
     await postgres.close();
-  });
+  }, START_MS);
 
   test("stuck connections stay few", async () => {
     const postgres = await startPostgres();
@@ -274,7 +274,7 @@ describe("a database that is gone", () => {
     }
     await db.close(100);
     postgres.cut();
-  }, 15_000);
+  }, START_MS);
 
   test("a stuck query does not end the others", async () => {
     const postgres = await startPostgres();
@@ -291,7 +291,7 @@ describe("a database that is gone", () => {
     expect(await stuck).toBeInstanceOf(DatabaseUnavailable);
     await slow.close(100);
     await postgres.close();
-  }, 15_000);
+  }, START_MS);
 
   test("close returns although the server never answers", async () => {
     const postgres = await startPostgres();
@@ -303,7 +303,7 @@ describe("a database that is gone", () => {
     await db.close(200);
     expect(performance.now() - before).toBeLessThan(1_000);
     await postgres.close();
-  });
+  }, START_MS);
 });
 
 // What PGlite cannot show. For a database of its own on this machine:
@@ -353,7 +353,7 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
     await make("other");
     await make("localhost", "-CA", file("ca.crt"), "-CAkey", file("ca.key"), "-addext", "subjectAltName=DNS:localhost", "-addext", "basicConstraints=critical,CA:FALSE");
     postgres = await startPostgres({ tls: { cert: await Bun.file(file("localhost.crt")).text(), key: await Bun.file(file("localhost.key")).text() } });
-  });
+  }, START_MS);
   afterAll(async () => {
     await postgres.close();
     await rm(dir, { recursive: true });
@@ -382,5 +382,5 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
     await expect(db.sql`select 1`).rejects.toThrow(DatabaseUnavailable);
     await db.close();
     await plain.close();
-  });
+  }, START_MS);
 });

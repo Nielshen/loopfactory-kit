@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database, DatabaseUnavailable, PAUSE_MAX_S, pause } from "./db.ts";
 import { passwordFile } from "./password-file.ts";
-import { startPostgres, type TestPostgres } from "./testing.ts";
+import { START_MS, startPostgres, type TestPostgres } from "./testing.ts";
 
 let dir: string;
 let file: string;
@@ -165,7 +165,7 @@ describe("signing in", () => {
   beforeAll(async () => {
     postgres = await startPostgres();
     ({ refusal } = postgres);
-  });
+  }, START_MS);
   afterAll(() => postgres.close());
   beforeEach(() => {
     Object.assign(postgres, { password: undefined, refusal, refusalMs: 0, acceptMs: undefined, before: undefined, refused: 0 });

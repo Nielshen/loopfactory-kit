@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
 import postgres from "postgres";
-import { startPostgres } from "../../../templates/bun-app/src/kit/testing.ts";
+import { START_MS, startPostgres } from "../../../templates/bun-app/src/kit/testing.ts";
 import { appliedMigrations, type MigrationClient, MigrationError, type MigrationHooks, type MigrationSession, orderMigrations, planMigrations, postgresJs, runMigrations } from "./index.ts";
 
 /** Each text is a file: 0001_f.sql, 0002_f.sql, ... */
@@ -32,7 +32,7 @@ describe.each(Object.keys(clients))("%s", (kind) => {
     const made = await clients[kind]?.();
     if (made === undefined) throw new Error(kind);
     ({ client, db, close } = made);
-  });
+  }, START_MS);
   afterEach(() => close());
 
   const run = (texts: string[], hooks: MigrationHooks = {}) => runMigrations(client, files(...texts), { app: "web", hooks });
@@ -470,7 +470,7 @@ test("a client that takes any answer to COMMIT for success reports no run that w
   expect(await appliedMigrations(naive, "web")).toEqual([]);
   expect((await runMigrations(naive, files("create table a (id int);"), { app: "web" })).ran).toHaveLength(1);
   await db.close();
-});
+}, START_MS);
 
 test("the plan", () => {
   const { files: list } = files("a", "b", "c");

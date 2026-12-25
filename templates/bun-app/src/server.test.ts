@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database } from "./kit/db.ts";
 import { migrate } from "./kit/migrate.ts";
-import { startPostgres } from "./kit/testing.ts";
+import { START_MS, startPostgres } from "./kit/testing.ts";
 import { createApp, DEFAULT_PORT, parsePort, registerShutdown } from "./server.ts";
 
-// The server reads the pages at its start.
+// The server reads the pages at its start. The limit is long, for a busy machine.
 beforeAll(async () => {
   const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "ignore", stderr: "ignore" });
   expect(await build.exited).toBe(0);
-});
+}, 30_000);
 
 /** These answers need no database. */
 const handleRequest = createApp({} as Database, () => Promise.reject(new Error("no network")));
@@ -291,10 +291,10 @@ describe("a real SIGTERM", () => {
       child.kill("SIGKILL");
       await postgres.close();
     }
-  });
+  }, START_MS);
 
   test("tells a job that is on to stop, notes that and exits 0", async () => {
-    // A copy of the app with a job, since its own list is empty. The limit is long, for a busy machine.
+    // A copy of the app with a job, since its own list is empty.
     const copy = await mkdtemp(join(tmpdir(), "bun-app-job-"));
     const postgres = await startPostgres();
     const db = connect({ DATABASE_URL: postgres.url });
@@ -326,7 +326,7 @@ describe("a real SIGTERM", () => {
       await postgres.close();
       await rm(copy, { recursive: true });
     }
-  }, 30_000);
+  }, START_MS);
 
   test("ends the app at once while it still waits for its database", async () => {
     const postgres = await startPostgres();
@@ -342,7 +342,7 @@ describe("a real SIGTERM", () => {
       child.kill("SIGKILL");
       await postgres.close();
     }
-  });
+  }, START_MS);
 });
 
 test("without a database URL the app says what is missing and exits 1", async () => {

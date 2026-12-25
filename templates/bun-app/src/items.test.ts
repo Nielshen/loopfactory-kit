@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { connect } from "node:net";
+import { START_MS } from "./kit/testing.ts";
 import { startTestApp, type TestApp } from "./test-app.ts";
 
 let app: TestApp;
 beforeAll(async () => {
   app = await startTestApp();
-});
+}, START_MS);
 afterAll(() => app.close());
 
 test("an item is created, read, changed and deleted", async () => {

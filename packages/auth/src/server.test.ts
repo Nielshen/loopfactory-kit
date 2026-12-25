@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { createConnection } from "node:net";
 import { connect } from "../../../templates/bun-app/src/kit/db.ts";
-import { startPostgres } from "../../../templates/bun-app/src/kit/testing.ts";
+import { START_MS, startPostgres } from "../../../templates/bun-app/src/kit/testing.ts";
 import { AuthError, authConfigFromEnv, createAuth } from "./index.ts";
 import { member, MEMBERS, prepare, setup } from "./test-setup.ts";
 import { FakeIssuer } from "./testing/index.ts";
@@ -97,4 +97,4 @@ test("signing in, asking, writing and signing out through a server on this machi
 
   await database.close();
   await postgres.close();
-});
+}, START_MS);

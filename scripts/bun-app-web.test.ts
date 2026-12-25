@@ -31,7 +31,7 @@ beforeAll(async () => {
   await Bun.write(join(root, 'package.json'), JSON.stringify({ scripts: { build: `${scripts['build']} && ${block('sh').trim()}` } }));
   const build = Bun.spawn([process.execPath, 'run', 'build'], { cwd: root, stdout: 'ignore', stderr: 'pipe' });
   expect([await build.exited, (await new Response(build.stderr).text()).includes('error')]).toEqual([0, false]);
-});
+}, 30_000); // Long, for a busy machine: it builds the pages.
 afterAll(() => rm(root, { recursive: true, force: true }));
 
 test('a private page and all it loads need the session, a public one needs none', async () => {

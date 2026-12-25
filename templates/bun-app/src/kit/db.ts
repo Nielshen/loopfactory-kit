@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { DatabaseUnavailable, sqlState } from "./db-errors.ts";
+import { type PasswordFile, PasswordFileError, passwordFile } from "./password-file.ts";
 
 export { DatabaseUnavailable, sqlState };
 
@@ -59,17 +60,30 @@ export interface DatabaseOptions {
   readonly queryMs?: number;
 }
 
+/**
+ * How long a query goes on trying the passwords of the file, and how long it
+ * waits in between. However many queries do so, a pool signs in once at a time
+ * after a refusal, and `pause` says when.
+ */
+const OTHER_PASSWORD_MS = 1_000;
+const PAUSE_MS = 30;
 const DEFAULTS = { max: 5, queryMs: 10_000 };
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** Reads `DATABASE_URL`, `PGSSLROOTCERT` and `DATABASE_PASSWORD_FILE`. Connects on the first query. */
+/**
+ * Reads `DATABASE_URL`, `PGSSLROOTCERT` and `DATABASE_PASSWORD_FILE`, whose
+ * password wins over one in the URL. Connects on the first query.
+ */
 export function connect(env: Env, options: DatabaseOptions = {}): Database {
-  return database(clientOptions(env), { ...DEFAULTS, ...options });
+  const settings = clientOptions(env);
+  const file = env["DATABASE_PASSWORD_FILE"];
+  const login = file ? passwordFile(file) : undefined;
+  return database(settings, login, { ...DEFAULTS, ...options });
 }
 
-/** The settings for the client. Exported for its test. */
+/** The settings for the client, with the password of the URL. Exported for its test. */
 export function clientOptions(env: Env): Settings {
   const text = env["DATABASE_URL"]?.trim();
   if (!text) {
@@ -86,14 +100,11 @@ export function clientOptions(env: Env): Settings {
   if (url.hostname === "" || url.username === "" || database === "") {
     throw new ConfigError("DATABASE_URL must name a host, a user and a database");
   }
-  const passwordFile = env["DATABASE_PASSWORD_FILE"];
-  const password = decodeURIComponent(url.password);
   return {
     host: url.hostname.replace(/^\[|\]$/g, ""),
     port: Number(url.port || 5432),
     user: decodeURIComponent(url.username),
-    // Asked again for each connection, so a renewed file needs no restart.
-    password: passwordFile ? async () => (await Bun.file(passwordFile).text()).trim() : password,
+    password: decodeURIComponent(url.password),
     database,
     ssl: tls(url, env["PGSSLROOTCERT"]),
     connection: { application_name: env["LF_APP"] ?? "bun-app" },
@@ -120,11 +131,23 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
 
 type Settings = postgres.Options<Record<string, never>>;
 
-function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions>): Database {
-  const open = (size: number, limitMs: number) => {
+/** After a refused sign-in: which file, how often and how long to go on, and what to do once a sign-in worked. */
+interface Trying {
+  readonly file?: PasswordFile | undefined;
+  readonly tries?: number;
+  readonly tryMs?: number;
+  readonly begins?: (() => void) | undefined;
+  /** The time was over while a further try still waited for its connection. */
+  readonly gaveUp?: () => void;
+}
+
+function database(settings: Settings, login: PasswordFile | undefined, { max, queryMs }: Required<DatabaseOptions>): Database {
+  const open = (size: number, limitMs: number, file = login) => {
     const limit = limitMs / 1000;
     // `cancel_timeout`: how long a server that is asked to stop a query may stay silent before the connection is closed.
-    return postgres({ ...settings, max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit) });
+    const limits = { max: size, queue_timeout: limit, query_timeout: limit, connect_timeout: Math.min(5, limit), cancel_timeout: Math.min(2, limit) };
+    // The client asks for the password again for each connection.
+    return postgres({ ...settings, ...limits, ...(file && { password: file.password, backoff: pause(size) }) });
   };
   const pool = open(max, queryMs);
 
@@ -135,11 +158,18 @@ function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions
    * it failed, and closes a connection that stays silent. The server ends one
    * that takes too long, also when it is this app that does not go on.
    */
-  const transact = async <T>(client: postgres.Sql, limitMs: number, run: (tx: Transaction) => Promise<T>): Promise<T> => {
+  const transact = async <T>(client: postgres.Sql, limitMs: number, run: (tx: Transaction) => Promise<T>, trying: Trying = {}): Promise<T> => {
+    const { file = login, tries = Number.POSITIVE_INFINITY, tryMs = limitMs / 2, begins, gaveUp } = trying;
     const from = performance.now();
+    let begun = false;
+    let late = false;
     let committing = false;
-    try {
+    const once = async (): Promise<T> => {
       const { value } = await client.begin(async (tx) => {
+        // The caller has its answer already: nothing may run any more.
+        if (late) throw new Error("over the time limit");
+        begun = true;
+        begins?.();
         const left = Math.max(1, limitMs - (performance.now() - from));
         const ms = (part: number) => `${Math.ceil(left * part)}ms`;
         const sent: Promise<unknown>[] = [];
@@ -155,8 +185,34 @@ function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions
         return { value: result };
       });
       return value as T;
-    } catch (error) {
-      throw explained(error, committing);
+    };
+    /** The client gives each try the whole limit to wait for a connection; a further one has only what is left. */
+    const again = (refusal: unknown) =>
+      new Promise<T>((resolve, reject) => {
+        const stop = () => {
+          if (begun) return;
+          late = true;
+          gaveUp?.();
+          reject(refusal);
+        };
+        const timer = setTimeout(stop, limitMs - (performance.now() - from));
+        once()
+          .then(resolve, reject)
+          .finally(() => clearTimeout(timer));
+      });
+    let refusal: unknown;
+    let until = from + tryMs;
+    for (let tried = 1; ; tried += 1) {
+      try {
+        return await (tried === 1 ? once() : again(refusal));
+      } catch (error) {
+        // Refused at the sign-in, so nothing was sent: again, with the other password of the file.
+        const other = !late && !begun && refusedLogin(error) && (await file?.refused(limitMs - (performance.now() - from))) === true;
+        if (tried === 1) until = Math.min(until, performance.now() + OTHER_PASSWORD_MS);
+        if (!other || tried === tries || performance.now() > until) throw explained(error, committing);
+        refusal = error;
+        await Bun.sleep(PAUSE_MS);
+      }
     }
   };
 
@@ -166,18 +222,21 @@ function database(settings: Settings, { max, queryMs }: Required<DatabaseOptions
     query: (text, values) => transact(pool, queryMs, (tx) => tx.query(text, values)),
     transaction: async (run, { limitMs } = {}) => {
       if (limitMs === undefined) return transact(pool, queryMs, run);
-      const own = open(1, limitMs);
+      const file = login?.own();
+      const own = open(1, limitMs, file);
+      let timeout = 1;
       try {
-        return await transact(own, limitMs, run);
+        // One sign-in at a time, so each password is tried once.
+        return await transact(own, limitMs, run, { file, tries: 2, begins: file?.worked, gaveUp: () => void (timeout = 0) });
       } finally {
-        await own.end({ timeout: 1 });
+        await own.end({ timeout });
       }
     },
     ready: async (withinMs) => {
       const end = Date.now() + withinMs;
       for (;;) {
         try {
-          await sql`select 1`;
+          await transact(pool, queryMs, (tx) => tx.sql`select 1`, { tryMs: Math.min(queryMs / 2, end - Date.now()) });
           return;
         } catch (error) {
           if (!(error instanceof DatabaseUnavailable) || Date.now() >= end) throw error;
@@ -218,6 +277,28 @@ function tag(run: (text: TemplateStringsArray, values: SqlValue[]) => Promise<un
   }) as Sql;
 }
 
+/**
+ * How PgBouncer refuses a password: with the SQLSTATE of all its own errors,
+ * so only the text tells. From `src/client.c` and `src/proto.c` of 1.26.2.
+ */
+const PGBOUNCER_REFUSAL = { state: "08P01", texts: ["password authentication failed", "SASL authentication failed"] };
+
+/**
+ * The client's own pause in seconds after so many failures in a row, but a
+ * pool of `size` that failed as a whole counts as one: else a change of the
+ * password, which every sign-in under way meets, costs seconds.
+ */
+function pause(size: number): (failures: number) => number {
+  return (failures) => (0.5 + Math.random() / 2) * Math.min(3 ** Math.max(1, failures - size + 1) / 100, 20);
+}
+
+/** The server said no to the password: Postgres's SQLSTATE class 28, or the pooler. */
+function refusedLogin(error: unknown): boolean {
+  const state = sqlState(error);
+  if (state === PGBOUNCER_REFUSAL.state) return PGBOUNCER_REFUSAL.texts.includes((error as Error).message);
+  return state?.startsWith("28") === true;
+}
+
 /** Connection lost, resources gone, shutting down, over a time limit, or the sign-in refused while a password changes. */
 const GONE = /^(08|53|57|28|25P0[34])/;
 /** The client's own codes, the system's and those of TLS. */
@@ -228,6 +309,6 @@ function explained(error: unknown, committing: boolean): unknown {
   if (!(error instanceof Error)) return error;
   const state = sqlState(error);
   const { code } = error as { code?: unknown };
-  const lost = state === undefined ? typeof code === "string" && LOST.test(code) : GONE.test(state);
+  const lost = error instanceof PasswordFileError ? true : state === undefined ? typeof code === "string" && LOST.test(code) : GONE.test(state);
   return lost ? new DatabaseUnavailable(`the database cannot be used: ${error.message}`, { cause: error, outcomeUnknown: committing }) : error;
 }

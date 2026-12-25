@@ -23,8 +23,16 @@ export interface TestPostgres {
   readonly port: number;
   /** The database itself, to look at what the app wrote. */
   readonly pglite: PGlite;
-  /** The password the server asks for; none by default. */
-  password: string | undefined;
+  /** The password the server asks for, or several it takes; none by default. */
+  password: string | readonly string[] | undefined;
+  /** The bytes of the answer to a wrong password; Postgres's own by default. */
+  refusal: Buffer;
+  /** Milliseconds before that answer, or a function asked for each; none by default. */
+  refusalMs: number | (() => number);
+  /** Milliseconds before a password that is right is accepted, asked for each sign-in; none by default. */
+  acceptMs: (() => number) | undefined;
+  /** Sign-ins refused for a wrong password; set it to 0 to count anew. */
+  refused: number;
   /** While true the server reads and never answers. */
   silent: boolean;
   /** Runs before each request, with its text: wait to delay it, `cut()` to lose the connection there. */
@@ -33,8 +41,8 @@ export interface TestPostgres {
   readonly accepted: number;
   /** Connections open now. */
   readonly open: number;
-  /** Cuts every open connection, as a restart of the pooler does. */
-  cut(): void;
+  /** Cuts every open connection, as a restart of the pooler does, or only those that never asked anything. */
+  cut(which?: "unused"): void;
   close(): Promise<void>;
 }
 
@@ -53,11 +61,13 @@ const message = (type: string, ...body: Buffer[]) => {
   const data = Buffer.concat(body);
   return Buffer.concat([Buffer.from(type), int32(data.length + 4), data]);
 };
+const fatal = (state: string, text: string) => message("E", Buffer.from(`SFATAL\0VFATAL\0C${state}\0M${text}\0\0`));
 
 export async function startPostgres(options: TestPostgresOptions = {}): Promise<TestPostgres> {
   const pglite = new PGlite();
   await pglite.waitReady;
   const sockets = new Set<Socket>();
+  const used = new WeakSet<Socket>();
   let accepted = 0;
 
   // Who has the one session: a connection keeps it until its transaction ends.
@@ -92,8 +102,6 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
         ]),
       );
     };
-    const refuse = (state: string, text: string) =>
-      socket.end(message("E", Buffer.from(`SFATAL\0VFATAL\0C${state}\0M${text}\0\0`)));
     const run = async (request: Buffer) => {
       await server.before?.(request.toString("latin1"));
       if (socket.destroyed) return;
@@ -146,7 +154,7 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
             serve(upgraded, true);
             return;
           }
-          if (options.tls !== undefined && !secure) return void refuse("28000", "TLS required");
+          if (options.tls !== undefined && !secure) return void socket.end(fatal("28000", "TLS required"));
           if (server.password === undefined) signedIn();
           else {
             phase = "password";
@@ -163,14 +171,18 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
         const type = String.fromCharCode(request[0] ?? 0);
         if (type === "X") return void socket.end();
         if (phase === "password") {
-          if (request.subarray(5, -1).toString() !== server.password) {
-            return void refuse("28P01", "password authentication failed");
+          if (![server.password].flat().includes(request.subarray(5, -1).toString())) {
+            server.refused += 1;
+            return void setTimeout(() => socket.end(server.refusal), typeof server.refusalMs === "number" ? server.refusalMs : server.refusalMs());
           }
+          const wait = server.acceptMs?.() ?? 0;
+          if (wait > 0) return void setTimeout(() => socket.destroyed || signedIn(), wait);
           signedIn();
           continue;
         }
         // Alone it asks for nothing.
         if (request[0] === FLUSH && batch.length === 0) continue;
+        used.add(socket);
         batch.push(request);
         if (type === "S" || type === "Q") submit();
       }
@@ -202,7 +214,11 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     url: `postgres://app@127.0.0.1:${port}/app`,
     port,
     pglite,
-    password: undefined as string | undefined,
+    password: undefined as TestPostgres["password"],
+    refusal: fatal("28P01", "password authentication failed"),
+    refusalMs: 0 as TestPostgres["refusalMs"],
+    acceptMs: undefined as TestPostgres["acceptMs"],
+    refused: 0,
     silent: false,
     before: undefined as TestPostgres["before"],
     get accepted() {
@@ -211,8 +227,8 @@ export async function startPostgres(options: TestPostgresOptions = {}): Promise<
     get open() {
       return sockets.size;
     },
-    cut() {
-      for (const socket of sockets) socket.destroy();
+    cut(which?: "unused") {
+      for (const socket of sockets) if (which === undefined || !used.has(socket)) socket.destroy();
     },
     async close() {
       server.cut();

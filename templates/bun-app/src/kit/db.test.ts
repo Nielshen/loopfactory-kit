@@ -367,11 +367,13 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
     }
   };
 
+  // Both lines are there, and some of what is between them is not.
+  const broken = (text: string) => text.slice(0, 100) + text.slice(200);
   test("a file without a whole certificate is an error at the start, not a turn to the public CAs", async () => {
     const ca = await Bun.file(file("ca.crt")).text();
-    for (const text of ["", "no certificate\n", ca.slice(0, 200)]) {
+    for (const text of ["", "no certificate\n", ca.slice(0, 200), broken(ca)]) {
       await Bun.write(file("start.crt"), text);
-      await expect(query("localhost", "start.crt")).rejects.toThrow("start.crt holds no whole certificate");
+      await expect(query("localhost", "start.crt")).rejects.toThrow("start.crt has no certificate, or a broken one");
     }
   });
   test("the platform's CA file verifies the server", async () => {
@@ -394,7 +396,7 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
       await Bun.write(file("bundle.crt"), other + ca);
       expect(await signIn()).toEqual([{ a: 1 }]);
       // While the file is being replaced, what it held last goes on.
-      for (const cut of ["", ca.slice(0, 200), other + ca.slice(0, 200)]) {
+      for (const cut of ["", ca.slice(0, 200), other + ca.slice(0, 200), broken(ca), other + broken(ca)]) {
         await Bun.write(file("bundle.crt"), cut);
         expect([cut.length, await signIn()]).toEqual([cut.length, [{ a: 1 }]]);
       }
@@ -407,8 +409,13 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
       postgres.cut();
       await Bun.sleep(100);
       await expect(db.sql`select 1`).rejects.toThrow("certificate");
+      // The new one is broken at first: the database is away, and the app tries again until the file is whole.
+      await Bun.write(file("bundle.crt"), broken(ca));
+      await expect(signIn()).rejects.toThrow(DatabaseUnavailable);
+      const ready = db.ready(10_000);
+      await Bun.sleep(300);
       await Bun.write(file("bundle.crt"), ca);
-      await db.ready(10_000);
+      await ready;
     } finally {
       await db.close();
     }

@@ -8,6 +8,7 @@
  *   from the pooler and survives a change of the schema under a running app.
  * - TLS is verified for every host but this machine, whatever the URL says.
  */
+import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { DatabaseUnavailable, sqlState } from "./db-errors.ts";
@@ -138,13 +139,14 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
 
 /**
  * The client copies these settings for each connection, so each reads the file
- * anew: a new CA needs no restart. A file that is missing or cut short, as for a
- * moment while it changes, leaves the CA as it was; it never trusts more.
+ * anew: a new CA needs no restart. A file that is missing or has a broken
+ * certificate, as for a moment while it changes, leaves the CA as it was. One cut
+ * between two certificates counts with the first alone until it is whole.
  */
 function withCa(file: string): { rejectUnauthorized: true; ca: string } {
   // At the start such a file is an error: with an empty `ca` the client would go by the public CAs.
   let last = readFileSync(file, "utf8");
-  if (!wholeCertificates(last)) throw new Error(`PGSSLROOTCERT: ${file} holds no whole certificate`);
+  if (!wholeCertificates(last)) throw new ConfigError(`PGSSLROOTCERT: ${file} has no certificate, or a broken one`);
   return {
     rejectUnauthorized: true,
     get ca() {
@@ -160,8 +162,14 @@ function withCa(file: string): { rejectUnauthorized: true; ca: string } {
 }
 
 function wholeCertificates(text: string): boolean {
-  const count = (line: string) => text.split(`-----${line} CERTIFICATE-----`).length - 1;
-  return count("BEGIN") > 0 && count("BEGIN") === count("END");
+  const begin = "-----BEGIN CERTIFICATE-----";
+  const [, ...certificates] = text.split(begin);
+  try {
+    for (const rest of certificates) new X509Certificate(begin + rest);
+  } catch {
+    return false;
+  }
+  return certificates.length > 0;
 }
 
 type Settings = postgres.Options<Record<string, never>>;

@@ -9,7 +9,7 @@ import { s3ObjectStore } from '../packages/files/src/storage.ts';
 import { startFakeS3 } from '../packages/files/src/testing/index.ts';
 import { connect } from '../templates/bun-app/src/kit/db.ts';
 import { migrate } from '../templates/bun-app/src/kit/migrate.ts';
-import { startPostgres } from '../templates/bun-app/src/kit/testing.ts';
+import { START_MS, startPostgres } from '../templates/bun-app/src/kit/testing.ts';
 
 test('a file goes up, is listed and is deleted through the template database', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bun-app-files-'));
@@ -43,4 +43,4 @@ test('a file goes up, is listed and is deleted through the template database', a
     await s3.stop();
     await rm(dir, { recursive: true });
   }
-});
+}, START_MS);

@@ -12,6 +12,14 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 import { PGlite } from "@electric-sql/pglite";
 
+/**
+ * The time limit for a hook or a test that starts a database, as its last
+ * argument: `beforeAll(async () => { ... }, START_MS)`. A start takes a second
+ * or two, on a busy machine more than the 5 seconds `bun test` allows. Tests
+ * that only use the database keep those 5 seconds.
+ */
+export const START_MS = 30_000;
+
 const SSL_REQUEST = 80877103;
 const CANCEL_REQUEST = 80877102;
 const FLUSH = 0x48;

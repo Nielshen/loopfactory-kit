@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { START_MS } from "../../../templates/bun-app/src/kit/testing.ts";
 import { type AuthConfig, type AuthEvent, type AuthOptions, createAuth } from "./index.ts";
 import { FakeIssuer, type FakeUser } from "./testing/index.ts";
 
@@ -36,7 +37,7 @@ export function prepare(): void {
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), "auth-test-"));
     await (migrated ??= schema.then((sql) => database.exec(sql)));
-  });
+  }, START_MS);
   beforeEach(async () => {
     await database.exec("TRUNCATE auth_sign_ins, auth_sessions");
   });

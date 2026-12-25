@@ -1,3 +1,5 @@
+import { mountedText } from "./mounted-file.ts";
+
 /**
  * The database's password from a file, so that a renewed one needs no restart.
  *
@@ -10,7 +12,6 @@
  * may have put the password there instead.
  */
 const MAX_BYTES = 8 * 1024;
-const AGAIN_MS = 100;
 /** After a refusal a file that takes longer counts as unchanged. */
 const LOOK_MS = 250;
 
@@ -51,7 +52,7 @@ export function passwordFile(path: string): PasswordFile {
 }
 
 function at(path: string, place: Place): PasswordFile {
-  const lines = async () => parse(await read(path));
+  const lines = async () => parse(await mountedText(path, MAX_BYTES, refuse));
   let given: string | undefined;
   let look: Promise<readonly string[]> | undefined;
   return {
@@ -90,30 +91,8 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-/** One byte more than allowed at most, off the event loop. */
-async function read(path: string): Promise<Uint8Array> {
-  for (let again = false; ; again = true) {
-    try {
-      return await Bun.file(path).slice(0, MAX_BYTES + 1).bytes();
-    } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      // Kubernetes swaps a mounted Secret whole, but between the two the path can be gone for a moment.
-      if (code !== "ENOENT" || again) {
-        throw refuse(`cannot be read (${typeof code === "string" ? code : "unknown reason"})`);
-      }
-      await Bun.sleep(AGAIN_MS);
-    }
-  }
-}
-
-function parse(bytes: Uint8Array): readonly string[] {
-  if (bytes.length > MAX_BYTES) throw refuse(`is larger than ${MAX_BYTES} bytes`);
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trimEnd();
-  } catch {
-    throw refuse("is not UTF-8 text");
-  }
+function parse(content: string): readonly string[] {
+  const text = content.trimEnd();
   if (text === "") throw refuse("is empty");
   const lines = text.split(/\r?\n/);
   if (lines.length > 2 || lines.some((line) => line === "" || line !== line.trim() || /\p{Cc}/u.test(line))) {

@@ -12,5 +12,9 @@ public = ["hello.example.com"]
 # scale_to_zero = true
 # idle_seconds = 300
 
+# Not run by the platform yet either. A name and what it is for, never the value.
+# [secrets]
+# mail-key = "send mail through the provider"   # secret("mail-key") in src/kit/secret.ts
+
 [capabilities]
 postgres = true   # DATABASE_URL and the CA's file, through the pooler

@@ -101,6 +101,9 @@ and does not see SQL made at run time (`EXECUTE` in a `DO` block).
   10 s in all, never with an outgoing request inside. Once a statement in it failed, all of it
   fails with that error, also if you catch it: use `on conflict do nothing`
   instead of catching a duplicate.
+- **Secrets:** never in the code, in `app.toml` or in a log. Name one in
+  `[secrets]` in `app.toml` with what it is for, and call `await secret("<name>")`
+  (`src/kit/secret.ts`) where it is used; keep it in no variable outside the function.
 - **Input** is refused unless a schema allows it; give every string a `max`.
   **Output** holds only the fields of `output`, named like the columns.
 - **Errors:** `found(row)` answers 404; `throw new HttpError(409, "sold_out")`

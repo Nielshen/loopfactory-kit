@@ -413,6 +413,21 @@ describe("renderStandalone: outside addresses", () => {
     }
   });
 
+  test("[secrets] become files of one Secret, and without it that is said", () => {
+    const m: AppManifestV1 = { schema: 1, secrets: { "mail-key": "send mail", "signing-key": "sign invoices" } };
+    const { env, volumes, volumeMounts, warnings } = renderStandalone(m, { ...CTX, appSecret: { name: "web-secrets" } });
+    expect(env).toContainEqual({ name: "APP_SECRETS_DIR", value: "/etc/app/secrets" });
+    const items = ["mail-key", "signing-key"].map((name) => ({ key: name, path: name }));
+    expect(volumes).toEqual([{ name: "secrets", secret: { secretName: "web-secrets", defaultMode: 0o440, items } }]);
+    expect(volumeMounts).toEqual([{ name: "secrets", mountPath: "/etc/app/secrets", readOnly: true }]);
+    expect(warnings.filter(({ path }) => path === "secrets")).toEqual([]);
+    const without = renderStandalone(m, CTX);
+    expect(without.warnings).toContainEqual({ code: "secrets-unwired", path: "secrets", message: expect.stringContaining("mail-key, signing-key") });
+    expect(without.volumes).toBeUndefined();
+    // An empty table asks for nothing.
+    expect(renderStandalone({ schema: 1, secrets: {} }, { ...CTX, appSecret: { name: "web-secrets" } }).volumes).toBeUndefined();
+  });
+
   test("[login] without a client or without a domain is said", () => {
     const m: AppManifestV1 = { schema: 1, capabilities: { postgres: true }, login: { users: "team" } };
     const codes = (more: Partial<StandaloneContext>) => renderStandalone(m, { ...CTX, ...more }).warnings.filter(({ path }) => path === "login").map(({ code }) => code);

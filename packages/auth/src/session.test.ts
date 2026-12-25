@@ -227,6 +227,28 @@ describe("reading a cookie", () => {
       });
     }
 
+    test(`${name}: the time grows with the length of the header, not with its square`, () => {
+      const shapes = [
+        (blanks: string) => `a${blanks}b=1`,
+        (blanks: string) => `${name}=${own}${blanks}b`,
+        (blanks: string) => `${name}=${blanks}b`,
+        (blanks: string) => `${name}${blanks}=${own}`,
+      ];
+      expect(read(`${" \t".repeat(10_000)}${name}=${own}${" \t".repeat(10_000)}`, name)).toBe(own);
+      for (const shape of shapes) {
+        const [short, long] = [shape(" \t".repeat(100)), shape(" \t".repeat(10_000))];
+        expect(read(long, name)).toBeUndefined();
+        const best = (work: () => void) => Math.min(...Array.from({ length: 5 }, () => {
+          const start = performance.now();
+          work();
+          return performance.now() - start;
+        }));
+        // As many blanks in both. By the square, the long one takes a hundred times as long.
+        const many = best(() => { for (let i = 0; i < 100; i += 1) read(short, name); });
+        expect(best(() => void read(long, name))).toBeLessThan(20 * many);
+      }
+    });
+
     test(`${name}: twice counts as none, also with the same value`, () => {
       expect(read(`${name}=${own}; ${name}=${other}`, name)).toBeUndefined();
       expect(read(`${name}=${own}; ${name}=${own}`, name)).toBeUndefined();

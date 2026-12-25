@@ -163,6 +163,7 @@ describe("an ID token that is not for this sign-in", () => {
     "from the future": ["issued-at", ({ claims }) => (claims["iat"] = (claims["iat"] as number) + 61)],
     "nobody": ["subject", ({ claims }) => delete claims["sub"]],
     "a subject without end": ["subject", ({ claims }) => (claims["sub"] = "x".repeat(256))],
+    "a subject with half a character": ["subject", ({ claims }) => (claims["sub"] = "ali\ud83dce")],
     "a subject no database takes": ["subject", ({ claims }) => (claims["sub"] = "ali\u0000ce")],
     "larger than any token": ["token-malformed", ({ claims }) => (claims["more"] = "x".repeat(16 * 1024))],
     "a part too many": ["token-malformed", (token) => (token.sign = () => "c2ln.c2ln")],
@@ -243,11 +244,27 @@ describe("an ID token that is not for this sign-in", () => {
   });
 });
 
-test("control characters in a name are left out", async () => {
+test("a name has no control characters and no halves, at most 200 characters, and is never empty", async () => {
   const world = setup();
   const browser = new Browser(world);
-  await browser.signIn({ ...alice, name: "Al\u0000i\u001bce" });
-  expect((await browser.session())?.user.name).toBe("Alice");
+  for (const [given, shown] of [
+    ["Al\u0000i\u001bce\ud83d", "Alice"],
+    ["\u0000", "alice"],
+    ["x".repeat(201), "x".repeat(200)],
+    ["\u{1f600}".repeat(201), "\u{1f600}".repeat(200)],
+  ] as const) {
+    await browser.signIn({ ...alice, name: given });
+    expect((await browser.session())?.user.name).toBe(shown);
+  }
+});
+
+test("a role the database refuses is left out, and with no other the sign-in is refused", async () => {
+  const world = setup();
+  const browser = new Browser(world);
+  await browser.signIn(member("alice", ["mem\u0000ber", "own\ud83der", "member"]));
+  expect((await browser.session())?.roles).toEqual(["member"]);
+  for (const role of ["\u0000", "own\ud83der"]) expect((await new Browser(world).signIn(member("bob", [role]))).status).toBe(403);
+  expect(world.reasons()).toEqual(["no-role", "no-role"]);
 });
 
 describe("two tabs", () => {
@@ -494,6 +511,16 @@ test("the app can show a page of its own when a sign-in fails; no cache and no n
   const response = await new Browser(world).open("/auth/callback?code=x");
   expect([response.headers.get("cache-control"), response.headers.get("referrer-policy")]).toEqual(["no-store", "no-referrer"]);
   expect([response.status, await response.json()]).toEqual([400, { status: 400, reason: "state", retry: "/auth/login" }]);
+});
+
+test("the app's page keeps the type it has, and a redirect stays one", async () => {
+  const answer = async (shown: Response) => new Browser(setup({}, { failurePage: () => shown })).open("/auth/callback");
+  // The type a text has by itself shows only once the server sends it.
+  using server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => answer(new Response("no", { status: 400 })) });
+  const sent = await fetch(server.url);
+  expect([sent.status, sent.headers.get("cache-control"), sent.headers.get("content-type")]).toEqual([400, "no-store", expect.stringMatching(/^text\/plain/)]);
+  const moved = await answer(Response.redirect(`${ORIGIN}/failed`, 303));
+  expect([moved.status, moved.headers.get("location"), moved.headers.get("cache-control")]).toEqual([303, `${ORIGIN}/failed`, "no-store"]);
 });
 
 test("a database that fails is the app's to answer, not a failed sign-in", async () => {

@@ -37,9 +37,12 @@ export function isFromOwnPage({ headers }: Request, host: string | undefined): b
  * every kind of space.
  */
 export function cookie(request: Request, name: string): string | undefined {
-  const pairs = (request.headers.get("cookie") ?? "").split(";").map((pair) => pair.replace(/^[ \t]+|[ \t]+$/g, ""));
-  const values = pairs.flatMap((pair) => (pair.startsWith(`${name}=`) ? [pair.slice(name.length + 1)] : []));
-  return values.length === 1 && isToken(values[0]) ? values[0] : undefined;
+  const pairs = (request.headers.get("cookie") ?? "").split(";").map((pair) => pair.replace(/^[ \t]+/, ""));
+  const [own, ...more] = pairs.filter((pair) => pair.startsWith(`${name}=`));
+  if (own === undefined || more.length > 0) return undefined;
+  // Blanks at the end only behind a whole value: looked for anywhere, a long run of them costs its length squared.
+  const value = /^([A-Za-z0-9_-]{43})[ \t]*$/.exec(own.slice(name.length + 1))?.[1];
+  return isToken(value) ? value : undefined;
 }
 
 export function setCookie(name: string, value: string, maxAgeMs: number): string {

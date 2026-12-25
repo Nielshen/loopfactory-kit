@@ -226,9 +226,8 @@ class CookieAuth implements Auth {
     } catch (error) {
       if (!(error instanceof OidcError)) throw error;
       this.tell({ type: "sign-in-failed", reason: error.reason });
-      const shown = (this.options.failurePage ?? failurePage)(failureOf(error, url));
+      const response = (this.options.failurePage ?? failurePage)(failureOf(error, url));
       // Its address can hold a code: not for a cache, nor for the next page.
-      const response = new Response(shown.body, shown);
       response.headers.set("cache-control", "no-store");
       response.headers.set("referrer-policy", "no-referrer");
       return response;

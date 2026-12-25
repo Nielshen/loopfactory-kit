@@ -8,8 +8,8 @@ import { digest, sameDigest } from "./token.ts";
 const SKEW_S = 60;
 const MAX_ID = 255;
 const MAX_NAME = 200;
-/** Postgres takes no NUL, and none of the others belongs into a page or a log. */
-const CONTROL = /\p{Cc}/u;
+/** Control characters and halves of one: some the database refuses, and none belongs into a page or a log. */
+const UNFIT = /[\p{Cc}\p{Cs}]/u;
 /** Zitadel: the organisation a user belongs to. */
 const ORGANISATION = "urn:zitadel:iam:user:resourceowner:id";
 
@@ -55,8 +55,8 @@ export function identityOf(claims: Json, expected: Expected): Identity {
   const nonce = text(claims, "nonce");
   if (nonce === undefined || !sameDigest(digest(nonce), expected.nonceDigest)) throw new OidcError("rejected", "nonce");
   const userId = text(claims, "sub");
-  if (userId === undefined || userId.length > MAX_ID || CONTROL.test(userId)) throw new OidcError("rejected", "subject");
-  const name = (text(claims, "name") ?? text(claims, "preferred_username") ?? userId).split(CONTROL).join("").slice(0, MAX_NAME);
+  if (userId === undefined || userId.length > MAX_ID || UNFIT.test(userId)) throw new OidcError("rejected", "subject");
+  const name = shownName(claims["name"]) || shownName(claims["preferred_username"]) || shownName(userId);
   if (expected.members === undefined) return { userId, name, roles: [] };
   return { userId, name, organisation: expected.members.organisation, roles: rolesOf(claims, expected.members) };
 }
@@ -78,10 +78,13 @@ function rolesOf(claims: Json, { project, organisation }: Members): string[] {
   if (claims[ORGANISATION] !== organisation) throw new OidcError("rejected", "organisation");
   const granted = claims[`urn:zitadel:iam:org:project:${project}:roles`];
   const roles = isRecord(granted)
-    ? Object.entries(granted).flatMap(([role, by]) => (isRecord(by) && Object.hasOwn(by, organisation) ? [role] : []))
+    ? Object.entries(granted).flatMap(([role, by]) => (isRecord(by) && Object.hasOwn(by, organisation) && !UNFIT.test(role) ? [role] : []))
     : [];
   if (roles.length === 0) throw new OidcError("rejected", "no-role");
   return roles;
 }
+
+/** Cut between two characters, never within one. */
+const shownName = (value: unknown) => (typeof value === "string" ? [...value].filter((sign) => !UNFIT.test(sign)).slice(0, MAX_NAME).join("") : "");
 
 const seconds = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);

@@ -10,7 +10,10 @@
  */
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
+import { DatabaseUnavailable, sqlState } from "./db-errors.ts";
 import { type PasswordFile, PasswordFileError, passwordFile } from "./password-file.ts";
+
+export { DatabaseUnavailable, sqlState };
 
 /** An array or object becomes what the query needs there: a Postgres array or JSON. */
 export type SqlValue = string | number | bigint | boolean | null | undefined | Date | Uint8Array | object;
@@ -43,22 +46,6 @@ export interface Database extends Queryable {
 /** The app is configured wrongly; the message says what to set. */
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
-}
-
-/** The database gave no answer: not reached, cut off, or over the time limit. */
-export class DatabaseUnavailable extends Error {
-  override readonly name = "DatabaseUnavailable";
-  /** Lost during the commit: the change may have been made. Otherwise it was not. */
-  readonly outcomeUnknown: boolean;
-  constructor(message: string, { outcomeUnknown = false, ...options }: ErrorOptions & { outcomeUnknown?: boolean } = {}) {
-    super(message, options);
-    this.outcomeUnknown = outcomeUnknown;
-  }
-}
-
-/** The SQLSTATE of a refused query, such as `23505` for a unique violation. */
-export function sqlState(error: unknown): string | undefined {
-  return error instanceof postgres.PostgresError ? error.code : undefined;
 }
 
 export interface DatabaseOptions {

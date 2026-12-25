@@ -1,5 +1,5 @@
 # A static site: the platform serves the built files; there are no pods.
-# Checked by `bunx lf-manifest check` (@loopfactory/manifest).
+# Checked by `lf-manifest check` of @loopfactory/manifest.
 schema = 1
 kind = "static"
 

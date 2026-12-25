@@ -42,7 +42,7 @@ protects nothing.
 
 ## What needs your attention
 
-- `scaling`: the Deployment always runs 1 replica: plain Kubernetes has no HTTP scale-to-zero (the KEDA HTTP add-on brings it), and no autoscaler is rendered.
+Nothing in `app.toml` was left out.
 
 ## 1. Namespace
 

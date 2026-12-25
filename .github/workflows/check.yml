@@ -258,6 +258,31 @@ jobs:
           docker stop -t 20 portal
           test "$(docker inspect -f '{{.State.ExitCode}}' portal)" = 0
 
+  # bun-app's image: it builds, holds what its server and its migrations
+  # need, and runs as the platform runs it. There is no database here, so the
+  # server stops where it asks for one. The image is not pushed.
+  image-bun-app:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f templates/bun-app/Containerfile -t bun-app:ci templates/bun-app
+      - name: The image holds its migrations, and its server runs up to the database
+        run: |
+          test "$(docker inspect -f '{{.Config.User}}' bun-app:ci)" = 1000:1000
+          run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 0.5 bun-app:ci "$@"; }
+          run test -s app.toml
+          run test -s migrations/0001_create_items.sql
+          run bun src/kit/migrate.ts check
+          code=0
+          said="$(run 2>&1)" || code=$?
+          echo "$said"
+          test "$code" = 1
+          case "$said" in *'DATABASE_URL is not set'*) ;; *) exit 1 ;; esac
+
   # The RustSec advisories of both templates' lockfiles, daily and on
   # demand: here a new advisory fails. Pull requests run the same check
   # without blocking on it (the job `component`).

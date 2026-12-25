@@ -108,8 +108,8 @@ service names.
 ## Use
 
 ```sh
-bunx lf-manifest check [dir]         # reads dir/app.toml; exit 0 valid, 1 invalid, 2 usage
-bunx lf-manifest standalone --help   # plain Kubernetes YAML from it, see below
+bunx --no-install lf-manifest check [dir]         # reads dir/app.toml; exit 0 valid, 1 invalid, 2 usage
+bunx --no-install lf-manifest standalone --help   # plain Kubernetes YAML from it, see below
 ```
 
 ```ts

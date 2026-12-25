@@ -59,7 +59,12 @@ export interface DatabaseOptions {
    * statement and each pause between two, not their sum.
    */
   readonly queryMs?: number;
+  /** One line when the file in `PGSSLROOTCERT` turns bad, and one when it is good again. By default to standard error, as JSON. */
+  readonly log?: Log;
 }
+
+type Log = (entry: Record<string, unknown>) => void;
+const toStderr: Log = (entry) => console.error(JSON.stringify(entry));
 
 /**
  * How long a query goes on trying the passwords of the file, and how long it
@@ -85,14 +90,14 @@ type Env = Readonly<Record<string, string | undefined>>;
  * password wins over one in the URL. Connects on the first query.
  */
 export function connect(env: Env, options: DatabaseOptions = {}): Database {
-  const settings = clientOptions(env);
+  const settings = clientOptions(env, options.log);
   const file = env["DATABASE_PASSWORD_FILE"];
   const login = file ? passwordFile(file) : undefined;
   return database(settings, login, { ...DEFAULTS, ...options });
 }
 
 /** The settings for the client, with the password of the URL. Exported for its test. */
-export function clientOptions(env: Env): Settings {
+export function clientOptions(env: Env, log = toStderr): Settings {
   const text = env["DATABASE_URL"]?.trim();
   if (!text) {
     throw new ConfigError(
@@ -114,7 +119,7 @@ export function clientOptions(env: Env): Settings {
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
     database,
-    ssl: tls(url, env["PGSSLROOTCERT"]),
+    ssl: tls(url, env["PGSSLROOTCERT"], log),
     connection: { application_name: env["LF_APP"] ?? "bun-app" },
     prepare: false,
     // No question about the types of the database before the first query.
@@ -125,7 +130,7 @@ export function clientOptions(env: Env): Settings {
   };
 }
 
-function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized: true; ca?: string } {
+function tls(url: URL, caFile: string | undefined, log: Log): false | { rejectUnauthorized: true; ca?: string } {
   const mode = url.searchParams.get("sslmode");
   if (LOCAL.has(url.hostname) && (mode === null || mode === "disable") && !caFile) return false;
   if (mode !== null && mode !== "verify-full") {
@@ -134,27 +139,40 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
     );
   }
   // Without a file: the public CAs, and the file in NODE_EXTRA_CA_CERTS.
-  return caFile ? withCa(caFile) : { rejectUnauthorized: true };
+  return caFile ? withCa(caFile, log) : { rejectUnauthorized: true };
 }
+
+const STAYS = "the CA stays as it was last read";
 
 /**
  * The client copies these settings for each connection, so each reads the file
  * anew: a new CA needs no restart. A file that is missing or has a broken
  * certificate, as for a moment while it changes, leaves the CA as it was. One cut
- * between two certificates counts with the first alone until it is whole.
+ * between two certificates counts with the first alone until it is whole. A CA
+ * that is taken out counts for no new connection, but an open one stays until its
+ * `max_lifetime` is over, an hour at most.
  */
-function withCa(file: string): { rejectUnauthorized: true; ca: string } {
+function withCa(file: string, log: Log): { rejectUnauthorized: true; ca: string } {
   // At the start such a file is an error: with an empty `ca` the client would go by the public CAs.
   const first = certificates(readFileSync(file, "utf8"));
   if (first === undefined) throw new ConfigError(`PGSSLROOTCERT: ${file} has no certificate, or a broken one`);
   let last = first;
+  let isBad = false;
+  // Not for each connection: a file that stays bad would fill the log.
+  const turns = (bad: boolean, entry: Record<string, unknown>) => {
+    if (bad !== isBad) log({ ...entry, event: "database-ca", file });
+    isBad = bad;
+  };
   return {
     rejectUnauthorized: true,
     get ca() {
       try {
-        last = certificates(readFileSync(file, "utf8")) ?? last;
-      } catch {
-        // As it was.
+        const found = certificates(readFileSync(file, "utf8"));
+        last = found ?? last;
+        if (found === undefined) turns(true, { level: "error", error: `no certificate, or a broken one; ${STAYS}` });
+        else turns(false, { level: "info", outcome: "good again" });
+      } catch (error) {
+        turns(true, { level: "error", error: `not readable (${(error as NodeJS.ErrnoException).code}); ${STAYS}` });
       }
       return last;
     },
@@ -163,10 +181,12 @@ function withCa(file: string): { rejectUnauthorized: true; ca: string } {
 
 /**
  * The certificates of the file, written anew, so that the client gets what was
- * read here and nothing else; undefined without one, or if one is broken.
+ * read here and nothing else; undefined without one, or if one is broken. Other
+ * blocks are left out, such as a key, or a `TRUSTED CERTIFICATE`, whose limits
+ * would be lost here.
  */
 function certificates(text: string): string | undefined {
-  const found = text.split(/(?=-----BEGIN (?:X509 )?CERTIFICATE-----)/).filter((one) => one.startsWith("-----BEGIN "));
+  const found = text.split(/(?=-----BEGIN (?:X509 )?CERTIFICATE-----)/).filter((one) => /^-----BEGIN (?:X509 )?CERTIFICATE-----/.test(one));
   try {
     return found.map((one) => new X509Certificate(one).toString()).join("\n") || undefined;
   } catch {
@@ -195,7 +215,7 @@ interface Trying {
   readonly gaveUp?: () => void;
 }
 
-function database(settings: Settings, login: PasswordFile | undefined, { max, queryMs }: Required<DatabaseOptions>): Database {
+function database(settings: Settings, login: PasswordFile | undefined, { max, queryMs }: typeof DEFAULTS): Database {
   const open = (size: number, limitMs: number, file = login) => postgres(poolOptions(settings, size, limitMs, file));
   const pool = open(max, queryMs);
 

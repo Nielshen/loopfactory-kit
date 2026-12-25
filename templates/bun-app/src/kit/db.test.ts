@@ -371,7 +371,8 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
   const broken = (text: string) => text.slice(0, 100) + text.slice(200);
   test("a file without a whole certificate is an error at the start, not a turn to the public CAs", async () => {
     const ca = await Bun.file(file("ca.crt")).text();
-    for (const text of ["", "no certificate\n", ca.slice(0, 200), broken(ca)]) {
+    const trusted = ca.replaceAll(" CERTIFICATE", " TRUSTED CERTIFICATE");
+    for (const text of ["", "no certificate\n", ca.slice(0, 200), broken(ca), trusted]) {
       await Bun.write(file("start.crt"), text);
       await expect(query("localhost", "start.crt")).rejects.toThrow("start.crt has no certificate, or a broken one");
     }
@@ -380,9 +381,10 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
     expect(await query("localhost", "ca.crt")).toEqual([{ a: 1 }]);
   });
   test("the client gets the certificates of the file, however they are joined or labelled", async () => {
-    const [ca, other] = await Promise.all(["ca.crt", "other.crt"].map(async (name) => (await Bun.file(file(name)).text()).trim())) as [string, string];
+    const [ca, other, key] = await Promise.all(["ca.crt", "other.crt", "other.key"].map(async (name) => (await Bun.file(file(name)).text()).trim())) as [string, string, string];
     for (const [what, text] of Object.entries({
       joined: other + ca,
+      "a key in front": `${key}\n${ca}`,
       "a BOM": `\uFEFF${ca}`,
       "text around": `the CA: ${ca}\nand another: ${other}\nthe end`,
       CRLF: `${other}\n${ca}\n`.replaceAll("\n", "\r\n"),
@@ -400,7 +402,12 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
   test("a CA file that changes while the app runs counts from the next connection on", async () => {
     const [ca, other] = await Promise.all(["ca.crt", "other.crt"].map((name) => Bun.file(file(name)).text())) as [string, string];
     await Bun.write(file("bundle.crt"), other);
-    const db = connect({ DATABASE_URL: `postgres://app@localhost:${postgres.port}/app?sslmode=verify-full`, PGSSLROOTCERT: file("bundle.crt") });
+    const log: unknown[] = [];
+    const [bad, good] = [
+      { level: "error", event: "database-ca", file: file("bundle.crt"), error: "no certificate, or a broken one; the CA stays as it was last read" },
+      { level: "info", event: "database-ca", file: file("bundle.crt"), outcome: "good again" },
+    ];
+    const db = connect({ DATABASE_URL: `postgres://app@localhost:${postgres.port}/app?sslmode=verify-full`, PGSSLROOTCERT: file("bundle.crt") }, { log: (entry) => log.push(entry) });
     // A connection of its own each time.
     const signIn = () => db.transaction(({ sql }) => sql`select 1 as a`, { limitMs: 5_000 });
     try {
@@ -410,6 +417,7 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
       expect(await signIn()).toEqual([{ a: 1 }]);
       await Bun.write(file("bundle.crt"), other.trim() + ca.trim());
       expect(await signIn()).toEqual([{ a: 1 }]);
+      expect(log).toEqual([]);
       // While the file is being replaced, what it held last goes on.
       for (const cut of ["", ca.slice(0, 200), other + ca.slice(0, 200), broken(ca), other + broken(ca)]) {
         await Bun.write(file("bundle.crt"), cut);
@@ -417,6 +425,14 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
       }
       await rm(file("bundle.crt"));
       expect(await signIn()).toEqual([{ a: 1 }]);
+      // Bad for many connections, told once.
+      expect(log).toEqual([bad]);
+      await Bun.write(file("bundle.crt"), ca);
+      for (let i = 0; i < 2; i += 1) expect(await signIn()).toEqual([{ a: 1 }]);
+      expect(log.splice(0)).toEqual([bad, good]);
+      await rm(file("bundle.crt"));
+      expect(await signIn()).toEqual([{ a: 1 }]);
+      expect(log.splice(0)).toEqual([{ ...bad, error: "not readable (ENOENT); the CA stays as it was last read" }]);
       // A CA that is taken out is not trusted any more, also by the pool that has worked with it.
       expect(await db.sql`select 1 as a`).toEqual([{ a: 1 }]);
       await Bun.write(file("bundle.crt"), other);
@@ -431,6 +447,7 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
       await Bun.sleep(300);
       await Bun.write(file("bundle.crt"), ca);
       await ready;
+      expect(log).toEqual([good, bad, good]);
     } finally {
       await db.close();
     }

@@ -174,6 +174,14 @@ export function Channel({
     input.current?.focus();
   };
   useRowKeys(log);
+  // A message of mine that the server confirmed is a new element under the same id: the focus goes with it,
+  // else `k` just after sending leaves `r` without a row.
+  const confirmed = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const id = confirmed.current;
+    confirmed.current = undefined;
+    if (id !== undefined) document.getElementById(`msg-${id}`)?.focus({ preventScroll: true });
+  });
   useShortcut('reply', () => {
     const row = focusedRow(document.body);
     const message = row?.dataset['message'];
@@ -252,6 +260,9 @@ export function Channel({
                       parent={byId(entry.replyTo)}
                       onRetry={() => outbox.retry(entry.key)}
                       onDiscard={() => outbox.discard(entry.key)}
+                      onLeave={(focused) => {
+                        if (focused) confirmed.current = entry.key;
+                      }}
                     />
                   ))}
                 </ol>

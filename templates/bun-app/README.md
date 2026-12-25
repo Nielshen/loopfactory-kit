@@ -59,8 +59,12 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   restart, so a check of the database there would restart every copy when the
   database is away. So watch the 503s of the requests, not `/healthz`: it stays
   200 while no query works. The app recovers by itself when the database is
-  back. A renewed password in `DATABASE_URL` needs a restart that nothing
-  triggers; one in `DATABASE_PASSWORD_FILE` does not.
+  back: while it cannot connect or sign in it tries less and less often, in
+  the end every 2.5 to 5 s, and answers 503 at once in between. So it is back
+  5 s at most after the database is, or 10 s if the database did not answer
+  at all: a sign-in under way then first runs into its own limit of 5 s. A
+  renewed password in `DATABASE_URL` needs a restart that nothing triggers;
+  one in `DATABASE_PASSWORD_FILE` does not.
 - **A password that changes while the app runs:** give the URL without one and
   the path of a file, such as a mounted Secret (as a directory: Kubernetes does
   not renew one mounted with `subPath`):
@@ -79,7 +83,9 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   in with `current`; if the server refuses it, the next one uses the other
   password, which stays in use until it is refused too or the file changes. A
   query goes on trying for up to 1 s, so with two wrong passwords the 503 comes
-  that much later. A transaction with its own `limitMs` tries each password
+  that much later. Once a password works again the app is back within 5 s, or
+  within 10 s if it is the one tried second: line 2 of a file that changed,
+  else the one refused last. A transaction with its own `limitMs` tries each password
   once; it has a connection of its own and so no pause in common with others:
   with two wrong passwords each such transaction makes two sign-ins. Any other
   error does not try `next`. PgBouncer's refusal is known by its text, as

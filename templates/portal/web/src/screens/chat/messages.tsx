@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { DeploymentOutcome, Message, MessageBody } from '@/api/gen';
 import { Avatar, StatusDot } from '@/components/people';
 import { Badge } from '@/components/ui/badge';
@@ -144,7 +144,9 @@ export function MessageItem({
 /**
  * A message of mine on its way: greyed while it is sent, with the reason
  * and Erneut senden when it was not. It has the id it will have, so the
- * row stays where it is when the server confirms it.
+ * row stays where it is when the server confirms it. The element is
+ * another one then: `onLeave(focused)` says, while this one is still in
+ * the page, whether the focus was in it, so that it can go with the row.
  */
 export function OutgoingItem({
   entry,
@@ -152,16 +154,25 @@ export function OutgoingItem({
   parent,
   onRetry,
   onDiscard,
+  onLeave,
 }: {
   entry: Outgoing;
   author: Message['author'];
   parent: Message | undefined;
   onRetry: () => void;
   onDiscard: () => void;
+  onLeave?: (focused: boolean) => void;
 }) {
   const when = t(`chat.message.${entry.state}`);
+  const item = useRef<HTMLLIElement>(null);
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+  useLayoutEffect(() => {
+    const element = item.current;
+    return () => leave.current?.(element?.contains(document.activeElement) === true);
+  }, []);
   return (
-    <li {...row({ id: entry.key })} className={cn('flex items-start gap-3', ROW)}>
+    <li ref={item} {...row({ id: entry.key })} className={cn('flex items-start gap-3', ROW)}>
       <Avatar actor={author} labelled />
       <div className={cn('flex min-w-0 flex-1 flex-col gap-1.5', entry.state === 'sending' && 'opacity-60')}>
         <Byline author={author} when={when} />

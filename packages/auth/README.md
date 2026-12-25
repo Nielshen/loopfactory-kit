@@ -71,17 +71,19 @@ own words and language.
 - **The sign-in ends in the browser that began it.** `state`, `nonce` and the
   PKCE verifier are made per attempt and kept for ten minutes. The callback
   takes them once, whatever comes of it. Several tabs can sign in side by side.
-- **The ID token is checked in full:** RS256 with a key the issuer publishes
-  now, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`, with 60 s between the clocks.
+- **The ID token is checked in full:** RS256 with a key the issuer
+  publishes (one it took back is gone here after ten minutes), `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`, with 60 s between the clocks.
 - **Whose users come in** is checked here too, not only at the issuer: with
   `OIDC_PROJECT` and `OIDC_ORGANISATION` only users of that organisation who
   hold a role in that project (Zitadel's claims). With any other issuer there
   are no roles, and `OIDC_ANY_USER=true` says that everybody it knows may in.
 - **A session** ends after 60 minutes without a request and 12 hours in all. An
-  app can only shorten both. Each sign-in makes a new one and ends the one this
+  app can only shorten both. It ends too when the configuration names another
+  issuer, client, project or organisation. Each sign-in makes a new one and ends the one this
   browser had.
 - **The cookie** is `__Host-session`: `HttpOnly`, `Secure`, `SameSite=Lax`, a
-  random value whose SHA-256 is all the database has.
+  random value whose SHA-256 is all the database has. Its name counts only
+  letter by letter, and one that stands there twice counts as none.
 - **No foreign page acts for the user.** A page under the same parent domain is
   same-site, so its requests carry the cookie. With the cookie, everything but
   `GET`, `HEAD` and `OPTIONS`, and opening a WebSocket, therefore needs the
@@ -104,7 +106,9 @@ Good to know:
 
 - **Roles and removals reach an open session late:** they are as of the
   sign-in. Until it renews them at the issuer, somebody whose access was taken
-  away stays in for up to 12 hours; `endSessionsOf` ends that at once.
+  away stays in for up to 12 hours. `endSessionsOf` ends that with the next request.
+- **An open WebSocket** is asked for its session once, when it opens. Close a
+  user's yourself when you end their sessions.
 - **Bearer tokens:** apps on a phone, routines and agents.
 
 ## Why no JOSE library

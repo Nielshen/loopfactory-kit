@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createHmac, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { alice, Browser, HOST, member, MINUTE, ORIGIN, prepare, setup } from "./test-setup.ts";
+import { publicKeys } from "./jwt.ts";
+import { page } from "./http.ts";
+import { alice, Browser, failure, HOST, member, MINUTE, ORIGIN, prepare, setup } from "./test-setup.ts";
 import type { FakeToken } from "./testing/index.ts";
 
 prepare();
@@ -72,6 +74,8 @@ describe("an answer that is not this browser's", () => {
     const browser = new Browser(world);
     await refused(world, browser, change(world.issuer.signIn(await browser.start(), alice), { iss: "https://evil.example.net" }), "issuer");
     expect(world.issuer.calls).not.toContain("POST /token");
+    const twice = change(world.issuer.signIn(await browser.start(), alice), { iss: world.issuer.issuer });
+    await refused(world, browser, `${twice}&iss=https://evil.example.net`, "issuer");
     const good = change(world.issuer.signIn(await browser.start(), alice), { iss: world.issuer.issuer });
     expect((await browser.open(good)).status).toBe(303);
   });
@@ -149,6 +153,7 @@ describe("an ID token that is not for this sign-in", () => {
     "no audience": ["audience", ({ claims }) => delete claims["aud"]],
     "an audience that only begins like ours": ["audience", ({ claims }) => (claims["aud"] = "client-10")],
     "asked for by another client, for us too": ["authorized-party", ({ claims }) => Object.assign(claims, { aud: ["client-2", "client-1"], azp: "client-2" })],
+    "for us alone, but asked for by another client": ["authorized-party", ({ claims }) => (claims["azp"] = "client-2")],
     "two audiences and nobody named": ["authorized-party", ({ claims }) => Object.assign(claims, { aud: ["client-2", "client-1"], azp: undefined })],
     "another nonce": ["nonce", ({ claims }) => (claims["nonce"] = "B".repeat(43))],
     "no nonce": ["nonce", ({ claims }) => delete claims["nonce"]],
@@ -157,6 +162,10 @@ describe("an ID token that is not for this sign-in", () => {
     "an end that is no number": ["expired", ({ claims }) => (claims["exp"] = "9999999999")],
     "from the future": ["issued-at", ({ claims }) => (claims["iat"] = (claims["iat"] as number) + 61)],
     "nobody": ["subject", ({ claims }) => delete claims["sub"]],
+    "a subject without end": ["subject", ({ claims }) => (claims["sub"] = "x".repeat(256))],
+    "a subject no database takes": ["subject", ({ claims }) => (claims["sub"] = "ali\u0000ce")],
+    "larger than any token": ["token-malformed", ({ claims }) => (claims["more"] = "x".repeat(16 * 1024))],
+    "a part too many": ["token-malformed", (token) => (token.sign = () => "c2ln.c2ln")],
     "alg none, unsigned": ["token-malformed", (token) => ((token.header["alg"] = "none"), (token.key = null))],
     "alg none, with a signature": ["token-algorithm", ({ header }) => (header["alg"] = "none")],
     "another algorithm": ["token-algorithm", ({ header }) => (header["alg"] = "HS256")],
@@ -232,6 +241,13 @@ describe("an ID token that is not for this sign-in", () => {
     world.issuer.tamper = ({ claims }) => Object.assign(claims, { iat: (claims["iat"] as number) + 59, exp: (claims["iat"] as number) - 59 });
     expect((await new Browser(world).signIn()).status).toBe(303);
   });
+});
+
+test("control characters in a name are left out", async () => {
+  const world = setup();
+  const browser = new Browser(world);
+  await browser.signIn({ ...alice, name: "Al\u0000i\u001bce" });
+  expect((await browser.session())?.user.name).toBe("Alice");
 });
 
 describe("two tabs", () => {
@@ -433,6 +449,32 @@ describe("an issuer in trouble", () => {
     });
   }
 
+  test("an ID token in an answer that is an error is not read", async () => {
+    const world = setup();
+    const { auth } = setup({ keyFile: world.keyFile }, {
+      now: world.now,
+      onEvent: (event) => world.events.push(event),
+      fetch: async (url, init) => {
+        const response = await world.issuer.fetch(url, init);
+        return url.endsWith("/token") ? new Response(response.body, { status: 500 }) : response;
+      },
+    });
+    const response = await new Browser({ ...world, auth }).signIn();
+    expect([response.status, world.reasons()]).toEqual([503, ["token-answer"]]);
+  });
+
+  test("every request to it ends by itself and follows no redirect", async () => {
+    const world = setup();
+    const asked: RequestInit[] = [];
+    const fetch = (url: string, init: RequestInit) => {
+      asked.push(init);
+      return world.issuer.fetch(url, init);
+    };
+    const { auth } = setup({ keyFile: world.keyFile }, { now: world.now, fetch });
+    await new Browser({ ...world, auth }).signIn();
+    expect(asked.map(({ signal, redirect }) => [signal instanceof AbortSignal, redirect])).toEqual([[true, "error"], [true, "error"], [true, "error"]]);
+  });
+
   test("no answer to the code, or no keys: nobody gets in, and the next try works", async () => {
     const world = setup();
     for (const path of ["/token", "/keys"]) {
@@ -447,8 +489,40 @@ describe("an issuer in trouble", () => {
   });
 });
 
-test("the app can show a page of its own when a sign-in fails", async () => {
-  const world = setup({}, { failurePage: ({ status, reason, retry }) => Response.json({ status, reason, retry }, { status }) });
-  const response = await new Browser(world).open("/auth/callback");
-  expect(await response.json()).toEqual({ status: 400, reason: "state", retry: "/auth/login" });
+test("the app can show a page of its own when a sign-in fails; no cache and no next page learns its address", async () => {
+  const world = setup({}, { failurePage: ({ status, reason, retry }) => Response.json({ status, reason, retry }, { status, headers: { "cache-control": "public" } }) });
+  const response = await new Browser(world).open("/auth/callback?code=x");
+  expect([response.headers.get("cache-control"), response.headers.get("referrer-policy")]).toEqual(["no-store", "no-referrer"]);
+  expect([response.status, await response.json()]).toEqual([400, { status: 400, reason: "state", retry: "/auth/login" }]);
+});
+
+test("a database that fails is the app's to answer, not a failed sign-in", async () => {
+  const down = new Error("connection refused");
+  const world = setup({}, { sql: { query: () => Promise.reject(down), transaction: () => Promise.reject(down) } });
+  for (const path of ["/auth/login", `/auth/callback?state=${"A".repeat(43)}`]) expect(await failure(new Browser(world).open(path))).toBe(down);
+  expect(world.events).toEqual([]);
+});
+
+test("a page escapes what it shows, may load nothing, and is kept by no cache", async () => {
+  const response = page(200, "<b>'&", { href: '"><script>', text: "<i>", atOnce: true });
+  const html = await response.text();
+  expect(html).toContain("&lt;b&gt;&#39;&amp;");
+  expect(html).not.toMatch(/<b>|<script>|<i>/);
+  expect(response.headers.get("content-security-policy")).toStartWith("default-src 'none'");
+  expect([response.headers.get("cache-control"), response.headers.get("referrer-policy")]).toEqual(["no-store", "no-referrer"]);
+});
+
+test("the way to the issuer and back passes no address on", async () => {
+  const world = setup();
+  const browser = new Browser(world);
+  const login = await browser.open("/auth/login");
+  const back = await browser.open(world.issuer.signIn(login.headers.get("location") ?? "", alice));
+  for (const response of [login, back]) expect([response.headers.get("cache-control"), response.headers.get("referrer-policy")]).toEqual(["no-store", "no-referrer"]);
+});
+
+test("of the issuer's keys only strong RSA ones for RS256 signatures count", () => {
+  const jwk = (bits: number, more: object = {}) => ({ ...generateKeyPairSync("rsa", { modulusLength: bits }).publicKey.export({ format: "jwk" }), kid: "k", ...more });
+  const count = (key: unknown) => publicKeys([key]).size;
+  expect([count(jwk(2048)), count(jwk(2048, { use: "sig", alg: "RS256" }))]).toEqual([1, 1]);
+  expect([count(jwk(1024)), count(jwk(2048, { use: "enc" })), count(jwk(2048, { alg: "RS512" })), count(jwk(2048, { kid: "" })), count("key")]).toEqual([0, 0, 0, 0, 0]);
 });

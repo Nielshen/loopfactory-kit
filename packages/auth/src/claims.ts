@@ -8,6 +8,8 @@ import { digest, sameDigest } from "./token.ts";
 const SKEW_S = 60;
 const MAX_ID = 255;
 const MAX_NAME = 200;
+/** Postgres takes no NUL, and none of the others belongs into a page or a log. */
+const CONTROL = /\p{Cc}/u;
 /** Zitadel: the organisation a user belongs to. */
 const ORGANISATION = "urn:zitadel:iam:user:resourceowner:id";
 
@@ -53,8 +55,8 @@ export function identityOf(claims: Json, expected: Expected): Identity {
   const nonce = text(claims, "nonce");
   if (nonce === undefined || !sameDigest(digest(nonce), expected.nonceDigest)) throw new OidcError("rejected", "nonce");
   const userId = text(claims, "sub");
-  if (userId === undefined || userId.length > MAX_ID) throw new OidcError("rejected", "subject");
-  const name = (text(claims, "name") ?? text(claims, "preferred_username") ?? userId).slice(0, MAX_NAME);
+  if (userId === undefined || userId.length > MAX_ID || CONTROL.test(userId)) throw new OidcError("rejected", "subject");
+  const name = (text(claims, "name") ?? text(claims, "preferred_username") ?? userId).split(CONTROL).join("").slice(0, MAX_NAME);
   if (expected.members === undefined) return { userId, name, roles: [] };
   return { userId, name, organisation: expected.members.organisation, roles: rolesOf(claims, expected.members) };
 }

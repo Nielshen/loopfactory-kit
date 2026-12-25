@@ -4,6 +4,7 @@
  * the statements and their values.
  */
 import { expect, test } from "bun:test";
+import { createConnection } from "node:net";
 import { connect } from "../../../templates/bun-app/src/kit/db.ts";
 import { startPostgres } from "../../../templates/bun-app/src/kit/testing.ts";
 import { AuthError, authConfigFromEnv, createAuth } from "./index.ts";
@@ -65,6 +66,25 @@ test("signing in, asking, writing and signing out through a server on this machi
   expect(await (await send("/items", { cookie, origin }, "POST")).json()).toEqual(asked);
   expect((await send("/items", { cookie, origin: "http://localhost:1" }, "POST")).status).toBe(403);
   expect((await send("/live", { cookie, connection: "upgrade", upgrade: "websocket", origin: "http://localhost:1" })).status).toBe(403);
+
+  // The bytes of the Cookie header as they arrive: a name with any other sign beside it is another cookie.
+  const line = async (value: Buffer) => {
+    const socket = createConnection(server.port ?? 0, "127.0.0.1");
+    socket.write(Buffer.concat([Buffer.from(`GET /items HTTP/1.1\r\nHost: localhost:${server.port}\r\nConnection: close\r\nCookie: `), value, Buffer.from("\r\n\r\n")]));
+    let answer = "";
+    for await (const chunk of socket) answer += String(chunk);
+    return answer;
+  };
+  const [name = "", value = ""] = cookie.split("=");
+  expect(await line(Buffer.from(cookie))).toContain('"since":true');
+  for (const bytes of [[0xa0], [0xc2, 0xa0], [0xe2, 0x80, 0x80], [0xef, 0xbb, 0xbf], [0x0b], [0x0c], [0x85]]) {
+    const sign = Buffer.from(bytes);
+    for (const planted of [[sign, `${name}=${value}`], [name, sign, `=${value}`]]) {
+      const parts = Buffer.concat([Buffer.from("a=b; "), ...planted.map((part) => Buffer.from(part as string))]);
+      expect([bytes, (await line(parts)).includes('"since":true')]).toEqual([bytes, false]);
+    }
+  }
+
   expect((await send("/auth/logout", { cookie, origin }, "POST")).status).toBe(200);
   expect(await (await send("/items", { cookie })).json()).toEqual({ user: null, since: false });
 

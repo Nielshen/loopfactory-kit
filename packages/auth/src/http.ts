@@ -30,14 +30,16 @@ export function isFromOwnPage({ headers }: Request, host: string | undefined): b
   return host !== undefined && headers.get("origin") === originOf(host) && (site === null || site === "same-origin");
 }
 
+/**
+ * The cookie's value, if it has our form and the name stands there once. Only
+ * space and tab belong between two cookies (RFC 6265). Any other sign is part of
+ * the name, and a name with one is another cookie: so not `trim`, which takes
+ * every kind of space.
+ */
 export function cookie(request: Request, name: string): string | undefined {
-  for (const pair of (request.headers.get("cookie") ?? "").split(";")) {
-    const at = pair.indexOf("=");
-    if (at < 0 || pair.slice(0, at).trim() !== name) continue;
-    const value = pair.slice(at + 1).trim();
-    return isToken(value) ? value : undefined;
-  }
-  return undefined;
+  const pairs = (request.headers.get("cookie") ?? "").split(";").map((pair) => pair.replace(/^[ \t]+|[ \t]+$/g, ""));
+  const values = pairs.flatMap((pair) => (pair.startsWith(`${name}=`) ? [pair.slice(name.length + 1)] : []));
+  return values.length === 1 && isToken(values[0]) ? values[0] : undefined;
 }
 
 export function setCookie(name: string, value: string, maxAgeMs: number): string {

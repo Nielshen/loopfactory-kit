@@ -84,7 +84,9 @@ class CookieAuth implements Auth {
   constructor(private readonly options: AuthOptions) {
     this.config = options.config;
     this.now = options.now ?? Date.now;
-    this.store = new Store(options.sql, options.config);
+    const { issuer, clientId, members, idleMs, absoluteMs } = options.config;
+    const admission = digest(JSON.stringify([issuer, clientId, members?.project, members?.organisation]));
+    this.store = new Store(options.sql, { idleMs, absoluteMs, admission });
     this.provider = new Provider(options.config, options.fetch ?? fetch, this.now);
     // An app without a usable key fails here, not at its first user.
     this.clientKey = readSigningKey(options.config.keyFile, options.config.clientId);
@@ -224,7 +226,12 @@ class CookieAuth implements Auth {
     } catch (error) {
       if (!(error instanceof OidcError)) throw error;
       this.tell({ type: "sign-in-failed", reason: error.reason });
-      return (this.options.failurePage ?? failurePage)(failureOf(error, url));
+      const shown = (this.options.failurePage ?? failurePage)(failureOf(error, url));
+      // Its address can hold a code: not for a cache, nor for the next page.
+      const response = new Response(shown.body, shown);
+      response.headers.set("cache-control", "no-store");
+      response.headers.set("referrer-policy", "no-referrer");
+      return response;
     }
   }
 

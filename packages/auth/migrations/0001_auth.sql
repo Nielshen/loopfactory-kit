@@ -26,7 +26,10 @@ CREATE TABLE auth_sessions (
   -- A list of role names, as of the sign-in.
   roles        jsonb       NOT NULL,
   signed_in_at timestamptz NOT NULL,
-  seen_at      timestamptz NOT NULL
+  seen_at      timestamptz NOT NULL,
+  -- SHA-256 of the issuer, the client and whose users came in: with another
+  -- configuration the session is worth nothing.
+  admission    text        NOT NULL
 );
 
 -- Ending every session of one user.

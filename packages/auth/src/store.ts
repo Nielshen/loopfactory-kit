@@ -25,6 +25,8 @@ export interface StoredSession extends Identity {
 }
 
 export interface Limits {
+  /** Names the issuer, the client and whose users come in. A session opened under another is nobody's. */
+  readonly admission: string;
   readonly idleMs: number;
   readonly absoluteMs: number;
 }
@@ -65,8 +67,8 @@ export class Store {
       await tx.query("DELETE FROM auth_sessions WHERE id_digest = $1 OR seen_at <= $2 OR signed_in_at <= $3", [before ?? "", ...this.edges(now)]);
       await tx.query(
         // Through text: a client that knows the column's type may encode the JSON a second time.
-        "INSERT INTO auth_sessions (id_digest, user_id, name, organisation, roles, signed_in_at, seen_at) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $6)",
-        [idDigest, identity.userId, identity.name, identity.organisation ?? null, JSON.stringify(identity.roles), new Date(now)],
+        "INSERT INTO auth_sessions (id_digest, user_id, name, organisation, roles, signed_in_at, seen_at, admission) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $6, $7)",
+        [idDigest, identity.userId, identity.name, identity.organisation ?? null, JSON.stringify(identity.roles), new Date(now), this.limits.admission],
       );
     });
   }
@@ -74,8 +76,8 @@ export class Store {
   /** The session, if it is within both limits; and notes that it was used. */
   async find(idDigest: string, now: number): Promise<StoredSession | undefined> {
     const { rows } = await this.sql.query<{ user_id: string; name: string; organisation: string | null; roles: string; signed_in_at: Date | string; stale: boolean }>(
-      "SELECT user_id, name, organisation, roles::text AS roles, signed_in_at, seen_at <= $4 AS stale FROM auth_sessions WHERE id_digest = $1 AND seen_at > $2 AND signed_in_at > $3",
-      [idDigest, ...this.edges(now), ago(now, Math.min(SEEN_STEP_MS, this.limits.idleMs / 10))],
+      "SELECT user_id, name, organisation, roles::text AS roles, signed_in_at, seen_at <= $4 AS stale FROM auth_sessions WHERE id_digest = $1 AND seen_at > $2 AND signed_in_at > $3 AND admission = $5",
+      [idDigest, ...this.edges(now), ago(now, Math.min(SEEN_STEP_MS, this.limits.idleMs / 10)), this.limits.admission],
     );
     const row = rows[0];
     if (row === undefined) return undefined;

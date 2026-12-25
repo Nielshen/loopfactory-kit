@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { BROWSER_COOKIE, cookie, SESSION_COOKIE } from "./http.ts";
 import { AuthError } from "./index.ts";
 import { alice, Browser, failure, member, MINUTE, ORIGIN, prepare, setup } from "./test-setup.ts";
 
@@ -123,6 +125,44 @@ describe("a session", () => {
     }
   });
 
+  test("is worth nothing under another issuer, client, project or organisation", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    const members = { project: "project-1", organisation: "org-1" };
+    const seenBy = async (config: object) => setup({ keyFile: world.keyFile, ...config }, { now: world.now }).auth.session(browser.request("/"));
+    expect(await seenBy({})).toBeDefined();
+    expect(await seenBy({ hosts: ["hub.example.com"] })).toBeDefined();
+    expect(await seenBy({ issuer: "https://other.example.com" })).toBeUndefined();
+    expect(await seenBy({ members: { ...members, project: "project-2" } })).toBeUndefined();
+    expect(await seenBy({ members: { ...members, organisation: "org-2" } })).toBeUndefined();
+    expect(await seenBy({ members: undefined })).toBeUndefined();
+    writeFileSync(world.keyFile, JSON.stringify({ ...JSON.parse(world.issuer.newClientKey()), clientId: "client-2" }));
+    expect(await seenBy({ clientId: "client-2" })).toBeUndefined();
+  });
+
+  test("a copy of the app whose clock is behind takes no time off it", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    world.later(2 * MINUTE);
+    const behind = world.now() - MINUTE / 2;
+    // Both find the row stale, and the one behind writes last.
+    const slow = setup({ keyFile: world.keyFile }, {
+      now: () => behind,
+      sql: {
+        transaction: (run) => world.database.transaction(run),
+        query: async <R>(text: string, params?: unknown[]) => {
+          if (text.startsWith("UPDATE")) await browser.session();
+          return world.database.query<R>(text, params);
+        },
+      },
+    });
+    await slow.auth.session(browser.request("/"));
+    const { rows } = await world.database.query<{ at: Date }>("SELECT seen_at AS at FROM auth_sessions");
+    expect(rows[0]?.at.getTime()).toBe(world.now());
+  });
+
   test("the rows of sessions and sign-ins that ran out go at the next one", async () => {
     const world = setup();
     await new Browser(world).signIn();
@@ -156,6 +196,49 @@ test("requireRole: one of the roles, 403 with others, 401 for nobody", async () 
   expect(code(error)).toBe("403 forbidden");
   const response = (error as AuthError).response();
   expect([response.status, await response.json()]).toEqual([403, { error: "forbidden" }]);
+});
+
+describe("reading a cookie", () => {
+  const [own, other] = ["A".repeat(43), "B".repeat(43)];
+  const read = (header: string, name: string) => cookie({ headers: { get: () => header } } as unknown as Request, name);
+  /** As characters, and as the bytes of their UTF-8 form, each read as one character. */
+  const SIGNS: Record<string, string> = {
+    "no-break space": "\u00a0",
+    "no-break space in UTF-8": "\u00c2\u00a0",
+    "en quad": "\u2000",
+    "en quad in UTF-8": "\u00e2\u0080\u0080",
+    "byte order mark": "\ufeff",
+    "byte order mark in UTF-8": "\u00ef\u00bb\u00bf",
+    "vertical tab": "\u000b",
+    "form feed": "\u000c",
+    "next line": "\u0085",
+  };
+  for (const name of [SESSION_COOKIE, BROWSER_COOKIE]) {
+    for (const [sign, character] of Object.entries(SIGNS)) {
+      test(`${name}: with a ${sign} before or after it, a name is another one`, () => {
+        for (const near of [`${character}${name}`, `${name}${character}`, ` ${character}${name}`, `${character} ${name}`]) {
+          expect(read(`${near}=${other}`, name)).toBeUndefined();
+          expect(read(`${near}=${other}; ${name}=${own}`, name)).toBe(own);
+          expect(read(`${name}=${own}; ${near}=${other}`, name)).toBe(own);
+        }
+        // The same around the value.
+        expect(read(`${name}=${character}${own}`, name)).toBeUndefined();
+        expect(read(`${name}=${own}${character}`, name)).toBeUndefined();
+      });
+    }
+
+    test(`${name}: twice counts as none, also with the same value`, () => {
+      expect(read(`${name}=${own}; ${name}=${other}`, name)).toBeUndefined();
+      expect(read(`${name}=${own}; ${name}=${own}`, name)).toBeUndefined();
+      expect(read(`${name}=${own}; ${name}=`, name)).toBeUndefined();
+    });
+
+    test(`${name}: space and tab around it are none of its own; the form is checked`, () => {
+      expect(read(`a=b;\t ${name}=${own} \t;c`, name)).toBe(own);
+      for (const value of ["", own.slice(1), `${own}A`, `"${own}"`, `${own.slice(1)}+`]) expect(read(`${name}=${value}`, name)).toBeUndefined();
+      expect(read(`x${name}=${own}; ${name.toLowerCase()}=${own}`, name)).toBeUndefined();
+    });
+  }
 });
 
 describe("signing out", () => {
@@ -195,6 +278,11 @@ describe("signing out", () => {
     world.later(1);
     expect(await next(await signOut(browser))).toBe(`${ORIGIN}/`);
     expect(world.events.at(-1)).toEqual({ type: "issuer-sign-out-failed", reason: "discovery" });
+  });
+
+  test("at a host we do not know it refuses, though page and host agree", async () => {
+    const stranger = new Browser(setup(), "https://evil.example.net");
+    expect((await stranger.open("/auth/logout", { method: "POST", headers: { origin: "https://evil.example.net" } })).status).toBe(403);
   });
 
   test("called for a plain link it refuses, since any page can hold one", async () => {

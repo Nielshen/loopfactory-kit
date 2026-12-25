@@ -35,6 +35,10 @@ keyvalue = { buckets = ["carts", "cache"], no_backup = ["cache"] } # or true
 messaging = true                         # or { streams = [...] }
 platform = ["identity", "insight"]       # the platform's own services
 
+[login]                                  # the app's users sign in
+users = "team"
+native = ["https://shop.example.com/app/callback"] # optional, for a phone app
+
 [[call]]
 app = "billing"
 subject = "billing.invoice.create"
@@ -103,6 +107,20 @@ spa = false                              # index.html for unknown paths (default
   environments and versions) and `insight` (metrics panels and alerts).
   Another name or a name listed twice is refused. The platform grants
   each one only if the tenant's allowance names it for the app.
+- **`[login]`:** the app's users sign in at the platform's OpenID Connect
+  issuer, with a client of the app's own; the kit's
+  [`auth`](../auth/README.md) package is the other half. It needs
+  `postgres = true`, where the sessions live, and is refused with
+  `kind = "static"`. `users = "team"` are the customer's own people; `"own"`,
+  users of the app's own, is refused for now. The return address on the web is
+  `https://<host>/auth/callback` on each host of the app and is not written
+  here; nor are roles, which a reviewer grants. `native` lists the return
+  addresses of a phone app: `https` on a domain in `public`, not below `/auth/`,
+  or a scheme of the app's own that is a reversed domain name
+  (`com.example.shop:/callback`). Prefer the first: another app can claim the
+  same scheme. Nothing here checks whose domain a scheme names, so whoever
+  reviews the file has to. It is not `platform = ["identity"]`, which is for the platform's
+  own consoles. The platform refuses the field until it renders it.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only
   as an exception the platform owner registers.
 
@@ -164,14 +182,15 @@ const { objects, warnings } = renderStandalone(parsed.manifest, {
 | `postgres` with `postgresUrlSecret` | `DATABASE_URL` from the Secret by `secretKeyRef`; with `caKey` the CA as a file, named by `PGSSLROOTCERT` and `NODE_EXTRA_CA_CERTS`; egress to pods in the cluster on `postgresPort` (5432 by default) |
 | `keyvalue`, `messaging` or `[[call]]` | with `natsSecret`: `NATS_URL`, and `NATS_CA` and `NATS_CREDS` as files, `NATS_INBOX_PREFIX` as `_INBOX_<appName>`; with `natsUrl`: `NATS_URL` alone; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default). Buckets, streams and called apps become warnings: you create them |
 | `blobstore` with `s3Secret` | the `FILES_S3_*` variables of `@loopfactory/files`; without it a warning |
+| `[login]` with `oidcSecret` | what `@loopfactory/auth` reads: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, the client's key as a file in `OIDC_CLIENT_KEY_FILE`, `OIDC_PROJECT` and `OIDC_ORGANISATION` if the Secret has them, the `public` domains as `AUTH_HOSTS`; a warning lists the addresses to register. Without `oidcSecret` a warning |
 | `outbound` | each entry becomes a warning; closed, or with `openOutbound` its port open to every public address |
 | `platform` | nothing: each entry becomes a warning with code `platform-capability-not-available` |
 | `[[service]]` | nothing, with a warning |
 | `[scaling]` | `min_replicas`, at least 1; warning with code `scaling-not-rendered` (plain Kubernetes has no HTTP scale-to-zero; the KEDA HTTP add-on brings it) |
 | `kind = "static"` | no cluster objects (`objects: []`, `podLabels: {}`), `staticSite` metadata (`dir`, `spa`, `hosts`) and a `static-not-in-cluster` note; `renderCaddyfile(staticSite)` serves it |
 
-`oidcSecret` is wired whenever it is given, since `app.toml` has no field
-for it: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`. `env` adds
+Without `[login]`, `oidcSecret` is for sign-in code of your own and is wired
+whenever it is given: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`. `env` adds
 further variables in clear text. The keys of the Secrets are
 `STANDALONE_SECRET_KEYS`.
 

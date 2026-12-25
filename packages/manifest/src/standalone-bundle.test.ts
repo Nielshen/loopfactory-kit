@@ -28,7 +28,6 @@ const APPS: Readonly<Record<string, { dir: string; args: string[] }>> = {
       "--port=3000",
       "--pull-secret=registry",
       "--postgres-ca",
-      "--oidc",
       "--open-outbound",
       "--allow-egress=203.0.113.7/32:5432",
       "--env=FILES_TENANT_QUOTA_BYTES=10737418240",

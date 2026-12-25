@@ -172,12 +172,22 @@ spec:
                 secretKeyRef:
                   name: shop-oidc
                   key: client-id
-            - name: OIDC_CLIENT_SECRET
+            - name: OIDC_CLIENT_KEY_FILE
+              value: /etc/app/oidc/client-key
+            - name: OIDC_PROJECT
               valueFrom:
                 secretKeyRef:
                   name: shop-oidc
-                  key: client-secret
+                  key: project
                   optional: true
+            - name: OIDC_ORGANISATION
+              valueFrom:
+                secretKeyRef:
+                  name: shop-oidc
+                  key: organisation
+                  optional: true
+            - name: AUTH_HOSTS
+              value: "shop.example.com,www.example.com"
             - name: NATS_URL
               valueFrom:
                 secretKeyRef:
@@ -224,6 +234,9 @@ spec:
             - name: postgres-ca
               mountPath: /etc/app/postgres
               readOnly: true
+            - name: oidc
+              mountPath: /etc/app/oidc
+              readOnly: true
             - name: nats
               mountPath: /etc/app/nats
               readOnly: true
@@ -238,6 +251,13 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
+        - name: oidc
+          secret:
+            secretName: shop-oidc
+            defaultMode: 288
+            items:
+              - key: client-key
+                path: client-key
         - name: nats
           secret:
             secretName: shop-nats

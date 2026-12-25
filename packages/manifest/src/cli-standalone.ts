@@ -30,13 +30,14 @@ The app:
   --pull-secret <secret>     the Secret for a private registry
   --env <NAME=value>         a further variable, never a secret; repeatable
 
-What app.toml asks for comes from Secrets you make, <app>-postgres, <app>-nats
-and <app>-s3; NOTES.md lists their keys.
+What app.toml asks for comes from Secrets you make, <app>-postgres, <app>-nats,
+<app>-s3 and, for [login], <app>-oidc; NOTES.md lists their keys.
   --postgres-ca              <app>-postgres also holds ca.crt
   --postgres-port <port>     the port of the Postgres pods (default 5432)
   --nats-url <url>           a NATS server without TLS and user, for <app>-nats
   --nats-port <port>         the port of the NATS pods (default 4222)
-  --oidc                     wire an OIDC client from <app>-oidc
+  --oidc                     wire <app>-oidc without [login], for sign-in code
+                             of your own
 
 Outside addresses, closed unless you open them:
   --allow-egress <cidr:port> such as 203.0.113.7/32:5432; repeatable
@@ -121,7 +122,7 @@ export function standaloneCommand(args: readonly string[]): StandaloneCommand {
     render(manifest, component) {
       requireOptions(manifest, component, values);
       try {
-        return standaloneBundle(manifest, { ...context(values), ...(component ? { component } : {}) });
+        return standaloneBundle(manifest, { ...context(values, manifest), ...(component ? { component } : {}) });
       } catch (error) {
         throw error instanceof UsageError ? error : new UsageError(byFlag(String((error as Error).message)));
       }
@@ -184,7 +185,7 @@ function requireOptions(manifest: AppManifestV1, component: boolean, values: Val
   if (missing.length) throw new UsageError(missing.map((option) => `missing ${option}`).join("\n"));
 }
 
-function context(values: Values): StandaloneContext {
+function context(values: Values, manifest: AppManifestV1): StandaloneContext {
   const name = values.name ?? "";
   return definedOnly({
     appName: name,
@@ -199,7 +200,7 @@ function context(values: Values): StandaloneContext {
     natsPort: port("--nats-port", values["nats-port"]),
     natsSecret: values["nats-url"] === undefined ? { name: `${name}-nats` } : undefined,
     s3Secret: { name: `${name}-s3` },
-    oidcSecret: values.oidc ? { name: `${name}-oidc` } : undefined,
+    oidcSecret: values.oidc || manifest.login ? { name: `${name}-oidc` } : undefined,
     env: values.env && Object.fromEntries(values.env.map(variable)),
     allowEgress: values["allow-egress"]?.map(egress),
     openOutbound: values["open-outbound"],

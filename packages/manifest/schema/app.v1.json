@@ -270,6 +270,32 @@
           }
         }
       ]
+    },
+    "login": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "users"
+      ],
+      "description": "The app's users sign in, with a client of the app's own at the platform's OpenID Connect issuer. Needs capabilities.postgres, where the sessions live. The return address on the web is https://<host>/auth/callback on each host of the app and is not written here.",
+      "properties": {
+        "users": {
+          "enum": [
+            "team"
+          ],
+          "description": "Whose users: team, the customer's own people."
+        },
+        "native": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Return addresses of the app on a phone: an https address on one of the network.public domains, or a scheme of the app's own such as com.example.shop:/callback. Without a port and a query; not below /auth/.",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^(?:https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?!/auth(?:/|$))|[a-z][a-z0-9-]*(?:\\.[a-z0-9][a-z0-9-]*)+:(?=/))(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+/?$"
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -322,7 +348,8 @@
           },
           "service": {
             "maxItems": 0
-          }
+          },
+          "login": false
         }
       },
       "else": {
@@ -330,6 +357,30 @@
           "required": [
             "static"
           ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "login"
+        ]
+      },
+      "then": {
+        "required": [
+          "capabilities"
+        ],
+        "properties": {
+          "capabilities": {
+            "required": [
+              "postgres"
+            ],
+            "properties": {
+              "postgres": {
+                "const": true
+              }
+            }
+          }
         }
       }
     }

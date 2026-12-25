@@ -1,0 +1,25 @@
+{
+  "name": "@loopfactory/auth",
+  "version": "0.0.0",
+  "description": "Sign-in for an app's own server against any OpenID Connect issuer: the code flow with PKCE and a client key, sessions in the app's Postgres, an exact origin check and sign-out.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/auth"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts",
+    "./migrations/0001_auth.sql": "./migrations/0001_auth.sql"
+  },
+  "files": [
+    "src",
+    "migrations",
+    "auth.env.example"
+  ],
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

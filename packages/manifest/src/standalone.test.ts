@@ -388,6 +388,39 @@ describe("renderStandalone: outside addresses", () => {
     expect(alone.warnings.map((w) => w.code)).not.toContain("egress-closed");
   });
 
+  test("[login] gets what the auth package reads, and a person the addresses to register", () => {
+    const m: AppManifestV1 = {
+      schema: 1,
+      network: { public: ["shop.example.com", "www.example.com"] },
+      capabilities: { postgres: true },
+      login: { users: "team", native: ["com.example.shop:/callback"] },
+    };
+    const secret = (name: string, key: string, optional = false) => ({ name, valueFrom: { secretKeyRef: { name: "web-oidc", key, ...(optional ? { optional: true } : {}) } } });
+    const { env, volumes, volumeMounts, warnings } = renderStandalone(m, { ...CTX, oidcSecret: { name: "web-oidc" } });
+    expect(env.filter(({ name }) => /^(OIDC|AUTH)_/.test(name))).toEqual([
+      secret("OIDC_ISSUER", "issuer"),
+      secret("OIDC_CLIENT_ID", "client-id"),
+      { name: "OIDC_CLIENT_KEY_FILE", value: "/etc/app/oidc/client-key" },
+      secret("OIDC_PROJECT", "project", true),
+      secret("OIDC_ORGANISATION", "organisation", true),
+      { name: "AUTH_HOSTS", value: "shop.example.com,www.example.com" },
+    ] as never);
+    expect(volumes).toEqual([{ name: "oidc", secret: { secretName: "web-oidc", defaultMode: 0o440, items: [{ key: "client-key", path: "client-key" }] } }]);
+    expect(volumeMounts).toEqual([{ name: "oidc", mountPath: "/etc/app/oidc", readOnly: true }]);
+    const note = warnings.find(({ code }) => code === "login-client")?.message ?? "";
+    for (const address of ["https://shop.example.com/auth/callback", "https://www.example.com/auth/callback", "after signing out https://shop.example.com/, https://www.example.com/.", "com.example.shop:/callback", "OIDC_ANY_USER=true"]) {
+      expect(note).toContain(address);
+    }
+  });
+
+  test("[login] without a client or without a domain is said", () => {
+    const m: AppManifestV1 = { schema: 1, capabilities: { postgres: true }, login: { users: "team" } };
+    const codes = (more: Partial<StandaloneContext>) => renderStandalone(m, { ...CTX, ...more }).warnings.filter(({ path }) => path === "login").map(({ code }) => code);
+    expect(codes({})).toEqual(["login-unwired"]);
+    expect(codes({ oidcSecret: { name: "o" } })).toEqual(["login-client", "variable-missing"]);
+    expect(codes({ oidcSecret: { name: "o" }, env: { AUTH_HOSTS: "shop.example.com" } })).toEqual(["login-client"]);
+  });
+
   test("the variable the files package does not start without is named until it is given", () => {
     const codes = (env: Record<string, string>) =>
       renderStandalone({ schema: 1, capabilities: { blobstore: true } }, { ...CTX, s3Secret: { name: "web-s3" }, env }).warnings.map((w) => w.code);

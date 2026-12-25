@@ -17,6 +17,10 @@ keyvalue = { buckets = ["sessions"] }
 messaging = { streams = ["orders"] }
 platform = ["identity"]
 
+[login]
+users = "team"
+native = ["https://shop.example.com/app/callback", "com.example.shop:/callback"]
+
 [[call]]
 app = "billing"
 subject = "billing.invoice.create"

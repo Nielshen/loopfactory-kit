@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { connect, type Database, type Sql } from "./db.ts";
 import { type Job, type JobOptions, type JobRunner, type Jobs, jobStates, startJobs } from "./jobs.ts";
 import { migrate } from "./migrate.ts";
@@ -14,20 +14,20 @@ let db: Database;
 let runners: JobRunner[];
 let log: Entry[];
 
-// Long, for a busy machine: each test starts a database, and none measures how fast.
-const START_MS = 30_000;
+// Long, for a busy machine: each test starts a database and waits for real runs, and none measures how fast.
+setDefaultTimeout(30_000);
 beforeEach(async () => {
   postgres = await startPostgres();
   db = connect({ DATABASE_URL: postgres.url });
   await migrate(db);
   runners = [];
   log = [];
-}, START_MS);
+});
 afterEach(async () => {
   await Promise.all(runners.map((runner) => runner.stop()));
   await db.close();
   await postgres.close();
-}, START_MS);
+});
 
 const start = async (jobs: Jobs<Context>, options: JobOptions = {}, on = db) => {
   const runner = await startJobs(jobs, { sql: on.sql }, { log: (entry) => log.push(entry), app: "web", pollMs: 20, graceMs: 100, ...options });
@@ -254,7 +254,7 @@ test("only the database's clock counts: a machine whose own is days ahead or beh
   }
   const [{ off } = { off: Number.NaN }] = await db.sql<{ off: number }>`select abs(extract(epoch from now() - started_at))::float8 as off from kit_jobs`;
   expect(off).toBeLessThan(60);
-}, 30_000);
+});
 
 test("a process that dies in the middle keeps the job until its lease is over; then the next time begins, and the lost run is told", async () => {
   await lastBegan("pull");
@@ -324,7 +324,7 @@ test("a run that never ends stops its job in this copy of the app, however many 
   });
   await until(() => others === 1);
   expect(log).toMatchObject([
-    { job: "deaf", outcome: "timeout", level: "error", error: expect.stringContaining("does not begin the job again") },
+    { job: "deaf", outcome: "timeout", level: "error", error: expect.stringContaining("did not begin the job again") },
     { job: "other", outcome: "succeeded" },
   ]);
   for (let interval = 2; interval <= 5; interval += 1) {
@@ -336,12 +336,12 @@ test("a run that never ends stops its job in this copy of the app, however many 
   expect(long.begun).toBe(1);
   expect(outcomes("deaf")).toEqual(["timeout"]);
   // What a page of the app shows.
-  expect(await state("deaf")).toMatchObject({ running: false, succeededAt: null, failedAt: expect.any(Date), error: expect.stringContaining("ignores its signal") });
+  expect(await state("deaf")).toMatchObject({ running: false, succeededAt: null, failedAt: expect.any(Date), error: expect.stringContaining("ignored its signal") });
   // It ends after all: the job is due and begins.
   long.end();
   await until(async () => (await state("deaf")).succeededAt);
   expect(long.begun).toBe(2);
-}, 30_000);
+});
 
 test("another copy of the app does begin it: two at once, and the late end of the first changes nothing", async () => {
   await lastBegan("deaf");
@@ -493,7 +493,7 @@ test("the end of a run is noted once the database is back, and the run is not re
   await until(async () => (await state("pull")).succeededAt);
   await rounds();
   expect(runs).toBe(1);
-}, 30_000);
+});
 
 test("a claim whose answer got lost is taken up again, not left for lost", async () => {
   await lastBegan("first", "3 days");

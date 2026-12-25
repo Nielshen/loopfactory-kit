@@ -280,7 +280,7 @@ async function attempt(run: (signal: AbortSignal) => Promise<unknown>, limitSeco
   const rest = end === undefined ? { goesOn: result } : {};
   if (!limit.signal.aborted) return { outcome: "stopped", ...rest };
   if (end !== undefined) return { outcome: "timeout", error: late };
-  return { outcome: "timeout", error: new Error(`${late.message}, and it goes on, since it ignores its signal: until it ends, this copy of the app does not begin the job again`), ...rest };
+  return { outcome: "timeout", error: new Error(`${late.message}; it ignored its signal and went on, so that copy of the app did not begin the job again before it ended`), ...rest };
 }
 
 /** Only if the row is still this run's. */

@@ -283,7 +283,7 @@ describe("a real SIGTERM", () => {
   });
 
   test("tells a job that is on to stop, notes that and exits 0", async () => {
-    // A copy of the app with a job, since its own list is empty.
+    // A copy of the app with a job, since its own list is empty. The limit is long, for a busy machine.
     const copy = await mkdtemp(join(tmpdir(), "bun-app-job-"));
     const postgres = await startPostgres();
     const db = connect({ DATABASE_URL: postgres.url });
@@ -315,7 +315,7 @@ describe("a real SIGTERM", () => {
       await postgres.close();
       await rm(copy, { recursive: true });
     }
-  });
+  }, 30_000);
 
   test("ends the app at once while it still waits for its database", async () => {
     const postgres = await startPostgres();

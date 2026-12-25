@@ -2,6 +2,7 @@ import { connect, type Database } from "./kit/db.ts";
 import { createHandler } from "./kit/endpoint.ts";
 import { createHttp, type Http, outboundHosts } from "./kit/http.ts";
 import { migrate } from "./kit/migrate.ts";
+import { loadWeb, type Web } from "./kit/web.ts";
 import { routes } from "./routes.ts";
 
 export const DEFAULT_PORT = 8080;
@@ -53,11 +54,12 @@ export function createServer(handler: (request: Request) => Promise<Response>, o
   });
 }
 
-/** The app: every endpoint, with what each handler gets. */
-export function createApp({ sql, transaction }: Database, http: Http): (request: Request) => Promise<Response> {
+/** The app: its web files, if it has any, and every endpoint with what each handler gets. */
+export function createApp({ sql, transaction }: Database, http: Http, web?: Web): (request: Request) => Promise<Response> {
   // Find out here who asks: read the session of the request, add the user to
   // Context, and throw HttpError(401, "unauthenticated") without one.
-  return createHandler(routes, () => ({ sql, transaction, http }));
+  const endpoints = createHandler(routes, () => ({ sql, transaction, http }));
+  return async (request) => web?.handle(request) ?? endpoints(request);
 }
 
 /** Drains in-flight requests cleanly on SIGINT / SIGTERM; a second signal or timeout force-stops. */
@@ -128,12 +130,15 @@ async function main(): Promise<void> {
       await db.close();
     },
   });
+  // `bun run build` makes them, in the image too, and names what goes to assets/ after its content.
+  const web = await loadWeb({ dir: new URL("../dist", import.meta.url), immutable: ["/assets/"] });
+  if (web.leftOut.length > 0) console.log(`web files: not served: ${web.leftOut.join(", ")}`);
   // After a wake from zero the database may take a moment, too.
   await db.ready(20_000);
   const ran = await migrate(db);
   if (ran.length > 0) console.log(`migrations: ran ${ran.join(", ")}`);
   const http = createHttp(outboundHosts(await Bun.file(new URL("../app.toml", import.meta.url)).text()));
-  server = createServer(createApp(db, http), { port });
+  server = createServer(createApp(db, http, web), { port });
   console.log(`bun-app listening on http://${server.hostname}:${server.port}`);
 }
 

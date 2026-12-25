@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun src/kit/dev.ts",
+    "build": "rm -rf dist && bun build src/web/index.html --outdir dist --minify --public-path / --chunk-naming 'assets/[name]-[hash].[ext]' --asset-naming 'assets/[name]-[hash].[ext]'",
+    "dev": "bun run build && bun src/kit/dev.ts",
     "start": "bun src/server.ts",
     "migrate": "bun src/kit/migrate.ts",
     "check": "bun run migrate check && bun run typecheck && bun test",

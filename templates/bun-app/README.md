@@ -6,7 +6,8 @@ client `postgres`), as an OCI image for a Kata microVM. Adding a feature:
 
 ```sh
 bun install        # from bun.lock, like the image: commit it with every change of package.json
-bun run dev        # http://localhost:8080 with a database in memory (PGlite, no Docker)
+bun run build      # the pages: src/web/ into dist/
+bun run dev        # both: http://localhost:8080 with a database in memory (PGlite, no Docker)
 bun test           # every test, each file with its own database
 bun run typecheck
 bun run migrate check   # what may stand in migrations/; needs no database
@@ -111,6 +112,82 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   release, as a role that owns only this app's schema, and the app's own role
   never changes it.
 
+## Web files
+
+`bun run build` bundles `src/web/` into `dist/`, and `src/kit/web.ts` serves that
+folder from the app's own pod. It reads the folder once, at the start, and
+answers from memory: no path of a request reaches the file system.
+
+- **Another build,** such as Vite's: let the script `build` write to `dist/`. If it
+  needs packages, install them in the stage `pages` of the `Containerfile`.
+  `immutable: ["/assets/"]` says that every name there changes with its content;
+  a file that keeps its name must lie elsewhere.
+- **In `bun run dev`** a change of a page needs `bun run build` and a restart.
+- **Without pages:** delete `src/web/` and `src/kit/web.ts` with its test, the
+  script `build` and its call in `dev`, the stage `pages` and its `COPY` in the
+  `Containerfile`, `web` in `src/server.ts`, and in `src/server.test.ts` the build
+  and the lines on the page. `GET /` then answers what `src/routes.ts` says.
+
+| A request for | gets |
+|---|---|
+| a file | its type, an `ETag`, `304` to who has it, parts of it (`Range`, which video in Safari needs), and `main.js.br` or `main.js.gz` where the build made one |
+| `/` or `/docs/` | the `index.html` there; `/docs` is sent to `/docs/` |
+| a page without a file | with `spa: true` the `index.html`, for an app that routes in the browser; not below `/assets/`, and not for a name with a dot |
+| anything else | `404.html` with status 404 if there is one, else what the endpoints say: 404 as JSON |
+| `/api`, `/auth`, `/healthz` | never a file. Keep endpoints below `/api`: elsewhere a file, `spa` or `404.html` would answer a `GET` first |
+
+- **Kept for a year** is what lies in an `immutable` folder or shows a hash in its
+  name (`main-96ry3rq5.js`). A page and every other name is asked for again each
+  time (`no-cache`), which costs a `304`.
+- **Never served,** and named in the log at the start: a name that begins with a
+  dot, also of a folder, and source maps. `include: ["/.well-known/security.txt"]`
+  serves one all the same.
+- **The start ends with a reason** when the folder is missing, holds a link, or
+  passes a limit: 2,000 files, 8 MiB for one, 32 MiB for all, which stay in memory
+  (`maxFiles`, `maxFileBytes`, `maxBytes`). Large downloads do not belong here:
+  the platform ends an answer after 25 s.
+- **A page loads and calls only what comes from the app itself:** no script or
+  style in the HTML, no other host, no frame around it. A page that needs more
+  says in the console of the browser what was refused. Add just that:
+
+  ```ts
+  loadWeb({ dir, csp: { "connect-src": ["https://api.example.com"] }, headers: { "cross-origin-opener-policy": "same-origin-allow-popups" } });
+  ```
+
+  For a script in the HTML add its hash (`'sha256-...'`), never `'unsafe-inline'`.
+  `strict-transport-security` comes from the platform's route.
+
+**Pages behind a sign-in,** with `@loopfactory/auth` (see "Not here yet"). Decide
+by `found.path`, the file that would go out, and never by the address: `/%61bout.html`
+is `/about.html` too. List what is public, so that a new file is not:
+
+```ts
+const PUBLIC = new Set(["/index.html", "/404.html"]);
+const isPublic = (path: string) => PUBLIC.has(path) || path.startsWith("/assets/");
+
+return async (request) => {
+  const answer = await auth.handle(request);
+  if (answer !== undefined) return answer;
+  const found = web.find(request);
+  if (found === undefined) return endpoints(request);
+  if (isPublic(found.path)) return found.response();
+  try {
+    if ((await auth.session(request)) !== undefined) return found.response("private");
+  } catch (error) {
+    if (error instanceof AuthError) return error.response();
+    throw error;
+  }
+  const { pathname, search } = new URL(request.url);
+  return Response.redirect(`/auth/login?return_to=${encodeURIComponent(pathname + search)}`, 303);
+};
+```
+
+With `spa: true` every page is `/index.html`, so this hides nothing: the data does
+not leave the endpoints without a session, and that is where it is kept safe.
+
+On the platform this needs nothing in `app.toml` but `kind = "service"` and the
+host. It is not `kind = "static"`, which has no pod.
+
 ## Not here yet
 
 - **Sleep.** The platform refuses `[scaling]` in `app.toml` so far and runs one
@@ -124,8 +201,6 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   `db` as its `sql`, its `handle` before the app's own handler, its `session` in
   `createApp`. It is not on npm yet, and the platform refuses `[login]` in
   `app.toml` so far.
-- **Pages.** The server answers JSON only. `client.ts` expects a page on the
-  same origin; a page needs its own `content-security-policy`.
 - **Files.** `@loopfactory/files` fits as it is: take its `0001_files.sql` as
   your next migration, pass `db` from `src/server.ts` to
   `postgresFileRepository(db)`, and send `/api/files` to its handler before

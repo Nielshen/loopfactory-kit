@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { HtmlValidate } from 'html-validate';
 import { parseCodemod } from '../packages/kit-update/src/source.ts';
+import { HASHED_NAME, WORD_NAME } from '../packages/manifest/src/caddyfile.ts';
 import { parseAppManifest, renderStandalone } from '../packages/manifest/src/index.ts';
 import { outboundHosts } from '../templates/bun-app/src/kit/http.ts';
 import { checkMigrations } from '../templates/bun-app/src/kit/migrations/index.ts';
+import { hasHash } from '../templates/bun-app/src/kit/web.ts';
 import { staticDir } from '../templates/static-site/scripts/build.ts';
 
 const allTemplates = ['wasm-app', 'portal', 'bun-app', 'static-site'] as const;
@@ -203,10 +205,13 @@ test('the bun-app template is a Bun service with Postgres as its one package and
   const copies = containerfile.split('\n').filter((line) => line.startsWith('COPY '));
   expect(copies).toEqual([
     'COPY package.json bun.lock ./',
+    'COPY package.json ./',
+    'COPY src ./src',
     'COPY --chown=0:0 --chmod=0444 package.json app.toml ./',
     'COPY --from=packages --chown=0:0 /app/node_modules ./node_modules',
     'COPY --chown=0:0 migrations ./migrations',
     'COPY --chown=0:0 src ./src',
+    'COPY --from=pages --chown=0:0 /app/dist ./dist',
   ]);
   expect(containerfile).not.toContain('server.test.ts');
   expect(containerfile).toContain('USER 1000:1000');
@@ -241,6 +246,26 @@ test('the bun-app template is a Bun service with Postgres as its one package and
   for (const [path] of inputs) {
     if (path.includes('node_modules')) expect(path).toContain('/postgres@4.3.0/');
     expect(path).not.toMatch(/testing\.ts$|test-app\.ts$|dev\.ts$/);
+  }
+});
+
+test("bun-app's page is valid HTML, and nothing of the server reaches the browser", async () => {
+  const root = new URL('../templates/bun-app/', import.meta.url).pathname;
+  const validator = new HtmlValidate({ extends: ['html-validate:recommended', 'html-validate:document'], rules: { 'doctype-style': 'off', 'void-style': 'off', 'require-sri': ['error', { target: 'crossorigin' }] } });
+  const report = await validator.validateString(await read('bun-app', 'src/web/index.html'), 'templates/bun-app/src/web/index.html');
+  expect(report.results.flatMap((r) => r.messages)).toEqual([]);
+  const built = await Bun.build({ entrypoints: [`${root}src/web/index.html`], metafile: true });
+  const inputs = Object.keys(built.metafile?.inputs ?? {}).map((path) => path.replace(/^.*src\//, ''));
+  expect(inputs.toSorted()).toEqual(['kit/client.ts', 'web/index.html', 'web/main.ts', 'web/styles.css']);
+});
+
+test('bun-app keeps the names a static site keeps for a year', () => {
+  const kept = (path: string) => new RegExp(HASHED_NAME).test(path) && !new RegExp(WORD_NAME).test(path);
+  const parts = ['96ry3rq5', '58fabwdc', '0a1b2c3d4e5f6071', '0a1b2c3d4e5f607', '400latin', '1280x720', '2026abcd', '1dec2026', 'DiwrgTda', 'A1b2C3d4', 'v2', '12345678', 'abcdefgh', 'a1b2c3d4e'];
+  for (const part of parts) {
+    for (const name of [`main-${part}.js`, `main.${part}.js`, `main-${part}.js.map`, `v2.${part}.css`, `${part}.js`, `main_${part}.js`, `main-${part}`, `main-${part}-x.js`]) {
+      expect([name, hasHash(`/assets/${name}`)]).toEqual([name, kept(`/assets/${name}`)]);
+    }
   }
 });
 

@@ -57,9 +57,14 @@ Of the names with a dot only `static/.well-known/` is served.
 
 ## Its size
 
-Measured with this template's own pages and Bun 1.4.2 on an Apple laptop, outside of a
-container: 22 MB of memory after 100 requests, and the first answer 0.05 to 0.16 s
-after the start. The image is Bun's base image with about 50 KB of files on top.
+Measured with this template's own pages on arm64 Linux, in a container with one
+processor and 256 MB:
+
+| | |
+|---|---|
+| Image, compressed | 72.8 MB, all but 0.05 MB of it Bun's base image, which every app on Bun shares |
+| Memory after 200 requests | 34 MB, of which 4 MB are the server's own and the rest is Bun's program file |
+| From the start of the process to the first answer | about 0.02 s |
 
 ## Not here
 

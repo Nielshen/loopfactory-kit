@@ -6,6 +6,7 @@ import {
   DEFAULT_STATIC_DIR,
   DEFAULT_STATIC_SPA,
   KNOWN_FIELDS,
+  LOGIN_USERS,
   MAX_IDLE_SECONDS,
   MAX_MANIFEST_BYTES,
   MAX_REPLICAS,
@@ -307,6 +308,76 @@ describe("capabilities, call and service", () => {
   });
 });
 
+const GOOD_ADDRESSES = [
+  "https://shop.example.com/app/callback",
+  "https://shop.example.com/app/",
+  "https://shop.example.com/authors",
+  "com.example.shop:/callback",
+];
+const BAD_ADDRESSES = [
+  "http://shop.example.com/app/callback",
+  "https://shop.example.com:8443/app",
+  "https://user@shop.example.com/app",
+  "https://shop.example.com/app?next=1",
+  "https://shop.example.com/app#x",
+  "https://shop.example.com/a/../b",
+  "https://shop.example.com//app",
+  "https://shop.example.com/%2e%2e/app",
+  "https://shop.example.com",
+  "https://shop.example.com/",
+  "com.example.shop:/",
+  "https://shop.example.com/auth",
+  "https://shop.example.com/auth/callback",
+  "https://*.example.com/app",
+  "HTTPS://shop.example.com/app",
+  "com.example.shop://callback",
+  "com.example.shop:callback",
+  "shop:/callback",
+  "javascript:/alert",
+  "Com.Example.Shop:/callback",
+  "",
+];
+const login = (native: string) => `schema = 1
+[network]
+public = ["shop.example.com"]
+[capabilities]
+postgres = true
+[login]
+users = "team"
+native = [${JSON.stringify(native)}]
+`;
+
+describe("[login]", () => {
+  test("users alone, and with the phone's addresses", () => {
+    const parsed = parseAppManifest('schema = 1\n[capabilities]\npostgres = true\n[login]\nusers = "team"\n');
+    expect(parsed).toEqual({ manifest: { schema: 1, capabilities: { postgres: true }, login: { users: "team" } }, warnings: [] });
+    for (const entry of GOOD_ADDRESSES) expect(parseAppManifest(login(entry))).toMatchObject({ manifest: { login: { users: "team", native: [entry] } } });
+  });
+
+  test("an address that is not the app's own, or not one plain form", () => {
+    for (const entry of BAD_ADDRESSES) expect([entry, errors(parseAppManifest(login(entry))).map((e) => [e.code, e.path])]).toEqual([entry, [["login-address", "login.native[0]"]]]);
+    expect(only(login("https://other.example.com/app")).message).toContain('"other.example.com" is not one of the domains in network.public');
+    expect(only(login("http://shop.example.com/app")).message).toContain("use https");
+    expect(only(login("https://shop.example.com")).message).toContain("must end in a plain path such as /app/callback");
+  });
+
+  test("own users, unknown ones, none", () => {
+    const users = (line: string) => only(`schema = 1\n[capabilities]\npostgres = true\n[login]\n${line}\n`);
+    expect(users('users = "own"')).toMatchObject({ code: "login-users", path: "login.users", message: expect.stringContaining("not supported yet") });
+    expect(users('users = "everybody"')).toMatchObject({ code: "login-users", path: "login.users" });
+    expect(users("")).toMatchObject({ code: "required", path: "login.users" });
+    expect(users('users = "team"\nroles = ["owner"]')).toMatchObject({ code: "unknown-field", path: "login.roles" });
+    expect(users('users = "team"\nnative = "com.example.shop:/callback"')).toMatchObject({ code: "type", path: "login.native" });
+  });
+
+  test("not without Postgres, not on a static site, not as a plain value", () => {
+    expect(only('schema = 1\n[login]\nusers = "team"\n')).toMatchObject({ code: "incompatible", path: "login", message: expect.stringContaining("postgres = true") });
+    expect(only('schema = 1\n[capabilities]\npostgres = false\n[login]\nusers = "team"\n')).toMatchObject({ code: "incompatible", path: "login" });
+    expect(only('schema = 1\nkind = "static"\n[login]\nusers = "team"\n')).toMatchObject({ code: "incompatible", path: "login" });
+    expect(only("schema = 1\nlogin = true\n[capabilities]\npostgres = true\n")).toMatchObject({ code: "type", path: "login" });
+  });
+});
+
 describe("schema/app.v1.json agrees with the parser", () => {
   type Node = {
     properties?: Record<string, Node>;
@@ -336,11 +407,24 @@ describe("schema/app.v1.json agrees with the parser", () => {
     expect(props(p["service"]!.items)).toEqual([...KNOWN_FIELDS.service]);
     expect(props(p["static"])).toEqual([...KNOWN_FIELDS.static]);
     expect(props(p["scaling"])).toEqual([...KNOWN_FIELDS.scaling]);
+    expect(props(p["login"])).toEqual([...KNOWN_FIELDS.login]);
   });
 
   test("the same app kinds", () => {
     const kind = p["kind"] as Node & { enum: string[] };
     expect(kind.enum).toEqual([...APP_KINDS]);
+  });
+
+  test("the same login: whose users, its addresses, what it needs", () => {
+    const users = p["login"]!.properties!["users"] as Node & { enum: string[] };
+    expect(users.enum).toEqual([...LOGIN_USERS]);
+    expect(p["login"]!.required).toEqual(["users"]);
+    const pattern = new RegExp(p["login"]!.properties!["native"]!.items!.pattern!);
+    for (const entry of [...GOOD_ADDRESSES, ...BAD_ADDRESSES]) expect([entry, pattern.test(entry)]).toEqual([entry, "manifest" in parseAppManifest(login(entry))]);
+    const needs = root.allOf?.[1];
+    expect(needs?.if).toEqual({ required: ["login"] });
+    expect(needs?.then).toEqual({ required: ["capabilities"], properties: { capabilities: { required: ["postgres"], properties: { postgres: { const: true } } } } });
+    expect(root.allOf?.[0]?.then?.properties?.["login"] as unknown).toBe(false);
   });
 
   test("the same platform capabilities", () => {

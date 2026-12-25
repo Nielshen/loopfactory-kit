@@ -2,6 +2,7 @@ import { outboundHost } from "./parse.ts";
 import type {
   AppManifestV1,
   EgressRule,
+  LoginV1,
   SecretRef,
   StandaloneContext,
   StandaloneEnvVar,
@@ -16,6 +17,7 @@ const HTTPS_PORT = 443;
 /** Where the Secrets' files are mounted: whole directories, so a renewed Secret reaches the file. */
 const POSTGRES_CA_DIR = "/etc/app/postgres";
 export const NATS_DIR = "/etc/app/nats";
+export const OIDC_DIR = "/etc/app/oidc";
 /** Readable by the pod's group (`fsGroup`) alone. */
 const SECRET_MODE = 0o440;
 
@@ -24,7 +26,7 @@ export const STANDALONE_SECRET_KEYS = {
   postgres: { url: "url", ca: "ca.crt" },
   nats: { url: "url", ca: "ca.crt", creds: "creds" },
   s3: { endpoint: "endpoint", region: "region", bucket: "bucket", accessKeyId: "access-key-id", secretAccessKey: "secret-access-key" },
-  oidc: { issuer: "issuer", clientId: "client-id", clientSecret: "client-secret" },
+  oidc: { issuer: "issuer", clientId: "client-id", clientSecret: "client-secret", clientKey: "client-key", project: "project", organisation: "organisation" },
 } as const;
 
 /** Required by the kit's files package beside the store's address and key. */
@@ -49,7 +51,8 @@ export function wire(manifest: AppManifestV1, ctx: StandaloneContext): Wiring {
   if (manifest.capabilities?.postgres) wirePostgres(ctx, wiring);
   const wiresS3 = manifest.capabilities?.blobstore === true && ctx.s3Secret !== undefined;
   if (manifest.capabilities?.blobstore) wireS3(ctx, wiring, publicPorts);
-  if (ctx.oidcSecret) wireOidc(ctx, ctx.oidcSecret, wiring, publicPorts, wiresS3);
+  if (ctx.oidcSecret) wireOidc(manifest, ctx, ctx.oidcSecret, wiring, publicPorts, wiresS3);
+  if (manifest.login) noteLogin(manifest, manifest.login, ctx, wiring);
   wireNats(manifest, ctx, wiring);
   if (ctx.openOutbound && publicPorts.size > 0) wiring.egress.push(toPublic([...publicPorts].sort((a, b) => a - b)));
   for (const rule of ctx.allowEgress ?? []) wiring.egress.push(toAddress(rule));
@@ -123,15 +126,43 @@ function wireS3(ctx: StandaloneContext, wiring: Wiring, publicPorts: Set<number>
   }
 }
 
-function wireOidc(ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, publicPorts: Set<number>, wiresS3: boolean): void {
+function wireOidc(manifest: AppManifestV1, ctx: StandaloneContext, secret: SecretRef, wiring: Wiring, publicPorts: Set<number>, wiresS3: boolean): void {
   const keys = STANDALONE_SECRET_KEYS.oidc;
-  wiring.env.push(
-    fromSecret("OIDC_ISSUER", secret, keys.issuer),
-    fromSecret("OIDC_CLIENT_ID", secret, keys.clientId),
+  wiring.env.push(fromSecret("OIDC_ISSUER", secret, keys.issuer), fromSecret("OIDC_CLIENT_ID", secret, keys.clientId));
+  if (manifest.login) {
+    wiring.env.push(
+      { name: "OIDC_CLIENT_KEY_FILE", value: `${OIDC_DIR}/${keys.clientKey}` },
+      // For Zitadel, both or neither.
+      fromSecret("OIDC_PROJECT", secret, keys.project, true),
+      fromSecret("OIDC_ORGANISATION", secret, keys.organisation, true),
+    );
+    const domains = manifest.network?.public ?? [];
+    if (domains.length > 0) wiring.env.push({ name: "AUTH_HOSTS", value: domains.join(",") });
+    mount(wiring, "oidc", OIDC_DIR, secret, [{ key: keys.clientKey, path: keys.clientKey }]);
+  } else {
     // Absent for a public client.
-    fromSecret("OIDC_CLIENT_SECRET", secret, keys.clientSecret, true),
-  );
+    wiring.env.push(fromSecret("OIDC_CLIENT_SECRET", secret, keys.clientSecret, true));
+  }
   openHttps(ctx, wiring, publicPorts, "oidcSecret", "the OIDC issuer", wiresS3);
+}
+
+/** What the platform does for `[login]` and a person does here. */
+function noteLogin(manifest: AppManifestV1, login: LoginV1, ctx: StandaloneContext, wiring: Wiring): void {
+  if (!ctx.oidcSecret) {
+    wiring.warnings.push({ code: "login-unwired", path: "login", message: "no oidcSecret given: the OIDC_* variables are not set, and nobody can sign in" });
+    return;
+  }
+  const domains = manifest.network?.public ?? [];
+  const each = (path: string) => domains.map((domain) => `https://${domain}${path}`).join(", ") || `https://<your domain>${path}`;
+  const phone = login.native?.length ? ` For the phone, register a public client with the return addresses ${login.native.join(", ")}.` : "";
+  wiring.warnings.push({
+    code: "login-client",
+    path: "login",
+    message: `register a client at your OIDC issuer that proves itself with a key (private_key_jwt): return address ${each("/auth/callback")}; address after signing out ${each("/")}.${phone} With Zitadel as the issuer, give the Secret project and organisation; with any other, OIDC_ANY_USER=true (--env) lets in every user it has`,
+  });
+  if (domains.length === 0 && ctx.env?.["AUTH_HOSTS"] === undefined) {
+    wiring.warnings.push({ code: "variable-missing", path: "login", message: "app.toml names no public domain: give the hosts the app answers on with env (--env AUTH_HOSTS=shop.example.com)" });
+  }
 }
 
 /**

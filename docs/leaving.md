@@ -110,7 +110,8 @@ Good to know:
   `FILES_TENANT_QUOTA_BYTES`; the console template takes `ORIGIN`.
 - After a change to a Secret, restart the app:
   `kubectl rollout restart deployment/<app>`. Not for `[secrets]`, if the app
-  reads the file each time, as `secret()` in the Bun template does.
+  reads the file each time, as `secret()` in the Bun template does: there a
+  changed value arrives after some minutes, so withdraw the old one only then.
 
 ## What is not included
 

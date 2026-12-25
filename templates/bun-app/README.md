@@ -17,7 +17,8 @@ bun run start      # the production server
 
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
 `schema.ts` (server), `client.ts` (browser), `db.ts` with `db-errors.ts` and
-`password-file.ts`, `http.ts`, `migrate.ts` with `migrations/` (how the files are
+`password-file.ts`, `secret.ts`, `mounted-file.ts` (which those two read their
+files with), `http.ts`, `migrate.ts` with `migrations/` (how the files are
 read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
 `dev.ts`, which never reach the image.
 
@@ -41,7 +42,7 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
    - in `src/kit/`: `db.ts`, `password-file.ts`, `migrate.ts`, `migrations/`,
      `testing.ts`, `dev.ts` and the tests of the first three; then the packages
      `postgres` and `@electric-sql/pglite`. `db-errors.ts` stays: `endpoint.ts`
-     reads it.
+     reads it. So does `mounted-file.ts`: `secret.ts` reads it.
 
 ## What the platform gives, and what the app must keep
 
@@ -95,9 +96,10 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
 - **Secrets of the app's own,** such as a mail provider's key: name each in
   `[secrets]` in `app.toml` with what it is for, never the value, and call
   `await secret("mail-key")` (`src/kit/secret.ts`) each time you need it. So a
-  changed value works without a restart; one kept in a variable does not. A
-  value that is missing or empty throws. On your machine, put each into a file
-  of that name in a directory outside the repository and start with
+  changed value works without a restart, after some minutes: withdraw the old
+  one only then. One kept in a variable does not. A value that is missing or
+  empty throws. On your machine, put each into a file of that name in a
+  directory outside the repository and start with
   `APP_SECRETS_DIR=<that directory>`. The platform refuses `[secrets]` in
   `app.toml` so far.
 - **Time limit:** a query, or a whole transaction, has 10 s, the wait for a

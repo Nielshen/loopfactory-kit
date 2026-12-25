@@ -302,7 +302,8 @@
       "maxProperties": 20,
       "description": "Secrets of the app's own, such as a mail provider's key: each name with what it is for, in two words or more. Never the value: it is set apart from this file, and the app finds it in a file of that name.",
       "propertyNames": {
-        "$ref": "#/$defs/name"
+        "$ref": "#/$defs/name",
+        "not": { "const": "constructor" }
       },
       "additionalProperties": {
         "type": "string",

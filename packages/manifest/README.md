@@ -130,7 +130,9 @@ spa = false                              # index.html for unknown paths (default
   most 200 characters. That refuses most keys and passwords put there by
   mistake, not all. A person sets the value apart from this file, and the app
   finds it in the file `<name>` in the directory `APP_SECRETS_DIR` names; read
-  it each time it is needed, and a changed value works without a restart. What
+  it each time it is needed, and a changed value works without a restart, after
+  some minutes: withdraw the old one only then. An error names the entry by its
+  place in the table, since a name may be a value put there by mistake. What
   the platform gives by itself, such as the database's password, does not
   stand here. The platform refuses the field until it renders it.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only

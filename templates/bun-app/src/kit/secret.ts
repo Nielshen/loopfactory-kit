@@ -12,8 +12,8 @@ export class SecretError extends Error {
 /**
  * The value of a secret that `app.toml` names in `[secrets]`. Call it each time
  * you need the value and keep it in no variable: then a changed one works
- * without a restart. One line break at the end is left out. It is never empty:
- * a value that is missing throws a `SecretError`.
+ * without a restart, some minutes after the change. One line break at the end is
+ * left out. It is never empty: a value that is missing throws a `SecretError`.
  */
 export async function secret(name: string): Promise<string> {
   if (!NAME.test(name)) throw new SecretError("this is no name of a secret in [secrets] in app.toml");

@@ -380,8 +380,8 @@ describe("[login]", () => {
   });
 });
 
-const GOOD_REASONS = ["send mail", "send mail through the provider, sender@example.com", `x ${"y".repeat(MAX_SECRET_REASON - 2)}`];
-const BAD_REASONS = ["", " ", "sk_live_4242", "send ", " send mail", "send\nmail now", "send\tmail", "send mail\u0007", "send\u2028mail now", `x ${"y".repeat(MAX_SECRET_REASON - 1)}`];
+const GOOD_REASONS = ["send mail", "send mail through the provider, sender@example.com", `x ${"y".repeat(MAX_SECRET_REASON - 2)}`, `x ${"\u{1F511}".repeat(MAX_SECRET_REASON - 2)}`];
+const BAD_REASONS = ["", " ", "sk_live_4242", "send ", " send mail", "send\nmail now", "send\tmail", "send mail\u0007", "send\u2028mail now", `x ${"y".repeat(MAX_SECRET_REASON - 1)}`, `x ${"\u{1F511}".repeat(MAX_SECRET_REASON - 1)}`];
 const secretsToml = (reason: string) => `schema = 1\n[secrets]\nmail-key = ${JSON.stringify(reason).replaceAll("\u2028", "\\u2028")}\n`;
 
 describe("[secrets]", () => {
@@ -393,14 +393,34 @@ describe("[secrets]", () => {
   test("refuses a reason that may be the value, and does not repeat it", () => {
     for (const reason of BAD_REASONS) {
       const error = only(secretsToml(reason));
-      expect([reason, error.code, error.path]).toEqual([reason, "secret-reason", "secrets.mail-key"]);
+      expect([reason, error.code, error.path]).toEqual([reason, "secret-reason", "secrets"]);
+      expect(error.message).toStartWith("entry 1 of the table: ");
       if (reason.trim() !== "") expect(error.message).not.toContain(reason);
     }
   });
 
+  test("repeats nothing that stands in the place of a name, and says which entry it is", () => {
+    const first = 'mail-key = "send mail"\n';
+    for (const [value, entries] of [
+      ["HUNTERvalue", 'HUNTERvalue = "send mail"'],
+      ["HUNTERvalue", 'HUNTERvalue = "HUNTERvalue"'],
+      ["HUNTER value", '"HUNTER value" = "mail-key"'],
+      ["HUNTER", "HUNTER.value = 1"],
+      ["hunter2", 'hunter2 = "mail-key"'],
+      ["hunter2", "hunter2 = true"],
+      ["hunter2", "hunter2.value = 1"],
+      ["4242", '4242 = "send mail"'],
+    ] as const) {
+      const error = only(`schema = 1\n[secrets]\n${first}${entries}\n`);
+      expect(JSON.stringify(error)).not.toContain(value);
+      expect([entries, error.path]).toEqual([entries, "secrets"]);
+      expect(error.message).toStartWith(value === "4242" ? "an entry whose name has digits alone: " : "entry 2 of the table: ");
+    }
+  });
+
   test("refuses other names, other types, too many, and a static site", () => {
-    expect(only('schema = 1\n[secrets]\nMAIL_KEY = "send mail"\n')).toMatchObject({ code: "name", path: "secrets.MAIL_KEY" });
-    expect(only("schema = 1\n[secrets]\nmail-key = true\n")).toMatchObject({ code: "type", path: "secrets.mail-key" });
+    expect(only('schema = 1\n[secrets]\nMAIL_KEY = "send mail"\n')).toMatchObject({ code: "name", path: "secrets" });
+    expect(only("schema = 1\n[secrets]\nmail-key = true\n")).toMatchObject({ code: "type", path: "secrets" });
     expect(only('schema = 1\nsecrets = ["mail-key"]\n')).toMatchObject({ code: "type", path: "secrets" });
     const many = (count: number) => `schema = 1\n[secrets]\n${Array.from({ length: count }, (_, i) => `key-${i} = "for number ${i}"\n`).join("")}`;
     expect("manifest" in parseAppManifest(many(MAX_SECRETS))).toBe(true);
@@ -461,10 +481,12 @@ describe("schema/app.v1.json agrees with the parser", () => {
   test("the same secrets: how many, and what a reason is", () => {
     const secrets = p["secrets"] as unknown as { maxProperties: number; propertyNames: unknown; additionalProperties: { maxLength: number; pattern: string } };
     expect(secrets.maxProperties).toBe(MAX_SECRETS);
-    expect(secrets.propertyNames).toEqual({ $ref: "#/$defs/name" });
+    // The TOML parser refuses this one name before ours sees it.
+    expect(secrets.propertyNames).toEqual({ $ref: "#/$defs/name", not: { const: "constructor" } });
+    expect("errors" in parseAppManifest('schema = 1\n[secrets]\nconstructor = "send mail"\n')).toBe(true);
     const { maxLength, pattern } = secrets.additionalProperties;
     expect(maxLength).toBe(MAX_SECRET_REASON);
-    for (const reason of [...GOOD_REASONS, ...BAD_REASONS]) expect([reason, reason.length <= maxLength && new RegExp(pattern).test(reason)]).toEqual([reason, "manifest" in parseAppManifest(secretsToml(reason))]);
+    for (const reason of [...GOOD_REASONS, ...BAD_REASONS]) expect([reason, [...reason].length <= maxLength && new RegExp(pattern, "u").test(reason)]).toEqual([reason, "manifest" in parseAppManifest(secretsToml(reason))]);
     expect(root.allOf?.[0]?.then?.properties?.["secrets"] as unknown).toBe(false);
   });
 

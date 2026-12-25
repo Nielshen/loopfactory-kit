@@ -292,7 +292,10 @@ class Validator {
     return known;
   }
 
-  /** No message repeats a reason: somebody may have put the value there. */
+  /**
+   * No message repeats a name or a reason, only the place in the table: somebody
+   * may have put the value there.
+   */
   private secrets(value: unknown, effectiveKind: AppKindV1): Record<string, string> | undefined {
     if (value === undefined) return undefined;
     if (!this.table(value, "secrets")) return undefined;
@@ -302,11 +305,17 @@ class Validator {
     }
     const entries = Object.entries(value);
     if (entries.length > MAX_SECRETS) this.error("range", "secrets", `${entries.length} secrets; at most ${MAX_SECRETS} are allowed`);
+    // An object has these first, whatever the file's order, so no place is right.
+    if (entries.some(([name]) => /^[0-9]+$/.test(name))) {
+      this.error("name", "secrets", `an entry whose name has digits alone: ${SECRET_NAME}`);
+      return undefined;
+    }
     const secrets: Record<string, string> = {};
-    for (const [name, reason] of entries) {
-      this.name(name, `secrets.${name}`);
-      if (typeof reason !== "string") this.error("type", `secrets.${name}`, `expected a string that says what the secret is for, found ${describe(reason)}`);
-      else if (!isReason(reason)) this.error("secret-reason", `secrets.${name}`, SECRET_REASON);
+    for (const [at, [name, reason]] of entries.entries()) {
+      const entry = `entry ${at + 1} of the table`;
+      if (!NAME.test(name)) this.error("name", "secrets", `${entry}: ${SECRET_NAME}`);
+      else if (typeof reason !== "string") this.error("type", "secrets", `${entry}: expected a string that says what the secret is for, found ${describe(reason)}`);
+      else if (!isReason(reason)) this.error("secret-reason", "secrets", `${entry}: ${SECRET_REASON}`);
       else secrets[name] = reason;
     }
     return secrets;
@@ -549,7 +558,7 @@ class Validator {
 
   private name(value: string, path: string): void {
     if (!NAME.test(value)) {
-      this.error("name", path, `${JSON.stringify(value)} is not a name: lower-case letters, digits and -, starting with a letter, at most 32 characters`);
+      this.error("name", path, `${JSON.stringify(value)} is not a name: ${NAME_RULE}`);
     }
   }
 
@@ -643,11 +652,14 @@ function checkHostName(host: string): Problem | undefined {
   return undefined;
 }
 
+const NAME_RULE = "lower-case letters, digits and -, starting with a letter, at most 32 characters";
+const SECRET_NAME = `a secret's name has ${NAME_RULE}; the secret's value never stands in this file`;
 const SECRET_REASON = `say in two words or more, on one line of at most ${MAX_SECRET_REASON} characters, what the secret is for; never its value, which does not belong into this file`;
 
 /** Two words at least, which a key or a password seldom has. */
 function isReason(reason: string): boolean {
-  return reason.length <= MAX_SECRET_REASON && /^[^\s\p{Cc}]+(?: +[^\s\p{Cc}]+)+$/u.test(reason);
+  // Characters, as JSON Schema counts them, and not UTF-16 units.
+  return [...reason].length <= MAX_SECRET_REASON && /^[^\s\p{Cc}]+(?: +[^\s\p{Cc}]+)+$/u.test(reason);
 }
 
 function checkSubject(subject: string): Problem | undefined {

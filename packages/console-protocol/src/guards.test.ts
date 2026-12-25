@@ -137,6 +137,69 @@ describe("guardRequest", () => {
   });
 });
 
+describe("secrets.set", () => {
+  const VALUE = "example value, not a key";
+  const request = { project: "shop", env: "prod", name: "mail-key", version: 0, value: VALUE };
+  const set = (change: Record<string, unknown>) => guardRequest("secrets.set", { ...request, ...change });
+
+  test("takes a value of up to 32 KiB, a key file's lines included", () => {
+    for (const value of [VALUE, "x", "-----BEGIN EXAMPLE-----\r\n\tabc=\n-----END EXAMPLE-----\n", "Schlüssel \u{1F511}", "x".repeat(32 * 1024), "ü".repeat(16 * 1024)]) {
+      expect(set({ value }).ok).toBe(true);
+    }
+    expect(set({ version: 2 ** 32 - 1 }).ok).toBe(true);
+  });
+
+  test.each([
+    ["blank", " \n\t"],
+    ["empty", ""],
+    ["too long", "x".repeat(32 * 1024 + 1)],
+    ["too long in UTF-8 only", "ü".repeat(16 * 1024 + 1)],
+    ["with a zero byte", "key-\u0000-end"],
+    ["with an escape character", "key-\u001b[0m"],
+    ["with a C1 control character", "key-\u0085"],
+    ["with half a character", "key-\ud83d"],
+    ["a number", 424242],
+    ["an array", ["key-in-a-list"]],
+    ["null", null],
+  ])("refuses a value that is %s, by its rule alone", (_, value) => {
+    const found = problems(set({ value }));
+    expect(found.length).toBe(1);
+    expect(found[0]).toStartWith("value: expected ");
+    for (const part of ["key-", "xxx", "üü", "424242"]) expect(found[0]).not.toContain(part);
+  });
+
+  test("refuses names and versions of another form", () => {
+    for (const project of ["", "Shop", "shop.prod", "own/shop", "-shop", "x".repeat(33), 1]) expect(problems(set({ project }))[0]).toStartWith("project: ");
+    for (const name of ["", "MAIL_KEY", "../mail-key", "mail-key-", "1key", "x".repeat(33), null]) expect(problems(set({ name }))[0]).toStartWith("name: ");
+    for (const env of ["", "Prod", "acme/prod", "*", "x".repeat(64)]) expect(problems(set({ env }))[0]).toStartWith("env: ");
+    for (const version of [-1, 1.5, "0", 2 ** 32, null]) expect(problems(set({ version }))[0]).toStartWith("version: ");
+  });
+
+  test("no field may be missing", () => {
+    for (const field of Object.keys(request)) {
+      expect(problems(guardRequest("secrets.set", Object.fromEntries(Object.entries(request).filter(([key]) => key !== field))))).toEqual([`${field}: required`]);
+    }
+  });
+
+  test("a value in the wrong place is not repeated, whatever the place", () => {
+    const secret = "sk-example-4242";
+    const wrong = [{ ...request, [secret]: "x" }, { ...request, project: secret + "/", env: secret + "/", name: secret + "/", version: secret }, { [secret]: secret }, [secret], secret];
+    for (const body of wrong) {
+      const result = guardRequest("secrets.set", body);
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(secret);
+    }
+    expect(problems(set({ [secret]: "x", other: 1 }))).toEqual([": unknown field"]);
+    expect(problems(guardRequest("secrets.set", JSON.parse('{"project":"shop","env":"prod","name":"mail-key","version":0,"value":"x","__proto__":{}}')))).toEqual(["__proto__: a key that is never allowed"]);
+  });
+
+  test("answers the version it has now, from 1 on, and no rev", () => {
+    expect(guardReply("secrets.set", { value: { version: 1 } }).ok).toBe(true);
+    for (const version of [0, -1, "1", undefined]) expect(guardReply("secrets.set", { value: { version } }).ok).toBe(false);
+    expect(guardReply("secrets.set", { rev: "r1", value: { version: 1 } }).ok).toBe(false);
+  });
+});
+
 describe("guardReply", () => {
   const project = { id: "shop", kind: "app", name: "Shop", health: "ok", environments: [] };
 

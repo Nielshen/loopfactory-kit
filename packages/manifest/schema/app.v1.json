@@ -122,12 +122,13 @@
         "platform": {
           "type": "array",
           "uniqueItems": true,
-          "description": "Services the platform itself offers the app, from a closed list: identity (sign-in and sessions), delivery (projects, environments and versions), insight (metrics panels and alerts). Granted only if the tenant's allowance names them for the app; the standalone target renders nothing for them.",
+          "description": "Services the platform itself offers the app, from a closed list: identity (sign-in and sessions), delivery (projects, environments and versions), insight (metrics panels and alerts), secrets (sets a value of an app's own secret, for a console; an app reads its own through the table secrets). Granted only if the tenant's allowance names them for the app; the standalone target renders nothing for them.",
           "items": {
             "enum": [
               "identity",
               "delivery",
-              "insight"
+              "insight",
+              "secrets"
             ]
           }
         }

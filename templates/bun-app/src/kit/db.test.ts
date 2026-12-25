@@ -144,13 +144,14 @@ describe("a database that is gone", () => {
     await first.close();
     const db = connect({ DATABASE_URL: `postgres://app@127.0.0.1:${port}/app` });
     await expect(db.ready(300)).rejects.toThrow(DatabaseUnavailable);
-    const waiting = db.ready(5_000);
+    // Long, for a busy machine: nothing here measures how fast it starts.
+    const waiting = db.ready(20_000);
     await Bun.sleep(300);
     const second = await startPostgres({ port });
     await waiting;
     await db.close();
     await second.close();
-  });
+  }, 30_000);
 
   test("a silent server is an error after the limit, commits nothing, and does not use up the pool", async () => {
     const postgres = await startPostgres();

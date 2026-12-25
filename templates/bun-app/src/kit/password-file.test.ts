@@ -100,6 +100,27 @@ describe("the file", () => {
   });
 });
 
+test("app.toml names the form that this reader reads", async () => {
+  const app = Bun.TOML.parse(await Bun.file(`${import.meta.dir}/../../app.toml`).text()) as { postgres?: { password_file?: unknown } };
+  // The platform goes by this number. A reader of another form takes another one, and this test with it.
+  expect(app.postgres?.password_file).toBe(2);
+  // Form 2: a file that is cut short for a moment does not count,
+  await Bun.write(file, "on");
+  const source = passwordFile(file);
+  const first = source.password();
+  await Bun.sleep(30);
+  await Bun.write(file, "one\ntwo\n");
+  expect(await first).toBe("one");
+  // line 2 is the next password, for once the server refused line 1,
+  expect(await source.refused()).toBe(true);
+  expect(await source.password()).toBe("two");
+  // and a new file is read without a restart.
+  await Bun.write(file, "two\nthree\n");
+  expect(await source.password()).toBe("two");
+  expect(await source.refused()).toBe(true);
+  expect(await source.password()).toBe("three");
+});
+
 describe("after a refusal the file", () => {
   /** Counts the reads, each of which takes `ms` longer. */
   const reads = (ms: number) => {

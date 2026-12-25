@@ -18,3 +18,8 @@ public = ["hello.example.com"]
 
 [capabilities]
 postgres = true   # DATABASE_URL and the CA's file, through the pooler
+
+# The form of DATABASE_PASSWORD_FILE that src/kit/password-file.ts reads; change
+# it only together with that file.
+[postgres]
+password_file = 2

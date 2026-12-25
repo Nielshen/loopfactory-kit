@@ -146,6 +146,16 @@ spa = false                              # index.html for unknown paths (default
   `postgres = true`; an app without a database leaves the table out. The platform
   can refuse an app with a database that does not say `2`, since it would lose
   the database once its password is renewed.
+
+  **An app copied from an older `bun-app`** gets the code first and then the
+  field: take [`src/kit/`](../../templates/bun-app/src/kit) over from the
+  template as a whole, where nothing is the app's own. At the least that is
+  `db.ts`, `db-errors.ts`, `password-file.ts`, `mounted-file.ts` and
+  `testing.ts`, the tests there are for them, and `endpoint.test.ts`; and from
+  `package.json` the package `postgres` and the script `check`, if they are
+  missing. Then add the two lines to `app.toml`; `bun run check` in the app
+  shows whether the two fit. Code of your own that reads the file another way
+  must not say `2`.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only
   as an exception the platform owner registers.
 

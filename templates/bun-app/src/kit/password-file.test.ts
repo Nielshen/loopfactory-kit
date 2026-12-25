@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rename, rm } from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Database, DatabaseUnavailable } from "./db.ts";
@@ -95,6 +96,65 @@ describe("the file", () => {
       expect(await source.refused()).toBe(false);
       expect(await source.password()).toBe("one");
     }
+  });
+});
+
+describe("after a refusal the file", () => {
+  /** Counts the reads, each of which takes `ms` longer. */
+  const reads = (ms: number) => {
+    const real = Bun.file.bind(Bun);
+    const read = async (path: string, from: number, to: number) => {
+      await Bun.sleep(ms);
+      return real(path).slice(from, to).bytes();
+    };
+    const slow = (path: string) => ({ slice: (from: number, to: number) => ({ bytes: () => read(path, from, to) }) });
+    return spyOn(Bun, "file").mockImplementation(slow as unknown as typeof Bun.file);
+  };
+
+  test("is read once for all refusals that come together", async () => {
+    await Bun.write(file, "one\ntwo");
+    const source = passwordFile(file);
+    await source.password();
+    const spy = reads(1);
+    try {
+      const answers = await Promise.all(Array.from({ length: 1_000 }, () => source.refused()));
+      expect(answers.every(Boolean)).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1);
+      // The next one looks again.
+      await source.refused();
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("is not waited for longer than 250 ms, nor than the query may take", async () => {
+    await Bun.write(file, "one\ntwo");
+    for (const [limit, atMost] of [
+      [undefined, 700],
+      [5_000, 700],
+      [20, 200],
+    ] as const) {
+      const source = passwordFile(file);
+      await source.password();
+      const spy = reads(1_500);
+      try {
+        const from = performance.now();
+        // What it held before is what there is to try.
+        expect(await source.refused(limit)).toBe(true);
+        expect(performance.now() - from).toBeLessThan(atMost);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await source.password()).toBe("two");
+    }
+  });
+
+  test("has nothing to try when no password was asked for", async () => {
+    await Bun.write(file, "one\ntwo");
+    const source = passwordFile(file);
+    expect(await source.refused()).toBe(false);
+    expect(await source.password()).toBe("one");
   });
 });
 
@@ -194,7 +254,8 @@ describe("signing in", () => {
     expect(asked).toBeGreaterThan(50);
     // The client waits longer after each refusal.
     expect(postgres.refused).toBeLessThan(12);
-    postgres.password = "two-secret";
+    // Either line works again: were it the one tried second, the client's pause, by now of seconds, would come twice.
+    postgres.password = ["one-secret", "two-secret"];
     await db.ready(5_000);
   }, 10_000);
 
@@ -436,6 +497,24 @@ describe("signing in", () => {
     const plain = connect({ DATABASE_URL: url });
     expect(await plain.sql`select 1 as a`).toEqual([{ a: 1 }]);
     await plain.close();
+  });
+
+  test("refused before the server asked for a password, as by pg_hba.conf: once, and not tried again", async () => {
+    await Bun.write(file, "one");
+    let signIns = 0;
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => {
+        signIns += 1;
+        socket.end(refusal);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const app = connect({ DATABASE_URL: `postgres://app@127.0.0.1:${(server.address() as AddressInfo).port}/app`, DATABASE_PASSWORD_FILE: file });
+    await expect(app.sql`select 1`).rejects.toThrow(DatabaseUnavailable);
+    expect(signIns).toBe(1);
+    await app.close();
+    server.close();
   });
 
   test("another error at the sign-in does not try `next`", async () => {

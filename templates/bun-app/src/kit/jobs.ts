@@ -64,6 +64,10 @@ export interface JobRunner {
  * - `stopped`: the app stopped in the middle; it runs again
  * - `lost`: the process of an earlier run died in it. Without `ms`.
  *
+ * `every` is the time from one run to the next, `sinceSuccess` that since the
+ * last success, or since the job is there if it had none; both in seconds,
+ * by the database's clock. So each line says by itself whether the job is late.
+ *
  * `level` is `error` for `failed`, `timeout` and `lost`. With `event` `jobs`
  * and without `job`: the table cannot be read or written, so nothing runs.
  */
@@ -108,18 +112,21 @@ export async function startJobs<Context extends { readonly sql: Sql }>(jobs: Job
     away = true;
   };
 
-  const run = async (name: string, id: string) => {
+  const run = async ({ name, every, sinceSuccess }: Claimed, id: string) => {
     // The claim names only what the plan holds.
     const job = jobs[name] as Job<Context>;
     const from = performance.now();
     const end = await attempt((signal) => job.run({ ...context, signal }), job.limitSeconds, graceMs, stopping.signal);
     const failed = end.outcome === "failed" || end.outcome === "timeout";
+    const ms = Math.round(performance.now() - from);
     log({
       level: failed ? "error" : "info",
       event: "job",
       job: name,
       outcome: end.outcome,
-      ms: Math.round(performance.now() - from),
+      ms,
+      every,
+      sinceSuccess: end.outcome === "succeeded" ? 0 : Math.round(sinceSuccess + ms / 1000),
       ...(failed ? describe(end.error) : {}),
     });
     if (end.goesOn !== undefined) {
@@ -156,8 +163,9 @@ export async function startJobs<Context extends { readonly sql: Sql }>(jobs: Job
         await pause(pollMs, stopping.signal);
         continue;
       }
-      if (claimed.lost) log({ level: "error", event: "job", job: claimed.name, outcome: "lost", error: LOST });
-      await run(claimed.name, id);
+      const { name, every, sinceSuccess } = claimed;
+      if (claimed.lost) log({ level: "error", event: "job", job: name, outcome: "lost", every, sinceSuccess: Math.round(sinceSuccess), error: LOST });
+      await run(claimed, id);
       id = crypto.randomUUID();
     }
   };
@@ -219,6 +227,9 @@ interface Claimed {
   readonly name: string;
   /** The run before it never ended. */
   readonly lost: boolean;
+  readonly every: number;
+  /** In seconds, as the run begins. */
+  readonly sinceSuccess: number;
 }
 
 /**
@@ -232,10 +243,10 @@ interface Claimed {
 async function claim(sql: Sql, plan: readonly Planned[], id: string): Promise<Claimed | undefined> {
   const [claimed] = await sql<Claimed>`
     with plan as (
-      select name, lease, to_timestamp(floor((extract(epoch from now()) - at) / every) * every + at) as due
+      select name, every, lease, to_timestamp(floor((extract(epoch from now()) - at) / every) * every + at) as due
       from jsonb_to_recordset(${plan}::jsonb) as p (name text, every int, at int, lease int)
     ), next as (
-      select j.name, plan.lease, j.lease_until as before,
+      select j.name, plan.every, plan.lease, j.lease_until as before,
         j.lease_until is not null and not j.again and j.run is distinct from ${id}::uuid as lost
       from kit_jobs j join plan on plan.name = j.name
       where (j.run = ${id}::uuid and j.lease_until is not null)
@@ -249,7 +260,7 @@ async function claim(sql: Sql, plan: readonly Planned[], id: string): Promise<Cl
       failed_at = case when next.lost then next.before else k.failed_at end,
       error = case when next.lost then ${LOST} else k.error end
     from next where k.name = next.name
-    returning k.name, next.lost`;
+    returning k.name, next.lost, next.every, extract(epoch from now() - coalesce(k.succeeded_at, k.created_at))::float8 as "sinceSuccess"`;
   return claimed;
 }
 

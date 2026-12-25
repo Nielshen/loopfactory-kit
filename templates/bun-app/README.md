@@ -139,11 +139,14 @@ image.
   - Each run that ended writes one line to the log, always with the same fields:
 
     ```json
-    {"level":"error","event":"job","job":"pull-prices","outcome":"failed","ms":1204,"error":"OutboundError: api.example.com cannot be reached"}
+    {"level":"error","event":"job","job":"pull-prices","outcome":"failed","ms":1204,"every":900,"sinceSuccess":2705,"error":"OutboundError: api.example.com cannot be reached"}
     ```
 
-    `outcome` is `succeeded`, `failed`, `timeout`, `stopped` or `lost`. A line
-    with `event` `jobs` says that the table cannot be read, so nothing runs.
+    `outcome` is `succeeded`, `failed`, `timeout`, `stopped` or `lost`. `every`
+    is the time from one run to the next, `sinceSuccess` that since the last
+    success (or since the job is there, if it had none), both in seconds: here
+    three runs without a success. A line with `event` `jobs` says that the table
+    cannot be read, so nothing runs.
     **No alert reads these lines yet:** nobody gets a message.
   - An app copied before the kit had jobs takes `src/kit/jobs.ts`,
     `src/kit/endpoint.ts`, `src/jobs.ts`, the lines with `jobs` and `runner` in

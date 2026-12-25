@@ -1,0 +1,7 @@
+# What the page asks the platform for; everything else is denied.
+# Checked by `lf-manifest check` of @loopfactory/manifest.
+schema = 1
+kind = "service"
+
+[network]
+public = ["site.example.com"]   # the first is the page's address: the build writes it into the pages and the sitemap

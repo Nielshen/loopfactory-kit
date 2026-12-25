@@ -1,0 +1,7 @@
+node_modules
+dist
+*.tsbuildinfo
+.DS_Store
+# Passwords stay out of git; an example without any may come in.
+.env*
+!.env.example

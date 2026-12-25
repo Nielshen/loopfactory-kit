@@ -284,6 +284,30 @@ jobs:
           test "$code" = 1
           case "$said" in *'DATABASE_URL is not set'*) ;; *) exit 1 ;; esac
 
+  # landing-page's image: it builds, and starts, answers and stops as the
+  # platform runs it. The image is not pushed.
+  image-landing-page:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f templates/landing-page/Containerfile -t landing-page:ci templates/landing-page
+      - name: The image starts, answers and stops
+        run: |
+          docker run -d --name page --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory 256m --cpus 0.5 -p 127.0.0.1:8080:8080 landing-page:ci
+          trap 'docker logs page' EXIT
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
+          curl -fsS --compressed http://127.0.0.1:8080/ | grep -q '<link rel="canonical"'
+          test "$(docker inspect -f '{{.Config.User}}' page)" = 1000:1000
+          docker stats --no-stream page
+          docker image inspect -f '{{.Size}} bytes' landing-page:ci
+          docker stop -t 20 page
+          test "$(docker inspect -f '{{.State.ExitCode}}' page)" = 0
+
   # The RustSec advisories of both templates' lockfiles, daily and on
   # demand: here a new advisory fails. Pull requests run the same check
   # without blocking on it (the job `component`).

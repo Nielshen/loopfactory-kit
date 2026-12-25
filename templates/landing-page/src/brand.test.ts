@@ -3,13 +3,13 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSite } from "../scripts/build.ts";
-import { copyApp, opened } from "../scripts/testing.ts";
+import { copyApp, HOST, opened } from "../scripts/testing.ts";
 import { type Brand, brand, textsOf } from "./brand.ts";
 import { createApp, loadPages } from "./server.ts";
 
 const APP = join(import.meta.dir, "..");
-/** Not the site's own, or not written by a person; and the README, which may say whose site this is. */
-const SKIPPED = /^(?:node_modules|dist|\.git|bun\.lock|README\.md)(?:\/|$)/;
+/** Not the site's own, or not written by a person; and the two that may hold the name: the README, and app.toml with the host. */
+const SKIPPED = /^(?:node_modules|dist|\.git|bun\.lock|README\.md|app\.toml)(?:\/|$)/;
 const closed: Brand = { ...opened, open: false };
 
 let root = "";
@@ -34,6 +34,7 @@ async function build(who: Brand, change?: Change): Promise<Map<string, string>> 
 const lastDist = () => join(root, String(count - 1), "dist");
 /** A page of the test's own in place of the first one, so that it does not matter what that says. */
 const firstPage = (body: string, head = ""): Change => ["site/index.html", () => `<!doctype html><html lang="en"><head><title>T</title><meta name="description" content="D">${head}</head><body>${body}</body></html>`];
+const publicAt = (...hosts: string[]): Change => ["app.toml", () => `[network]\npublic = ${JSON.stringify(hosts)}`];
 const sourceOf = (path: string) => Bun.file(join(APP, "site", path)).text();
 const pagesOf = (files: Map<string, string>) => [...files].filter(([path]) => path.endsWith(".html"));
 
@@ -68,14 +69,14 @@ describe("a closed site", () => {
   });
 
   test("has no host, and neither a page nor a file opens it alone", async () => {
-    await expect(build(closed, ["app.toml", (toml) => `${toml}[network]\npublic = ["www.example.org"]\n`])).rejects.toThrow("app.toml: [network] public names www.example.org, but open is false in src/brand.ts");
+    await expect(build(closed, ["app.toml", (toml) => `${toml}[network]\npublic = ["www.shop.example"]\n`])).rejects.toThrow("app.toml: [network] public names www.shop.example, but open is false in src/brand.ts");
     await expect(build(closed, ["static/robots.txt", () => "User-agent: *\nDisallow: /\n"])).rejects.toThrow("static/robots.txt: while open is false");
     const own = await build(closed, firstPage("", '<meta name="Robots" content="index, follow">'));
     expect(own.get("index.html")!.match(/<meta name="robots"[^>]*>/gi)).toEqual(['<meta name="robots" content="noindex, nofollow">']);
   });
 
   test("calls its pages drafts, also with everything filled in, and shows what is missing", async () => {
-    for (const [path] of pagesOf(await build(closed))) expect([path, await sourceOf(path)]).toEqual([path, expect.stringContaining(" data-draft>")]);
+    for (const [path] of pagesOf(await build(closed))) expect([path, await sourceOf(path)]).toEqual([path, expect.stringMatching(/\sdata-draft[\s>]/)]);
     const page = firstPage("<p data-draft>only a draft</p>");
     expect((await build(closed, page)).get("index.html")).toContain("<p>only a draft</p>");
     expect((await build(opened, page)).get("index.html")).not.toContain("only a draft");
@@ -87,7 +88,7 @@ describe("a closed site", () => {
 describe("an open site", () => {
   test("says nothing of noindex or a draft", async () => {
     const files = await build(opened);
-    expect(files.get("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://www.example.org/sitemap.xml\n");
+    expect(files.get("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://www.shop.example/sitemap.xml\n");
     const robots = /<meta name="robots"/gi;
     for (const [path, html] of pagesOf(files)) {
       expect([path, /data-(?:draft|field)|class="draft"/.test(html)]).toEqual([path, false]);
@@ -100,10 +101,13 @@ describe("an open site", () => {
 
   test("needs a host and every text", async () => {
     await expect(build(opened, ["app.toml", () => "schema = 1"])).rejects.toThrow("[network] public in app.toml names no host");
-    // The two lines of app.toml's comment, as they stand there.
-    const lines = (await Bun.file(join(APP, "app.toml")).text()).replace(/^# {3}/gm, "");
-    if (!brand.open) await expect(build(opened, ["app.toml", () => lines])).rejects.toThrow(/^app\.toml: \[\[your host, .* is not filled in$/);
-    await expect(build({ ...opened, contact: { ...opened.contact, email: "see below?" } })).rejects.toThrow("contact.email is no address: see below?");
+    // First as the comment in app.toml has it.
+    for (const host of ["[[your host, such as www.example.com]]", "https://www.shop.example", "*.shop.example", "www.shop.example/", "shop", ""]) {
+      for (const hosts of [[host], [HOST, host]]) await expect(build(opened, publicAt(...hosts))).rejects.toThrow(`app.toml: ${JSON.stringify(host)} is no host`);
+    }
+    for (const host of ["www.example.com", "example.org"]) await expect(build(opened, publicAt(host))).rejects.toThrow(`app.toml: ${host} is an example`);
+    for (const left of ["[[What it does", "What it does]]"]) await expect(build(opened, firstPage(left))).rejects.toThrow("site/index.html: a ");
+    for (const email of ["see below?", "mailto:post@shop.example"]) await expect(build({ ...opened, contact: { ...opened.contact, email } })).rejects.toThrow(`contact.email is no address: ${email}`);
     await expect(build(opened, ["static/legal.html", () => "<p>{{name}}</p>"])).rejects.toThrow("static/legal.html: {{name}} is filled in below site/ alone");
     await expect(build({ ...opened, name: "" })).rejects.toThrow("site/index.html: [[name]] is not filled in");
   });
@@ -132,6 +136,11 @@ describe("a text in a page", () => {
     const data = { "@type": "Organization", name: "{{name}}", address: { geo: { latitude: 1 } } };
     const html = (await withText(`<script type="application/ld+json">${JSON.stringify(data)}</script>`, { ...closed, name })).get("index.html")!;
     expect(JSON.parse(/<script[^>]*>([^]*?)<\/script>/.exec(html)![1]!)).toEqual({ ...data, name });
+  });
+
+  test("is escaped for HTML beside what only looks like a script", async () => {
+    const html = (await withText('<p title="a <script>">x</p><p title="{{name}}">x</p><script type="application/ld+json">{"a":1}</script>', { ...closed, name: 'A & "B"' })).get("index.html")!;
+    expect(html).toContain('<p title="A &amp; &quot;B&quot;">');
   });
 
   test.each([

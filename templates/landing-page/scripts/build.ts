@@ -16,6 +16,8 @@ const OTHER_HOSTS: readonly string[] = [];
 const TEXT = /\.(?:html|css|js|svg|txt|xml|json|webmanifest)$/;
 /** What a person still has to fill in: `[[name and address]]`. */
 const PLACEHOLDER = /\[\[[^\]]+\]\]/g;
+/** JSON-LD, the one script that may stand in a page. */
+const JSON_LD = /(<script\b[^>]*\btype=["']?application\/ld\+json[^>]*>[^]*?<\/script\b[^>]*>)/i;
 /** The place of a text from `src/brand.ts`: `{{imprint.town}}`. */
 const TOKEN = /\{\{\s*([^{}]*?)\s*\}\}/g;
 /** Links that only name an address. A browser contacts the host of any other, already for `preconnect`. */
@@ -27,12 +29,15 @@ const FOREIGN_IN_CSS = /(?:url\(\s*|@import\s*)["']?((?:https?:)?\/\/[^"')\s;]+)
 /** The hosts of `[network] public` in `app.toml`. */
 const hostsOf = (appToml: string) => (Bun.TOML.parse(appToml) as { network?: { public?: string[] } }).network?.public ?? [];
 
-/** `https://` and the first of them. */
+/** `https://` and the first of them, once each is a host of your own. */
 export function originOf(appToml: string): string {
-  const [host] = hostsOf(appToml);
-  if (host === undefined) throw new Error("[network] public in app.toml names no host");
-  if (host.search(PLACEHOLDER) !== -1) throw new Error(`app.toml: ${host} is not filled in`);
-  return `https://${host}`;
+  const hosts = hostsOf(appToml);
+  if (hosts.length === 0) throw new Error("[network] public in app.toml names no host");
+  for (const host of hosts) {
+    if (!/^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z][a-z\d-]*$/i.test(host)) throw new Error(`app.toml: ${JSON.stringify(host)} is no host, such as www.example.com`);
+    if (/(?:^|\.)example\.(?:com|net|org)$/i.test(host)) throw new Error(`app.toml: ${host} is an example; put your own host there`);
+  }
+  return `https://${hosts[0]}`;
 }
 
 export async function buildSite(root: string, outDir = join(root, "dist"), who: Brand = brand): Promise<{ files: string[]; placeholders: string[] }> {
@@ -46,7 +51,7 @@ export async function buildSite(root: string, outDir = join(root, "dist"), who: 
   // The host is what makes a site public, so it comes with the switch and not before.
   if (!who.open && hostsOf(appToml).length > 0) problems.push(`app.toml: [network] public names ${hostsOf(appToml).join(", ")}, but open is false in src/brand.ts`);
   const email = who.contact.email.trim();
-  if (email !== "" && !/^[^\s@?&]+@[^\s@?&]+$/.test(email)) problems.push(`src/brand.ts: contact.email is no address: ${email}`);
+  if (email !== "" && !/^[^\s@?&:#<>]+@[^\s@?&:#<>]+$/.test(email)) problems.push(`src/brand.ts: contact.email is no address: ${email}`);
   const listed: string[] = [];
   const placeholders: string[] = [];
   for (const path of await filesIn(join(root, "static"))) {
@@ -73,6 +78,9 @@ export async function buildSite(root: string, outDir = join(root, "dist"), who: 
     problems.push(...found.map((problem) => `site/${page}: ${problem}`));
     if (isListed) listed.push(addressOf(page, origin));
     for (const [placeholder] of html.matchAll(PLACEHOLDER)) placeholders.push(`site/${page}: ${placeholder}`);
+    // Half of one, such as `[[What it does`. JSON has such brackets of its own.
+    const rest = html.split(JSON_LD).filter((_, i) => i % 2 === 0).join("").replace(PLACEHOLDER, "");
+    if (who.open) for (const [bracket] of rest.matchAll(/\[\[|\]\]/g)) problems.push(`site/${page}: a ${bracket} is left`);
   }
   // An imprint without a name must not go public.
   if (who.open) problems.push(...placeholders.map((each) => `${each} is not filled in`));
@@ -136,9 +144,9 @@ function filled(page: string, source: string, who: Brand): string {
       return escape(text);
     });
   };
-  // Every second part is a script, so JSON-LD: there }} ends two objects, and a text stands in a JSON string.
+  // Every second part is JSON-LD: there }} ends two objects, and a text stands in a JSON string.
   const inJson = (text: string) => JSON.stringify(text).slice(1, -1).replaceAll("<", "\\u003c");
-  const parts = kept.split(/(<script\b[^>]*>[^]*?<\/script>)/i);
+  const parts = kept.split(JSON_LD);
   const html = parts.map((part, i) => (i % 2 === 1 ? fill(part, /\{\{/, inJson) : fill(part, /\{\{|\}\}/, Bun.escapeHTML))).join("");
   if (who.open) return html;
   return new HTMLRewriter()

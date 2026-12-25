@@ -15,7 +15,7 @@ bun run build      # site/ and static/ into dist/
 
 1. **Who you are,** in `src/brand.ts` alone: the name, the contact and the imprint.
    The build writes them into every page. For another name, change it there; a test
-   finds the old one in any other file but this README. Delete that test if your name
+   finds the old one in any other file but this README and `app.toml`. Delete that test if your name
    is an everyday word or part of one.
 2. **The texts** in `site/`. What stands in `[[ ]]` is a sample to replace. `site/imprint/index.html` is the page `/imprint/`.
 3. **The privacy page:** fill in what stands in `[[ ]]`. It says that there are no
@@ -27,7 +27,8 @@ bun run build      # site/ and static/ into dist/
 
 **Making it public** is one switch, `open` in `src/brand.ts`. While it is `false`, the
 build refuses a host in `app.toml`, every page and answer says `noindex`, and what has
-`data-draft` stands on the pages: they call themselves drafts. Before you set it to
+`data-draft` stands on the pages: they call themselves drafts. A page you add needs
+such a line too. Before you set it to
 `true`, have somebody read the imprint and the privacy page who knows the law of your
 country; they are a start, not legal advice. The build then refuses what is left in
 `[[ ]]` and wants `[network] public` in `app.toml`. The first host there is the site's

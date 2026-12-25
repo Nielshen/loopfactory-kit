@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Brand } from "../src/brand.ts";
 
 const APP = join(import.meta.dir, "..");
-export const HOST = "www.example.org";
+export const HOST = "www.shop.example";
 
 /** Everything is filled in and the site is public, whatever src/brand.ts says today. */
 export const opened: Brand = {

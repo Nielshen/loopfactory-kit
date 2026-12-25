@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brand } from "./brand.ts";
 import { createApp, loadPages, parsePort } from "./server.ts";
 
 const APP = join(import.meta.dir, "..");
@@ -69,6 +70,8 @@ test("the server starts, answers and ends with 0 on SIGTERM", async () => {
     // The connection stays open afterwards, as a proxy keeps it.
     const page = await fetch(`http://127.0.0.1:${port}/`);
     expect(await page.text()).toMatch(/<h1[ >]/);
+    // What `open` says today reaches the server that runs.
+    expect(page.headers.get("x-robots-tag")).toBe(brand.open ? null : "noindex, nofollow");
     expect((await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "x".repeat(2048) })).status).toBe(413);
     child.kill("SIGTERM");
     expect(await child.exited).toBe(0);

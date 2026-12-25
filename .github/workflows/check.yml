@@ -301,7 +301,9 @@ jobs:
             --memory 256m --cpus 0.5 -p 127.0.0.1:8080:8080 landing-page:ci
           trap 'docker logs page' EXIT
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
-          curl -fsS --compressed http://127.0.0.1:8080/ | grep -q '<link rel="canonical"'
+          curl -fsS --compressed http://127.0.0.1:8080/ | grep -q '<h1>'
+          # The template is closed until its owner opens it.
+          curl -fsSI http://127.0.0.1:8080/ | grep -qi '^x-robots-tag: noindex'
           test "$(docker inspect -f '{{.Config.User}}' page)" = 1000:1000
           docker stats --no-stream page
           docker image inspect -f '{{.Size}} bytes' landing-page:ci

@@ -1,7 +1,10 @@
-# What the page asks the platform for; everything else is denied.
+# What the site asks the platform for: nothing, so nobody outside can reach it.
 # Checked by `lf-manifest check` of @loopfactory/manifest.
+#
+# Its host comes together with `open: true` in src/brand.ts. The build refuses
+# one without the other:
+#
+#   [network]
+#   public = ["www.example.com"]   # the first is the site's address: the build writes it into the pages and the sitemap
 schema = 1
 kind = "service"
-
-[network]
-public = ["site.example.com"]   # the first is the page's address: the build writes it into the pages and the sitemap

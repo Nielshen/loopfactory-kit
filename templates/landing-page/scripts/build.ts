@@ -1,11 +1,13 @@
 /**
  * Builds `site/` and `static/` into `dist/`: the pages with their styles and
  * scripts bundled, what search engines and previews read, and a compressed
- * copy of every text file for `src/kit/web.ts` to send.
+ * copy of every text file for `src/kit/web.ts` to send. `{{name}}` and the like
+ * in a page are the places for what `src/brand.ts` says.
  */
 import { readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { type Brand, brand, textsOf } from "../src/brand.ts";
 import { loadPages } from "../src/server.ts";
 
 /** Other hosts the pages may load from, such as `https://cdn.example.com`. Each needs its line in `csp` too (src/server.ts). */
@@ -14,26 +16,34 @@ const OTHER_HOSTS: readonly string[] = [];
 const TEXT = /\.(?:html|css|js|svg|txt|xml|json|webmanifest)$/;
 /** What a person still has to fill in: `[[name and address]]`. */
 const PLACEHOLDER = /\[\[[^\]]+\]\]/g;
+/** The place of a text from `src/brand.ts`: `{{imprint.town}}`. */
+const TOKEN = /\{\{\s*([^{}]*?)\s*\}\}/g;
 /** Links that only name an address. A browser contacts the host of any other, already for `preconnect`. */
 const ONLY_NAMES = ["canonical", "alternate", "author", "license", "me", "next", "prev", "help", "search", "bookmark", "privacy-policy", "terms-of-service"];
 /** The addresses in a `srcset`: each up to a space or the comma that ends it. */
 const SRCSET = /([^\s,](?:\S*[^\s,])?)(?:\s+[\d.]+[wxh])*\s*(?:,|$)/g;
 const FOREIGN_IN_CSS = /(?:url\(\s*|@import\s*)["']?((?:https?:)?\/\/[^"')\s;]+)/gi;
 
-/** `https://` and the first host of `[network] public` in `app.toml`. */
+/** The hosts of `[network] public` in `app.toml`. */
+const hostsOf = (appToml: string) => (Bun.TOML.parse(appToml) as { network?: { public?: string[] } }).network?.public ?? [];
+
+/** `https://` and the first of them. */
 export function originOf(appToml: string): string {
-  const { network } = Bun.TOML.parse(appToml) as { network?: { public?: string[] } };
-  const host = network?.public?.[0];
+  const [host] = hostsOf(appToml);
   if (host === undefined) throw new Error("[network] public in app.toml names no host");
   return `https://${host}`;
 }
 
-export async function buildSite(root: string, outDir = join(root, "dist")): Promise<{ files: string[]; placeholders: string[] }> {
-  const origin = originOf(await Bun.file(join(root, "app.toml")).text());
+export async function buildSite(root: string, outDir = join(root, "dist"), who: Brand = brand): Promise<{ files: string[]; placeholders: string[] }> {
+  const appToml = await Bun.file(join(root, "app.toml")).text();
+  // A closed site has no address that anybody could be sent to.
+  const origin = who.open ? originOf(appToml) : "http://localhost:8080";
   const pages = (await filesIn(join(root, "site"))).filter((path) => path.endsWith(".html"));
   const files = await bundle(join(root, "site"), pages);
 
   const problems: string[] = [];
+  // The host is what makes a site public, so it comes with the switch and not before.
+  if (!who.open && hostsOf(appToml).length > 0) problems.push(`app.toml: [network] public names ${hostsOf(appToml).join(", ")}, but open is false in src/brand.ts`);
   const listed: string[] = [];
   const placeholders: string[] = [];
   for (const path of await filesIn(join(root, "static"))) {
@@ -47,19 +57,21 @@ export async function buildSite(root: string, outDir = join(root, "dist")): Prom
     if (!path.endsWith(".css")) continue;
     for (const [, url] of (await file.text()).replace(/\/\*[^]*?\*\//g, "").matchAll(FOREIGN_IN_CSS)) if (isForeign(URL.parse(url!, origin), origin)) problems.push(`${path}: ${foreign(url!)}`);
   }
+  if (!who.open && files.has("robots.txt")) problems.push("static/robots.txt: while open is false in src/brand.ts, the build writes it");
   // Written below, unless static/ has them; a page may link them.
   const hasSitemap = files.has("sitemap.xml");
-  if (!files.has("robots.txt")) files.set("robots.txt", new Blob([`User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`]));
+  // Crawlers may read a closed site too: only so do they learn of its `noindex`.
+  if (!files.has("robots.txt")) files.set("robots.txt", new Blob([`User-agent: *\nAllow: /\n${who.open ? `\nSitemap: ${origin}/sitemap.xml\n` : ""}`]));
   if (!hasSitemap) files.set("sitemap.xml", new Blob());
   for (const page of pages) {
-    const { html, problems: found, isListed } = finish(page, await files.get(page)!.text(), origin, files);
+    const { html, problems: found, isListed } = finish(page, filled(page, await files.get(page)!.text(), who), origin, files);
     files.set(page, new Blob([html]));
     problems.push(...found.map((problem) => `site/${page}: ${problem}`));
     if (isListed) listed.push(addressOf(page, origin));
     for (const [placeholder] of html.matchAll(PLACEHOLDER)) placeholders.push(`site/${page}: ${placeholder}`);
   }
-  // An imprint without a name must not go public; the template's own host never does.
-  if (!origin.endsWith(".example.com")) problems.push(...placeholders.map((each) => `${each} is not filled in`));
+  // An imprint without a name must not go public.
+  if (who.open) problems.push(...placeholders.map((each) => `${each} is not filled in`));
   if (problems.length > 0) throw new Error(problems.join("\n"));
 
   const urls = listed.map((url) => `  <url><loc>${escaped(url)}</loc></url>\n`).join("");
@@ -78,8 +90,48 @@ export async function buildSite(root: string, outDir = join(root, "dist")): Prom
     if (br.length < bytes.length) await Bun.write(join(outDir, `${path}.br`), br);
     if (gz.length < bytes.length) await Bun.write(join(outDir, `${path}.gz`), gz);
   }
-  await loadPages(outDir);
+  await loadPages(outDir, who);
   return { files: [...files.keys()].sort(), placeholders };
+}
+
+/**
+ * Puts what `src/brand.ts` says into the page, and `[[imprint.town]]` for what is
+ * still empty there. An element with `data-field="imprint.vatId"` goes when that is
+ * `null`, one with `data-draft` once the site is open. While it is closed, the page
+ * says `noindex`, whatever it says itself.
+ */
+function filled(page: string, source: string, who: Brand): string {
+  const texts = textsOf(who);
+  const textOf = (field: string): string | null => {
+    const text = texts.get(field);
+    if (text === undefined) throw new Error(`site/${page}: src/brand.ts has no ${field}`);
+    return text === "" ? `[[${field}]]` : text;
+  };
+  const kept = new HTMLRewriter()
+    .on("[data-field]", {
+      element(element) {
+        if (textOf(element.getAttribute("data-field")!) === null) element.remove();
+        else element.removeAttribute("data-field");
+      },
+    })
+    .on("[data-draft]", {
+      element(element) {
+        if (who.open) element.remove();
+        else element.removeAttribute("data-draft");
+      },
+    })
+    .transform(source);
+  if (/\{\{|\}\}/.test(kept.replace(TOKEN, ""))) throw new Error(`site/${page}: a {{ or }} is left; a text from src/brand.ts stands as {{name}}`);
+  const html = kept.replace(TOKEN, (_, field: string) => {
+    const text = textOf(field);
+    if (text === null) throw new Error(`site/${page}: ${field} is null in src/brand.ts, so its element needs data-field="${field}"`);
+    return Bun.escapeHTML(text);
+  });
+  if (who.open) return html;
+  return new HTMLRewriter()
+    .on('meta[name="robots" i]', { element: (element) => void element.remove() })
+    .on("head", { element: (element) => void element.append('<meta name="robots" content="noindex, nofollow">', { html: true }) })
+    .transform(html);
 }
 
 /** Bundles the pages; what they load gets a content hash in its name. */
@@ -206,7 +258,7 @@ if (import.meta.main) {
   try {
     const { files, placeholders } = await buildSite(join(import.meta.dir, ".."));
     console.log(`built ${files.length} files: ${files.join(", ")}`);
-    if (placeholders.length > 0) console.log(`to fill in before the page gets its own host:\n${placeholders.join("\n")}`);
+    if (placeholders.length > 0) console.log(`to fill in before the site is opened (src/brand.ts, site/):\n${placeholders.join("\n")}`);
   } catch (error) {
     console.error(`landing-page build: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

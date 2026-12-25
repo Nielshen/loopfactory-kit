@@ -18,7 +18,9 @@ test("the checksum is the SHA-256 of the text with \\n at the line ends", async 
 });
 
 test.each([
-  [["0001_a.sql", "0002_b.sql", "README.md"], []],
+  [["0001_a.sql", "0002_b.sql", ".DS_Store"], []],
+  [["0001_a.sql", "README.md"], ["README.md: never runs, because its name does not end in .sql"]],
+  [[`0001_${"a".repeat(100)}.sql`, `0002_${"b".repeat(101)}.sql`], [`0002_${"b".repeat(101)}.sql: the name is too long`]],
   [["0002_a.sql", "0003_b.sql"], ["0002_a.sql: expected number 0001"]],
   [["0001_a.sql", "0003_b.sql", "0004_c.sql"], ["0003_b.sql: expected number 0002"]],
   [["0001_a.sql", "0001_b.sql", "0002_c.sql"], ["0001_b.sql: expected number 0002"]],

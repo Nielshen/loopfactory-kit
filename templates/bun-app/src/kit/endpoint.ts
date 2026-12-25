@@ -3,7 +3,7 @@
  * The server checks both directions with it and `client.ts` takes its types
  * from it, so there is nothing to keep in step.
  */
-import { DatabaseUnavailable, sqlState } from "./db.ts";
+import { DatabaseUnavailable, sqlState } from "./db-errors.ts";
 import { OutboundError } from "./http.ts";
 import { type AnySchema, type Issue, s, type Shape, type ShapeType, type Source } from "./schema.ts";
 

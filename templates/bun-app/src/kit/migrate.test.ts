@@ -14,16 +14,18 @@ const write = (name: string, text: string) => Bun.write(join(dir, name), text);
 const run = (app = "web", on = db) => migrate(on, { dir, app });
 const count = async (table: string) => (await postgres.pglite.query<{ n: number }>(`select count(*)::int as n from ${table}`)).rows[0]?.n;
 
+// Long, for a busy machine: each test starts a database, and none measures how fast.
+const START_MS = 30_000;
 beforeEach(async () => {
   postgres = await startPostgres();
   db = connect({ DATABASE_URL: postgres.url });
   dir = await mkdtemp(join(tmpdir(), "bun-app-migrations-"));
-});
+}, START_MS);
 afterEach(async () => {
   await db.close();
   await postgres.close();
   await rm(dir, { recursive: true });
-});
+}, START_MS);
 
 test("each file runs once, in order, also with several statements and a function", async () => {
   await write(
@@ -61,7 +63,7 @@ test("two starts at once run a file once", async () => {
   await other.close();
   expect(ran.flat()).toEqual(["0001_a.sql"]);
   expect(await count("a")).toBe(1);
-});
+}, START_MS);
 
 test("a failure names its file and leaves nothing behind, not even the files before it", async () => {
   await write("0001_a.sql", "create table a (id int);");

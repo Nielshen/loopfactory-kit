@@ -4,6 +4,8 @@ import type {
   AppManifestV1,
   CallV1,
   CapabilitiesV1,
+  LoginUsersV1,
+  LoginV1,
   ManifestError,
   ManifestErrorCode,
   ManifestWarning,
@@ -32,7 +34,7 @@ export const MAX_REPLICAS = 10;
 
 /** The fields each table allows; anything else is refused. */
 export const KNOWN_FIELDS = {
-  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling"],
+  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling", "login"],
   network: ["outbound", "public"],
   capabilities: ["postgres", "blobstore", "keyvalue", "messaging", "platform"],
   keyvalue: ["buckets", "no_backup"],
@@ -41,12 +43,16 @@ export const KNOWN_FIELDS = {
   service: ["name", "runtime"],
   static: ["dir", "spa"],
   scaling: ["scale_to_zero", "idle_seconds", "min_replicas", "max_replicas"],
+  login: ["users", "native"],
 } as const;
 
 export const SERVICE_RUNTIMES: readonly ServiceRuntimeV1[] = ["wasm", "native", "bun"];
 
 /** The platform's own services an app may ask for; a closed list. */
 export const PLATFORM_CAPABILITIES: readonly PlatformCapabilityV1[] = ["identity", "delivery", "insight"];
+
+/** Whose users sign in; a closed list. */
+export const LOGIN_USERS: readonly LoginUsersV1[] = ["team"];
 
 /** App, service, bucket and stream names: a short DNS label. */
 const NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -57,6 +63,10 @@ const SUBJECT_TOKEN = /^[A-Za-z0-9_-]+$/;
 const MAX_HOST = 253;
 const MAX_SUBJECT = 255;
 const MAX_STATIC_DIR = 255;
+/** A scheme that is a reversed domain name, one slash, a path (RFC 8252, 7.1). */
+const APP_SCHEME = /^[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+:\/(?!\/)/;
+const ADDRESS_PATH = /^(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/;
+const MAX_ADDRESS = 512;
 const STATIC_DIR_SEGMENT = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
 /** The names of an app's stores, and what else their table says. */
@@ -134,6 +144,8 @@ class Validator {
     if (staticConfig) manifest.static = staticConfig;
     const scaling = this.scaling(doc["scaling"], effectiveKind);
     if (scaling) manifest.scaling = scaling;
+    const login = this.login(doc["login"], effectiveKind, manifest);
+    if (login) manifest.login = login;
 
     if (effectiveKind === "static") {
       this.checkStaticCompatibility(manifest);
@@ -242,6 +254,37 @@ class Validator {
     }
 
     return scaling;
+  }
+
+  /** After `network` and `capabilities`, which it needs. */
+  private login(value: unknown, effectiveKind: AppKindV1, manifest: AppManifestV1): LoginV1 | undefined {
+    if (value === undefined) return undefined;
+    if (!this.table(value, "login")) return undefined;
+    this.unknownFields(value, KNOWN_FIELDS.login, "login");
+    if (effectiveKind === "static") {
+      this.error("incompatible", "login", '[login] is not available for kind = "static" apps; without a server the tokens would lie in the browser\'s script');
+      return undefined;
+    }
+    if (manifest.capabilities?.postgres !== true) {
+      this.error("incompatible", "login", "[login] needs postgres = true in [capabilities]; the sessions live in the app's database");
+    }
+    const users = this.loginUsers(value);
+    const native = this.strings(value["native"], "login.native", (entry, path) => {
+      const problem = checkNativeAddress(entry, manifest.network?.public ?? []);
+      if (problem) this.error(problem.code, path, problem.message);
+    });
+    return users && { users, ...(native === undefined ? {} : { native }) };
+  }
+
+  private loginUsers(login: Record<string, unknown>): LoginUsersV1 | undefined {
+    const users = this.requiredString(login, "users", "login");
+    if (users === undefined) return undefined;
+    const known = LOGIN_USERS.find((name) => name === users);
+    if (known === undefined) {
+      const why = users === "own" ? "users of the app's own are not supported yet" : `unknown users ${JSON.stringify(users)}`;
+      this.error("login-users", "login.users", `${why}; expected ${LOGIN_USERS.join(" or ")}`);
+    }
+    return known;
   }
 
   private checkStaticCompatibility(manifest: AppManifestV1): void {
@@ -533,6 +576,28 @@ function checkPublic(entry: string): Problem | undefined {
   if (entry.includes("*")) return { code: "domain", message: "a public domain is an exact name; wildcards are not allowed" };
   const problem = checkHostName(entry);
   return problem && { code: "domain", message: problem.message };
+}
+
+/**
+ * The issuer compares a return address letter by letter and sends the user's
+ * code there, so it is written in one form only: no query, no port, no `..`.
+ */
+function checkNativeAddress(entry: string, domains: readonly string[]): Problem | undefined {
+  const problem = (message: string): Problem => ({ code: "login-address", message });
+  if (entry.length > MAX_ADDRESS) return problem(`the address is longer than ${MAX_ADDRESS} characters`);
+  if (/^http:/i.test(entry)) return problem("http is refused: whoever is on the way could read the user's code; use https");
+  if (entry.startsWith("https://")) {
+    const [host = "", ...path] = entry.slice("https://".length).split("/");
+    if (!domains.includes(host)) return problem(`${JSON.stringify(host)} is not one of the domains in network.public`);
+    if (path[0] === "auth") return problem("the paths below /auth/ are for the sign-in on the web");
+    if (!ADDRESS_PATH.test(entry.slice("https://".length + host.length))) return problem(`${JSON.stringify(entry)} must end in a plain path, without a query`);
+    return undefined;
+  }
+  const scheme = APP_SCHEME.exec(entry)?.[0];
+  if (scheme === undefined || !ADDRESS_PATH.test(entry.slice(scheme.length - 1))) {
+    return problem(`${JSON.stringify(entry)} is neither an https address on a domain in network.public nor a scheme of the app's own such as com.example.shop:/callback`);
+  }
+  return undefined;
 }
 
 function checkHostName(host: string): Problem | undefined {

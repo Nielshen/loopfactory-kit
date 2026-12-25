@@ -88,7 +88,8 @@ things differ:
 | `postgres` | `<app>-postgres` | `url`; `ca.crt` with `--postgres-ca` | `DATABASE_URL`; `PGSSLROOTCERT`, `NODE_EXTRA_CA_CERTS` |
 | `keyvalue`, `messaging`, `[[call]]` | `<app>-nats` | `url`, `ca.crt`, `creds` | `NATS_URL`, `NATS_CA`, `NATS_CREDS`, `NATS_INBOX_PREFIX` |
 | `blobstore` | `<app>-s3` | `region`, `bucket`, `access-key-id`, `secret-access-key`, `endpoint` (not for AWS) | `FILES_S3_*` |
-| no field; `--oidc` | `<app>-oidc` | `issuer`, `client-id`, `client-secret` (not for a public client) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` |
+| `[login]` | `<app>-oidc` | `issuer`, `client-id`, `client-key`; `project` and `organisation` with Zitadel | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_KEY_FILE`, `OIDC_PROJECT`, `OIDC_ORGANISATION`, and `AUTH_HOSTS` from `public` |
+| no `[login]`; `--oidc` | `<app>-oidc` | `issuer`, `client-id`, `client-secret` (not for a public client) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` |
 
 Good to know:
 
@@ -100,6 +101,9 @@ Good to know:
 - Create the NATS buckets, streams and user yourself: `NOTES.md` names them,
   with the user's rights. The app must take its inbox from
   `NATS_INBOX_PREFIX`.
+- For `[login]`, register the client at your issuer: `NOTES.md` lists the
+  addresses. With an issuer other than Zitadel, `--env OIDC_ANY_USER=true` says
+  that every user it has may sign in.
 - Other variables your code reads go in with `--env NAME=value`, in clear
   text, so never a secret. `@loopfactory/files` needs
   `FILES_TENANT_QUOTA_BYTES`; the console template takes `ORIGIN`.

@@ -46,7 +46,28 @@ export interface AppManifestV1 {
   static?: StaticV1;
   /** Replica and scale-to-zero settings; only allowed when `kind = "service"`. */
   scaling?: ScalingV1;
+  /** The app's users sign in; needs `capabilities.postgres`, where the sessions live. */
+  login?: LoginV1;
 }
+
+/**
+ * The app gets a client of its own at the platform's OpenID Connect issuer.
+ * Its return address on the web is `https://<host>/auth/callback` for each host
+ * it is served on, and none that the app writes. Roles do not stand here: whose
+ * users may come in, and as what, is for the platform's reviewers to say.
+ */
+export interface LoginV1 {
+  /** `team`: the customer's own people. `own`, users of the app's own, is refused for now. */
+  users: LoginUsersV1;
+  /**
+   * Return addresses of the app on a phone: an `https` address on one of the
+   * `public` domains, or weaker, since another app can claim the same, a scheme
+   * of the app's own such as `com.example.shop:/callback`.
+   */
+  native?: string[];
+}
+
+export type LoginUsersV1 = "team";
 
 export interface NetworkV1 {
   /**
@@ -138,6 +159,8 @@ export type ManifestErrorCode =
   | "kind"
   | "path"
   | "range"
+  | "login-users"
+  | "login-address"
   | "incompatible";
 
 export interface ManifestError {
@@ -230,10 +253,14 @@ export interface StandaloneContext {
    */
   s3Secret?: SecretRef;
   /**
-   * An existing Secret with the keys `issuer`, `client-id` and, for a
-   * confidential client, `client-secret`; wired as `OIDC_ISSUER`,
-   * `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. `app.toml` has no field for
-   * it, so it is wired whenever it is given.
+   * An existing Secret for the app's client at an OpenID Connect issuer, with
+   * the keys `issuer` and `client-id`, wired as `OIDC_ISSUER` and
+   * `OIDC_CLIENT_ID`. With `[login]`, what `@loopfactory/auth` reads comes
+   * along: the client's key as a file from the key `client-key`,
+   * `OIDC_PROJECT` and `OIDC_ORGANISATION` where the Secret has `project` and
+   * `organisation`, and the `public` domains as `AUTH_HOSTS`. Without `[login]`
+   * it is for sign-in code of your own and is wired whenever it is given; a
+   * confidential client then has `client-secret`, as `OIDC_CLIENT_SECRET`.
    */
   oidcSecret?: SecretRef;
   /** Further variables, in clear text in the result: never a secret. */
@@ -313,6 +340,8 @@ export type StandaloneWarningCode =
   | "outbound-not-enforced"
   | "egress-closed"
   | "variable-missing"
+  | "login-unwired"
+  | "login-client"
   | "postgres-unwired"
   | "nats-unwired"
   | "nats-resources-not-created"

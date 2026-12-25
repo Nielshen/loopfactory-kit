@@ -46,6 +46,7 @@ protects nothing.
 - `network.outbound[1]`: a plain NetworkPolicy cannot name hosts: for smtp.example.net:587, port 587 is open to every public address; a CNI that filters by name can narrow it.
 - `capabilities.blobstore`: the S3 store is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own.
 - `oidcSecret`: the OIDC issuer is reached on port 443 of a public address; on another port, or at a private address, it stays closed without an allowEgress rule (--allow-egress) of its own.
+- `login`: register a client at your OIDC issuer that proves itself with a key (private_key_jwt): return address https://shop.example.com/auth/callback, https://www.example.com/auth/callback; address after signing out https://shop.example.com/, https://www.example.com/. For the phone, register a public client with the return addresses https://shop.example.com/app/callback, com.example.shop:/callback. With Zitadel as the issuer, give the Secret project and organisation; with any other, OIDC_ANY_USER=true (--env) lets in every user it has.
 - `capabilities.keyvalue`: create the app's key-value buckets on your NATS server before the first start: sessions.
 - `capabilities.messaging`: create the app's JetStream streams, each <stream> on the subjects <stream>.> with direct gets allowed (allow_direct), and their consumers on your NATS server before the first start: orders.
 - `call[0]`: calls get an answer only if billing runs too and answers billing.invoice.create in the same NATS account.
@@ -100,7 +101,9 @@ metadata:
 stringData:
   issuer: "" # https://login.example.com
   client-id: "" # the app's client at the issuer
-  client-secret: "" # of a confidential client; leave the line out if there is none
+  project: "" # Zitadel's id of the app's project; leave the line out if there is none
+  organisation: "" # Zitadel's id of the organisation whose users come in; leave the line out if there is none
+  client-key: "" # the client's key: {"keyId": "...", "key": "<RSA private key, PEM>"}, the file Zitadel hands out
 ---
 apiVersion: v1
 kind: Secret

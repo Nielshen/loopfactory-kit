@@ -1,7 +1,7 @@
 import { STATIC_ROOT } from "./caddyfile.ts";
 import { DEFAULT_APP_PORT } from "./standalone.ts";
 import type { NeededSecret } from "./standalone-bundle.ts";
-import { NATS_DIR, STANDALONE_SECRET_KEYS, natsPort, postgresPort } from "./standalone-wiring.ts";
+import { NATS_DIR, OIDC_DIR, STANDALONE_SECRET_KEYS, natsPort, postgresPort } from "./standalone-wiring.ts";
 import type { AppManifestV1, StandaloneContext, StandaloneStaticSite, StandaloneWarning } from "./types.ts";
 import { scalar } from "./yaml.ts";
 
@@ -125,6 +125,9 @@ const HINTS: Readonly<Record<string, string>> = {
   OIDC_ISSUER: "https://login.example.com",
   OIDC_CLIENT_ID: "the app's client at the issuer",
   OIDC_CLIENT_SECRET: "of a confidential client",
+  [`${OIDC_DIR}/${STANDALONE_SECRET_KEYS.oidc.clientKey}`]: 'the client\'s key: {"keyId": "...", "key": "<RSA private key, PEM>"}, the file Zitadel hands out',
+  OIDC_PROJECT: "Zitadel's id of the app's project",
+  OIDC_ORGANISATION: "Zitadel's id of the organisation whose users come in",
 };
 
 interface NatsGrants {

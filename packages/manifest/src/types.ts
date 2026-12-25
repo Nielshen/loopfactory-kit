@@ -48,6 +48,13 @@ export interface AppManifestV1 {
   scaling?: ScalingV1;
   /** The app's users sign in; needs `capabilities.postgres`, where the sessions live. */
   login?: LoginV1;
+  /**
+   * Secrets of the app's own, such as a mail provider's key: each name with
+   * what it is for, never the value. The app finds each value in a file of that
+   * name. Not for what the platform gives by itself, such as the database's
+   * password.
+   */
+  secrets?: Record<string, string>;
 }
 
 /**
@@ -162,6 +169,7 @@ export type ManifestErrorCode =
   | "range"
   | "login-users"
   | "login-address"
+  | "secret-reason"
   | "incompatible";
 
 export interface ManifestError {
@@ -264,6 +272,11 @@ export interface StandaloneContext {
    * confidential client then has `client-secret`, as `OIDC_CLIENT_SECRET`.
    */
   oidcSecret?: SecretRef;
+  /**
+   * An existing Secret with a key for each name in `[secrets]`, mounted as files
+   * in the directory `APP_SECRETS_DIR` names. Only used with `[secrets]`.
+   */
+  appSecret?: SecretRef;
   /** Further variables, in clear text in the result: never a secret. */
   env?: Readonly<Record<string, string>>;
   /** Outside addresses the app may reach, such as a managed database's. */
@@ -343,6 +356,7 @@ export type StandaloneWarningCode =
   | "variable-missing"
   | "login-unwired"
   | "login-client"
+  | "secrets-unwired"
   | "postgres-unwired"
   | "nats-unwired"
   | "nats-resources-not-created"

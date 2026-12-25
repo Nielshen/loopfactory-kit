@@ -188,6 +188,8 @@ spec:
                   optional: true
             - name: AUTH_HOSTS
               value: "shop.example.com,www.example.com"
+            - name: APP_SECRETS_DIR
+              value: /etc/app/secrets
             - name: NATS_URL
               valueFrom:
                 secretKeyRef:
@@ -237,6 +239,9 @@ spec:
             - name: oidc
               mountPath: /etc/app/oidc
               readOnly: true
+            - name: secrets
+              mountPath: /etc/app/secrets
+              readOnly: true
             - name: nats
               mountPath: /etc/app/nats
               readOnly: true
@@ -258,6 +263,15 @@ spec:
             items:
               - key: client-key
                 path: client-key
+        - name: secrets
+          secret:
+            secretName: shop-secrets
+            defaultMode: 288
+            items:
+              - key: mail-key
+                path: mail-key
+              - key: signing-key
+                path: signing-key
         - name: nats
           secret:
             secretName: shop-nats

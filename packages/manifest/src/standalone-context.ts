@@ -26,7 +26,7 @@ export function checkContext(ctx: StandaloneContext): void {
   if (ctx.ingressNamespace !== undefined) label("ingressNamespace", ctx.ingressNamespace, DNS_LABEL, "an RFC 1123 label");
   if (ctx.ingressClassName !== undefined) subdomain("ingressClassName", ctx.ingressClassName, "an IngressClass name");
   if (ctx.imagePullSecret !== undefined) subdomain("imagePullSecret", ctx.imagePullSecret, "a Secret name");
-  for (const field of ["postgresUrlSecret", "natsSecret", "s3Secret", "oidcSecret"] as const) checkSecret(field, ctx[field]);
+  for (const field of ["postgresUrlSecret", "natsSecret", "s3Secret", "oidcSecret", "appSecret"] as const) checkSecret(field, ctx[field]);
   if (ctx.natsUrl !== undefined) checkNatsUrl(ctx.natsUrl);
   if (ctx.natsUrl !== undefined && ctx.natsSecret !== undefined) throw new Error("invalid natsSecret: natsUrl is given too; choose one");
   checkGateway(ctx);

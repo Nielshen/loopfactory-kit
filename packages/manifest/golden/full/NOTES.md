@@ -114,6 +114,15 @@ stringData:
   url: "" # tls://host:4222
   ca.crt: "" # PEM, the CA that signed the server's certificate
   creds: "" # the creds file of the NATS user below
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: shop-secrets
+  namespace: production
+stringData:
+  mail-key: "" # send mail through the provider
+  signing-key: "" # sign the invoices we hand out
 ```
 
 ## 4. The NATS user

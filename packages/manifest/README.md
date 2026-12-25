@@ -39,6 +39,9 @@ platform = ["identity", "insight"]       # the platform's own services
 users = "team"
 native = ["https://shop.example.com/app/callback"] # optional, for a phone app
 
+[secrets]                                # secrets of the app's own: name = what for
+mail-key = "send mail through the provider"
+
 [[call]]
 app = "billing"
 subject = "billing.invoice.create"
@@ -67,7 +70,7 @@ spa = false                              # index.html for unknown paths (default
   built files the platform serves from object storage. A `"static"` app
   refuses dynamic-only capabilities (`postgres`, `blobstore`, NATS `keyvalue` /
   `messaging` / `[[call]]`, `platform`, `network.outbound`, `[[service]]`,
-  and `[scaling]`).
+  `[scaling]` and `[secrets]`).
 - **`[static]`:** only allowed with `kind = "static"`. `dir` defaults to
   `"dist"` and must be a safe relative path (no leading `/`, no `..`, no
   null bytes). `spa` defaults to `false`: an unknown path is a 404. With
@@ -94,7 +97,7 @@ spa = false                              # index.html for unknown paths (default
   labels or more. `*.example.org` matches one level below `example.org`;
   a bare `*`, `*.*.example.org`, `*.org` and IP addresses are refused.
 - **`public`:** exact domain names, no port, no wildcard.
-- **Names** of apps, services, buckets and streams: lower-case letters,
+- **Names** of apps, services, buckets, streams and secrets: lower-case letters,
   digits and `-`, starting with a letter, at most 32 characters.
 - **`no_backup`:** those of the app's `buckets` or `streams` that the
   platform's backup leaves out. Without it all are backed up, also with
@@ -121,6 +124,17 @@ spa = false                              # index.html for unknown paths (default
   same scheme. Nothing here checks whose domain a scheme names, so whoever
   reviews the file has to. It is not `platform = ["identity"]`, which is for the platform's
   own consoles. The platform refuses the field until it renders it.
+- **`[secrets]`:** secrets that somebody outside gives the app's owner, such as
+  a mail provider's key; at most 20. **Never write a value here:** each name
+  stands with what the secret is for, in two words or more on one line of at
+  most 200 characters. That refuses most keys and passwords put there by
+  mistake, not all. A person sets the value apart from this file, and the app
+  finds it in the file `<name>` in the directory `APP_SECRETS_DIR` names; read
+  it each time it is needed, and a changed value works without a restart, after
+  some minutes: withdraw the old one only then. An error names the entry by its
+  place in the table, since a name may be a value put there by mistake. What
+  the platform gives by itself, such as the database's password, does not
+  stand here. The platform refuses the field until it renders it.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only
   as an exception the platform owner registers.
 
@@ -183,6 +197,7 @@ const { objects, warnings } = renderStandalone(parsed.manifest, {
 | `keyvalue`, `messaging` or `[[call]]` | with `natsSecret`: `NATS_URL`, and `NATS_CA` and `NATS_CREDS` as files, `NATS_INBOX_PREFIX` as `_INBOX_<appName>`; with `natsUrl`: `NATS_URL` alone; egress to pods in the cluster on `natsPort`, else the URL's port (4222 by default). Buckets, streams and called apps become warnings: you create them |
 | `blobstore` with `s3Secret` | the `FILES_S3_*` variables of `@loopfactory/files`; without it a warning |
 | `[login]` with `oidcSecret` | what `@loopfactory/auth` reads: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, the client's key as a file in `OIDC_CLIENT_KEY_FILE`, `OIDC_PROJECT` and `OIDC_ORGANISATION` if the Secret has them, the `public` domains as `AUTH_HOSTS`; a warning lists the addresses to register. Without `oidcSecret` a warning |
+| `[secrets]` with `appSecret` | each name as a file of that name in `/etc/app/secrets`, from the key of that name; the directory as `APP_SECRETS_DIR`. Without `appSecret` a warning |
 | `outbound` | each entry becomes a warning; closed, or with `openOutbound` its port open to every public address |
 | `platform` | nothing: each entry becomes a warning with code `platform-capability-not-available` |
 | `[[service]]` | nothing, with a warning |

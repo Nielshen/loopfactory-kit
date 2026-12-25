@@ -21,6 +21,10 @@ platform = ["identity"]
 users = "team"
 native = ["https://shop.example.com/app/callback", "com.example.shop:/callback"]
 
+[secrets]
+mail-key = "send mail through the provider"
+signing-key = "sign the invoices we hand out"
+
 [[call]]
 app = "billing"
 subject = "billing.invoice.create"

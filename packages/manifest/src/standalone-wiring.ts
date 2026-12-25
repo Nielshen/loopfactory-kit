@@ -18,6 +18,7 @@ const HTTPS_PORT = 443;
 const POSTGRES_CA_DIR = "/etc/app/postgres";
 export const NATS_DIR = "/etc/app/nats";
 export const OIDC_DIR = "/etc/app/oidc";
+export const SECRETS_DIR = "/etc/app/secrets";
 /** Readable by the pod's group (`fsGroup`) alone. */
 const SECRET_MODE = 0o440;
 
@@ -53,6 +54,7 @@ export function wire(manifest: AppManifestV1, ctx: StandaloneContext): Wiring {
   if (manifest.capabilities?.blobstore) wireS3(ctx, wiring, publicPorts);
   if (ctx.oidcSecret) wireOidc(manifest, ctx, ctx.oidcSecret, wiring, publicPorts, wiresS3);
   if (manifest.login) noteLogin(manifest, manifest.login, ctx, wiring);
+  if (manifest.secrets) wireSecrets(Object.keys(manifest.secrets), ctx, wiring);
   wireNats(manifest, ctx, wiring);
   if (ctx.openOutbound && publicPorts.size > 0) wiring.egress.push(toPublic([...publicPorts].sort((a, b) => a - b)));
   for (const rule of ctx.allowEgress ?? []) wiring.egress.push(toAddress(rule));
@@ -144,6 +146,16 @@ function wireOidc(manifest: AppManifestV1, ctx: StandaloneContext, secret: Secre
     wiring.env.push(fromSecret("OIDC_CLIENT_SECRET", secret, keys.clientSecret, true));
   }
   openHttps(ctx, wiring, publicPorts, "oidcSecret", "the OIDC issuer", wiresS3);
+}
+
+function wireSecrets(names: readonly string[], ctx: StandaloneContext, wiring: Wiring): void {
+  if (names.length === 0) return;
+  if (!ctx.appSecret) {
+    wiring.warnings.push({ code: "secrets-unwired", path: "secrets", message: `no appSecret given: APP_SECRETS_DIR is not set, and the app has no file for ${names.join(", ")}` });
+    return;
+  }
+  wiring.env.push({ name: "APP_SECRETS_DIR", value: SECRETS_DIR });
+  mount(wiring, "secrets", SECRETS_DIR, ctx.appSecret, names.map((name) => ({ key: name, path: name })));
 }
 
 /** What the platform does for `[login]` and a person does here. */

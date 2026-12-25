@@ -1,7 +1,7 @@
 import { STATIC_ROOT } from "./caddyfile.ts";
 import { DEFAULT_APP_PORT } from "./standalone.ts";
 import type { NeededSecret } from "./standalone-bundle.ts";
-import { NATS_DIR, OIDC_DIR, STANDALONE_SECRET_KEYS, natsPort, postgresPort } from "./standalone-wiring.ts";
+import { NATS_DIR, OIDC_DIR, SECRETS_DIR, STANDALONE_SECRET_KEYS, natsPort, postgresPort } from "./standalone-wiring.ts";
 import type { AppManifestV1, StandaloneContext, StandaloneStaticSite, StandaloneWarning } from "./types.ts";
 import { scalar } from "./yaml.ts";
 
@@ -10,6 +10,7 @@ export function appNotes(manifest: AppManifestV1, ctx: StandaloneContext, secret
   const hosts = manifest.network?.public ?? [];
   const grants = ctx.natsSecret && secrets.some(({ name }) => name === ctx.natsSecret?.name) ? natsGrants(manifest, ctx.appName) : undefined;
   const rendered = ctx.image !== undefined && !ctx.component;
+  const hints = { ...HINTS, ...Object.fromEntries(Object.entries(manifest.secrets ?? {}).map(([name, reason]) => [`${SECRETS_DIR}/${name}`, reason])) };
   const steps = [
     `Namespace
 
@@ -19,7 +20,7 @@ kubectl create namespace ${ctx.namespace}
     imageStep(ctx),
     `Secrets
 
-${secrets.length ? `Fill in the values, keep the file out of git, and apply it.\n\n\`\`\`yaml\n${secrets.map((secret) => secretTemplate(secret, ctx.namespace)).join("---\n")}\`\`\`` : "The app needs none."}`,
+${secrets.length ? `Fill in the values, keep the file out of git, and apply it.\n\n\`\`\`yaml\n${secrets.map((secret) => secretTemplate(secret, ctx.namespace, hints)).join("---\n")}\`\`\`` : "The app needs none."}`,
     ...(grants ? [grantsStep(grants)] : []),
     ...(hosts.length ? [`Names and certificates\n\n${routeStep(ctx, hosts)}`] : []),
     `Apply
@@ -105,9 +106,9 @@ writes only to \`/tmp\`.`;
 }
 
 /** Built by hand, not with toYaml: the comments matter to the reader. */
-function secretTemplate({ name, keys }: NeededSecret, namespace: string): string {
+function secretTemplate({ name, keys }: NeededSecret, namespace: string, hints: Readonly<Record<string, string>>): string {
   const entries = keys.map(({ key, optional, use }) => {
-    const hint = HINTS[use] ?? (use.endsWith("/ca.crt") ? "PEM, the CA that signed the server's certificate" : use);
+    const hint = hints[use] ?? (use.endsWith("/ca.crt") ? "PEM, the CA that signed the server's certificate" : use);
     return `  ${scalar(key)}: "" # ${hint}${optional ? "; leave the line out if there is none" : ""}\n`;
   });
   return `apiVersion: v1\nkind: Secret\nmetadata:\n  name: ${scalar(name)}\n  namespace: ${scalar(namespace)}\nstringData:\n${entries.join("")}`;

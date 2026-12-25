@@ -226,6 +226,13 @@ test('the bun-app template is a Bun service with Postgres as its one package and
   const gitignore = (await read('bun-app', '.gitignore')).split('\n');
   for (const entry of ['node_modules', '.env*']) expect(gitignore).toContain(entry);
 
+  // An app without a database keeps the endpoints and leaves the client out.
+  const endpoint = new URL('../templates/bun-app/src/kit/endpoint.ts', import.meta.url).pathname;
+  const endpoints = await Bun.build({ entrypoints: [endpoint], target: 'bun', metafile: true });
+  const reached = Object.keys(endpoints.metafile?.inputs ?? {});
+  expect(reached.some((path) => path.endsWith('/db-errors.ts'))).toBe(true);
+  expect(reached.filter((path) => /node_modules|\/db\.ts$/.test(path))).toEqual([]);
+
   // Everything the server reaches is in the image: Bun, the one package and the app.
   const root = new URL('../templates/bun-app/', import.meta.url).pathname;
   const built = await Bun.build({ entrypoints: [`${root}src/server.ts`], target: 'bun', metafile: true });

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import postgres from "postgres";
 import { createClient } from "./client.ts";
-import { DatabaseUnavailable } from "./db.ts";
+import { DatabaseUnavailable } from "./db-errors.ts";
 import { createHandler, endpoints, HttpError } from "./endpoint.ts";
 import { OutboundError } from "./http.ts";
 import { type AnySchema, type Issue, s } from "./schema.ts";
@@ -11,8 +10,9 @@ const fail = (error: () => unknown) =>
   endpoint({}, async () => {
     throw error();
   });
+// Like the client's own, which db.test.ts reads: these tests also run in an app without the client.
 const postgresError = (state: string) =>
-  new postgres.PostgresError({ message: "duplicate key", code: state, detail: "Key (email)=(a@example.com) already exists." });
+  Object.assign(new Error("duplicate key"), { name: "PostgresError", code: state, detail: "Key (email)=(a@example.com) already exists." });
 
 const routes = {
   "GET /things/:id": endpoint(
@@ -196,7 +196,6 @@ test("nothing of the server is in the browser's bundle", async () => {
     target: "browser",
     files: {
       "./page.ts": `import type { Api } from "${import.meta.dir}/../routes.ts";
-        import postgres from "postgres";
 import { createClient } from "${import.meta.dir}/client.ts";
         createClient<Api>()("GET /api/items").then(console.log);`,
     },

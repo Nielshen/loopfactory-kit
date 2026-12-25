@@ -16,9 +16,10 @@ bun run start      # the production server
 ```
 
 `src/kit/` is the kit's code, copied into the app: `endpoint.ts` and
-`schema.ts` (server), `client.ts` (browser), `db.ts`, `http.ts`, `migrate.ts` with
-`migrations/` (how the files are read, checked and run, a copy of
-`@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which never reach the image.
+`schema.ts` (server), `client.ts` (browser), `db.ts` with `db-errors.ts`,
+`http.ts`, `migrate.ts` with `migrations/` (how the files are read, checked and
+run, a copy of `@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which
+never reach the image.
 
 ## After copying it
 
@@ -36,8 +37,9 @@ bun run start      # the production server
    - what uses `db` or `sql` in `src/server.ts` and `src/context.ts`, and with it
      `src/test-app.ts` and the tests in `src/server.test.ts` that need it
    - `dev`: `bun --watch src/server.ts`; `src/kit/dev.ts` starts a database
-
-   `src/kit/` and the package `postgres` stay: `endpoint.ts` imports `db.ts`.
+   - in `src/kit/`: `db.ts`, `migrate.ts`, `migrations/`, `testing.ts`, `dev.ts`
+     and the tests of the first two; then the packages `postgres` and
+     `@electric-sql/pglite`. `db-errors.ts` stays: `endpoint.ts` reads it.
 
 ## What the platform gives, and what the app must keep
 
@@ -79,6 +81,8 @@ bun run start      # the production server
 - **Sleep.** The platform refuses `[scaling]` in `app.toml` so far and runs one
   copy. Once it can, the app scales to zero after `idle_seconds` without a
   request, and the next one waits for the start.
+- **A check of `app.toml`** in `bun run check`. It needs `@loopfactory/manifest`
+  on npm, or a copy of its parser in `src/kit/`.
 - **Sign-in. Every endpoint is public,** the deletes too. Before real data, add
   the user to `Context` in `createApp` (`src/server.ts`) and to every `where`.
 - **Pages.** The server answers JSON only. `client.ts` expects a page on the

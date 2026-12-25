@@ -22,11 +22,11 @@ const known = new Map<string, string>();
  * The kubelet swaps a changed Secret whole. Kata Containers does not: for a
  * volume of the type `secret` its agent copies the new file into the VM, where
  * it is missing, then empty, then grows. So a file that changed is read again
- * until it stays the same, for some 100 ms, and so is one read for the first
- * time. That cannot see a copy that failed halfway, or paused for longer than
- * that. A volume of the type
- * `projected` is swapped whole there too, where the VM shares the machine's
- * files (virtio-fs): mount the Secret as that.
+ * until it stays the same, for some 100 ms, in a busy app for longer, and so is
+ * one read for the first time. That cannot see a copy that failed halfway, or
+ * paused for longer than that. A volume of the type `projected` is swapped whole
+ * there too, where the VM shares the machine's files (virtio-fs): mount the
+ * Secret as that.
  */
 export async function mountedText(path: string, maxBytes: number, refuse: (why: string) => Error): Promise<string> {
   const bytes = await whole(path, maxBytes + 1, refuse);

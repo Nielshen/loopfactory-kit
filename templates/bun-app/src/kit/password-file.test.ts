@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { promises as fs } from "node:fs";
 import { mkdtemp, rename, rm } from "node:fs/promises";
 import { type AddressInfo, connect as dial, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -102,13 +103,11 @@ describe("the file", () => {
 describe("after a refusal the file", () => {
   /** Counts the reads, each of which takes `ms` longer. */
   const reads = (ms: number) => {
-    const real = Bun.file.bind(Bun);
-    const read = async (path: string, from: number, to: number) => {
+    const real = fs.open.bind(fs);
+    return spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
       await Bun.sleep(ms);
-      return real(path).slice(from, to).bytes();
-    };
-    const slow = (path: string) => ({ slice: (from: number, to: number) => ({ bytes: () => read(path, from, to) }) });
-    return spyOn(Bun, "file").mockImplementation(slow as unknown as typeof Bun.file);
+      return real(...args);
+    });
   };
 
   test("is read once for all refusals that come together", async () => {

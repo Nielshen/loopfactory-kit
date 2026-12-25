@@ -100,6 +100,10 @@ image.
   LF or CRLF, spaces around a password or more than 8 KiB are refused. A file
   that is missing or refused counts as the database being away: 503, and the
   reason, without the content, in the log.
+  In a Kata Containers VM a changed Secret can be missing, empty or cut short
+  for a moment: the app waits, until a file just written stays the same. Mount
+  the Secret as a `projected` volume rather than a `secret` one; Kata swaps that
+  whole (`src/kit/mounted-file.ts` says why).
 - **Secrets of the app's own,** such as a mail provider's key: name each in
   `[secrets]` in `app.toml` with what it is for, never the value, and call
   `await secret("mail-key")` (`src/kit/secret.ts`) each time you need it. So a

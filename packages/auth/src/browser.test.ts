@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { neverFromHistory, type PageView } from "./browser.ts";
+// By the name an app uses, so that the package's `exports` are tried too.
+import { neverFromHistory, type PageView } from "@loopfactory/auth/browser";
 
 test("a page is hidden when it is left, and loaded anew only when the browser had kept it", () => {
   const did: string[] = [];

@@ -15,7 +15,9 @@ const TEXT = /\.(?:html|css|js|svg|txt|xml|json|webmanifest)$/;
 /** What a person still has to fill in: `[[name and address]]`. */
 const PLACEHOLDER = /\[\[[^\]]+\]\]/g;
 /** Links that only name an address. A browser contacts the host of any other, already for `preconnect`. */
-const ONLY_NAMES = ["canonical", "alternate", "author", "license", "me", "next", "prev", "help"];
+const ONLY_NAMES = ["canonical", "alternate", "author", "license", "me", "next", "prev", "help", "search", "bookmark", "privacy-policy", "terms-of-service"];
+/** The addresses in a `srcset`: each up to a space or the comma that ends it. */
+const SRCSET = /([^\s,](?:\S*[^\s,])?)(?:\s+[\d.]+[wxh])*\s*(?:,|$)/g;
 const FOREIGN_IN_CSS = /(?:url\(\s*|@import\s*)["']?((?:https?:)?\/\/[^"')\s;]+)/gi;
 
 /** `https://` and the first host of `[network] public` in `app.toml`. */
@@ -39,11 +41,11 @@ export async function buildSite(root: string, outDir = join(root, "dist")): Prom
     if (files.has(path) || path.startsWith("assets/")) problems.push(`static/${path}: ${path.startsWith("assets/") ? "assets/ is for the build's own files" : "a page has that name"}`);
     const file = Bun.file(join(root, "static", path));
     files.set(path, file);
-    if (TEXT.test(path)) for (const [placeholder] of (await file.text()).matchAll(PLACEHOLDER)) placeholders.push(`static/${path}: ${placeholder}`);
+    if (/\.(?:html|txt)$/.test(path)) for (const [placeholder] of (await file.text()).matchAll(PLACEHOLDER)) placeholders.push(`static/${path}: ${placeholder}`);
   }
   for (const [path, file] of files) {
     if (!path.endsWith(".css")) continue;
-    for (const [, url] of (await file.text()).matchAll(FOREIGN_IN_CSS)) if (isForeign(URL.parse(url!, origin), origin)) problems.push(`${path}: ${foreign(url!)}`);
+    for (const [, url] of (await file.text()).replace(/\/\*[^]*?\*\//g, "").matchAll(FOREIGN_IN_CSS)) if (isForeign(URL.parse(url!, origin), origin)) problems.push(`${path}: ${foreign(url!)}`);
   }
   // Written below, unless static/ has them; a page may link them.
   const hasSitemap = files.has("sitemap.xml");
@@ -109,20 +111,20 @@ function finish(page: string, source: string, origin: string, files: Map<string,
   const problems: string[] = [];
   /** What the page says itself, and the build then does not add. */
   const own = new Set<string>();
-  let [lang, title, description, isListed] = ["", "", "", true];
+  let [lang, title, description, isListed, isInSitemap] = ["", "", "", true, true];
 
   /** The full address; notes one that leads to no file of ours or, of what the browser loads, to another host. */
   const absolute = (value: string, isLoaded: boolean): string => {
     const target = URL.parse(value, url);
-    let path: string | undefined;
-    try {
-      path = target === null ? undefined : decodeURIComponent(target.pathname).slice(1);
-    } catch {
-      // As one that is none at all.
-    }
-    if (target === null || path === undefined) return problems.push(`${value} is no address`), value;
+    if (target === null) return problems.push(`${value} is no address`), value;
     if (isLoaded && isForeign(target, origin)) problems.push(foreign(value));
-    if (target.origin === origin && !files.has(path === "" || path.endsWith("/") ? `${path}index.html` : path)) problems.push(`${value} leads to no file`);
+    if (target.origin !== origin) return target.href;
+    try {
+      const path = decodeURIComponent(target.pathname).slice(1);
+      if (!files.has(path === "" || path.endsWith("/") ? `${path}index.html` : path)) problems.push(`${value} leads to no file`);
+    } catch {
+      problems.push(`${value} is no address`);
+    }
     return target.href;
   };
 
@@ -133,7 +135,13 @@ function finish(page: string, source: string, origin: string, files: Map<string,
     .on('meta[name="robots"]', { element: (element) => void (isListed &&= !/\b(?:noindex|none)\b/i.test(element.getAttribute("content") ?? "")) })
     .on('meta[property="og:image"]', { element: (element) => void element.setAttribute("content", absolute(element.getAttribute("content") ?? "", false)) })
     .on("meta[property], meta[name]", { element: (element) => void own.add(element.getAttribute("property") ?? element.getAttribute("name") ?? "") })
-    .on('link[rel="canonical"]', { element: () => void own.add("canonical") })
+    .on('link[rel="canonical"]', {
+      element(element) {
+        own.add("canonical");
+        // The sitemap names the other page alone.
+        isInSitemap &&= absolute(element.getAttribute("href") ?? "", false) === url;
+      },
+    })
     .on("base", { element: () => void problems.push("<base> changes where every other address leads: remove it") })
     .on("img:not([alt])", { element: (element) => void problems.push(`${element.getAttribute("src") ?? "an image"} has no alt text (alt="" if it is decoration)`) })
     // The page's policy refuses all of these, and only the browser's console would say so.
@@ -155,7 +163,7 @@ function finish(page: string, source: string, origin: string, files: Map<string,
         let alternate: string | undefined;
         for (const [name, value] of element.attributes) {
           if (name.startsWith("on")) problems.push(`${name}="..." is a script in the HTML: it belongs in a file`);
-          else if (name === "srcset" || name === "imagesrcset") for (const each of value.split(",")) absolute(each.trim().split(/\s/)[0]!, true);
+          else if (name === "srcset" || name === "imagesrcset") for (const [, each] of value.matchAll(SRCSET)) absolute(each!, true);
           else if (name === "href" && tagName !== "base") {
             const href = absolute(value, !isOnlyNamed);
             if (tagName === "link" && element.hasAttribute("hreflang")) alternate = href;
@@ -185,7 +193,7 @@ function finish(page: string, source: string, origin: string, files: Map<string,
   };
   const added = Object.entries(tags).flatMap(([name, tag]) => (own.has(name) ? [] : [tag])).join("");
   const html = isListed ? new HTMLRewriter().on("head", { element: (element) => void element.append(added, { html: true }) }).transform(checked) : checked;
-  return { html, problems, isListed };
+  return { html, problems, isListed: isListed && isInSitemap };
 }
 
 async function filesIn(dir: string): Promise<string[]> {

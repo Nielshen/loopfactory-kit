@@ -49,6 +49,7 @@ language and the `hreflang` lines.
   link that leads to no file, a style or script in the HTML, what the server would
   refuse at its start, and what the HTML or the styles load from another host. What a
   script loads it does not see: there the server's content security policy stops it.
+  Nor does it look into `srcdoc`, a `refresh` in a `<meta>` or a `javascript:` link.
 - To load from another host all the same, add it to `OTHER_HOSTS` in `scripts/build.ts`
   and to `csp` of `loadWeb` in `src/server.ts`. That host then learns of every visitor,
   and the privacy page must say so.

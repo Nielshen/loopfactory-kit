@@ -40,7 +40,8 @@ describe("this site", () => {
     for (const [address, html] of pages) {
       const named = alternates(html);
       if (named.length > 0) expect(named.map(({ url }) => url)).toContain(address);
-      for (const { url } of named) expect([url, alternates(pages.get(url)).map((each) => each.url)]).toEqual([url, expect.arrayContaining([address])]);
+      // One with `noindex` is not asked.
+      for (const { url } of named) if (pages.has(url)) expect([url, alternates(pages.get(url)).map((each) => each.url)]).toEqual([url, expect.arrayContaining([address])]);
     }
   });
 
@@ -85,7 +86,7 @@ describe("a site with one page", () => {
 
   test("lists its pages in a valid sitemap, which a page may link", async () => {
     const hidden = inHead('<meta name="robots" content="none">');
-    await build(inBody('<a href="/sitemap.xml">All</a><a href="/a%26b.html">b</a>'), { "site/a&b.html": PAGE, "site/x.html": hidden, "site/y.html": hidden.replace("none", "noindex") });
+    await build(inBody('<a href="/sitemap.xml">All</a><a href="/a%26b.html">b</a>'), { "site/copy.html": inHead('<link rel="canonical" href="/">'), "site/a&b.html": PAGE, "site/x.html": hidden, "site/y.html": hidden.replace("none", "noindex") });
     const listed = [...(await built("sitemap.xml")).matchAll(/<loc>(.*)<\/loc>/g)].map(([, url]) => url);
     expect(listed).toEqual(["https://www.example.com/a%26b.html", "https://www.example.com/"]);
     expect(await built("x.html")).not.toContain("canonical");
@@ -108,6 +109,8 @@ describe("a site with one page", () => {
     ["a set of images of another host", inBody('<img alt="" src="/ok.png" srcset="/ok.png 1x, https://cdn.example.net/a.png 2x">'), "a.png is on another host"],
     ["a poster of another host", inBody('<video poster="//cdn.example.net/a.png"></video>'), "is on another host"],
     ["a form that leads to another host", inBody('<form action="https://forms.example.net/x"></form>'), "is on another host"],
+    ["a button that sends to another host", inBody('<button type="submit" formaction="https://forms.example.net/x">x</button>'), "is on another host"],
+    ["a base address", inHead('<base href="/x/">'), "<base> changes"],
     ["a host to connect to early", inHead('<link rel="preconnect" href="https://fonts.example.net">'), "is on another host"],
     ["a script in the HTML", inBody('<script type="text/plain">x</script>'), "a script in the HTML"],
     ["a script in an attribute", inBody('<button type="button" onclick="x()">x</button>'), "is a script in the HTML"],
@@ -115,6 +118,12 @@ describe("a site with one page", () => {
     ["a style in the HTML", inBody('<p style="color:red">x</p>'), "a style in the HTML"],
   ])("is refused with %s", async (_, page, reason) => {
     await expect(build(page)).rejects.toThrow(reason);
+  });
+
+  test("may name other hosts where nothing is loaded from them", async () => {
+    const page = inBody('<a href="https://o.example.net/100%">x</a><img alt="" src="/ok.png" srcset="data:image/png;base64,AAAA 1x, /ok.png 2x">');
+    const more = { "static/a.css": "/* url(https://o.example.net/a) */", "static/a.json": "[[1,2]]" };
+    expect(await build(page.replace("</head>", '<link rel="privacy-policy" href="https://o.example.net/p"></head>'), more, "www.example.org")).toContain("100%");
   });
 
   test("with a placeholder is built for example.com alone", async () => {

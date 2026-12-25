@@ -15,6 +15,13 @@ import {
 import { CAPABILITIES, HEADERS } from "./subjects.ts";
 
 describe("ops.v1.json", () => {
+  test("its revision is the last one the README names", async () => {
+    const readme = await Bun.file(new URL("../README.md", import.meta.url)).text();
+    const table = readme.slice(readme.indexOf("| `revision` | Added |"));
+    const rows = [...table.slice(0, table.indexOf("\n\n")).matchAll(/^ *\| (\d+) \|/gm)];
+    expect(rows.map(([, revision]) => Number(revision))).toEqual(Array.from({ length: opsFile.revision }, (_, i) => i + 1));
+  });
+
   test("lists exactly the ops of the TypeScript op map, in order", () => {
     expect(opsFile.ops.map((op) => op.id)).toEqual([...OP_IDS]);
   });
@@ -50,6 +57,7 @@ describe("ops.v1.json", () => {
       "insight.alerts",
       "insight.tasks",
       "insight.health",
+      "secrets.set",
     ]);
     for (const cap of CAPABILITIES) {
       expect(OP_IDS).toContain(`${cap}.intent.create` as never);
@@ -132,6 +140,13 @@ describe("permissions.v1.json", () => {
 });
 
 describe("allowed", () => {
+  test("only who administers the organisation sets a secret, and nobody of the platform", () => {
+    expect(ROLES.filter((role) => allowed("secrets.set", [role]))).toEqual(["owner", "admin"]);
+    expect(allowed("secrets.set", ["platform-admin", "entwickler", "lesen"])).toBe(false);
+    expect(allowed("secrets.set", [])).toBe(false);
+    expect(allowed("secrets.set", undefined)).toBe(false);
+  });
+
   test("denies an id without a row, for every role", () => {
     expect(allowed("delivery.secrets", ROLES)).toBe(false);
     expect(allowed("console.chat.delete", ROLES)).toBe(false);

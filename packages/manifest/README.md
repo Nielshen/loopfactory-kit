@@ -110,9 +110,12 @@ spa = false                              # index.html for unknown paths (default
 - **`[[call]]`:** one NATS subject, no `*` or `>`.
 - **`platform`:** services the platform itself offers the app, from a
   closed list: `identity` (sign-in and sessions), `delivery` (projects,
-  environments and versions) and `insight` (metrics panels and alerts).
-  Another name or a name listed twice is refused. The platform grants
-  each one only if the tenant's allowance names it for the app.
+  environments and versions), `insight` (metrics panels and alerts) and
+  `secrets` (sets a value of an app's own secret). Another name or a name
+  listed twice is refused. The platform grants each one only if the tenant's
+  allowance names it for the app. `platform = ["secrets"]` is for a console in
+  which people set values; an app that needs a secret itself names it in the
+  table `[secrets]` and does not ask for this.
 - **`[login]`:** the app's users sign in at the platform's OpenID Connect
   issuer, with a client of the app's own; the kit's
   [`auth`](../auth/README.md) package is the other half. It needs

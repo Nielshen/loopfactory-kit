@@ -20,7 +20,7 @@
     },
     "packages/console-protocol": {
       "name": "@loopfactory/console-protocol",
-      "version": "0.2.0",
+      "version": "0.3.0",
     },
     "packages/constructs": {
       "name": "@loopfactory/constructs",

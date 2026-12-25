@@ -12,28 +12,31 @@ pub enum Capability {
     Identity,
     Delivery,
     Insight,
+    Secrets,
 }
 
 impl Capability {
-    pub const ALL: [Self; 3] = [Self::Identity, Self::Delivery, Self::Insight];
+    pub const ALL: [Self; 4] = [Self::Identity, Self::Delivery, Self::Insight, Self::Secrets];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Identity => "identity",
             Self::Delivery => "delivery",
             Self::Insight => "insight",
+            Self::Secrets => "secrets",
         }
     }
 }
 
 /// `login`: no session yet. `session`: about the caller's own session.
-/// `read`: platform data, cacheable by `rev`. `intent`: a write through the
-/// platform's confirm page (reserved).
+/// `read`: platform data, cacheable by `rev`. `write`: changes something at
+/// once. `intent`: a write through the platform's confirm page (reserved).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
     Login,
     Session,
     Read,
+    Write,
     Intent,
 }
 
@@ -43,6 +46,7 @@ impl OpKind {
             Self::Login => "login",
             Self::Session => "session",
             Self::Read => "read",
+            Self::Write => "write",
             Self::Intent => "intent",
         }
     }
@@ -139,7 +143,7 @@ const fn reserved(
     }
 }
 
-use Capability::{Delivery, Identity, Insight};
+use Capability::{Delivery, Identity, Insight, Secrets};
 
 pub const IDENTITY_LOGIN_BEGIN: OpSpec = stable(
     Identity,
@@ -217,10 +221,17 @@ pub const INSIGHT_HEALTH: OpSpec = stable(
     "HealthRequest",
     "HealthReport",
 );
+pub const SECRETS_SET: OpSpec = stable(
+    Secrets,
+    "set",
+    OpKind::Write,
+    "SetSecretRequest",
+    "SetSecret",
+);
 
 /// Every op of v1, in the order of `ops.v1.json`, the reserved intents
 /// included: a test holds this list equal to the file.
-pub const OPS: [OpSpec; 18] = [
+pub const OPS: [OpSpec; 21] = [
     IDENTITY_LOGIN_BEGIN,
     IDENTITY_LOGIN_COMPLETE,
     IDENTITY_SESSION_GET,
@@ -233,6 +244,7 @@ pub const OPS: [OpSpec; 18] = [
     INSIGHT_ALERTS,
     INSIGHT_TASKS,
     INSIGHT_HEALTH,
+    SECRETS_SET,
     reserved(
         Identity,
         "intent.create",
@@ -265,6 +277,18 @@ pub const OPS: [OpSpec; 18] = [
     ),
     reserved(
         Insight,
+        "intent.status",
+        "IntentStatusRequest",
+        "IntentStatus",
+    ),
+    reserved(
+        Secrets,
+        "intent.create",
+        "IntentCreateRequest",
+        "IntentCreate",
+    ),
+    reserved(
+        Secrets,
         "intent.status",
         "IntentStatusRequest",
         "IntentStatus",

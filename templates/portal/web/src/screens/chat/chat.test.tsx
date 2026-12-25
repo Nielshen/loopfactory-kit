@@ -323,6 +323,33 @@ describe('Channel, sending', () => {
     expect(document.activeElement === field).toBe(true);
   });
 
+  test('typing on after sending: the field keeps the focus when the server confirms the message', async () => {
+    const user = userEvent.setup();
+    let sent = false;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const wrap =
+      (fetch: FetchLike): FetchLike =>
+      async (url, init) => {
+        const messages = url.split('?')[0]?.endsWith('/messages') === true;
+        if (messages && init.method === 'POST') sent = true;
+        else if (messages && sent) await gate;
+        return fetch(url, init);
+      };
+    renderConsole('/chat/lager', { wrap });
+    const field = await screen.findByRole('textbox', { name: 'Nachricht an #lager' });
+    await user.type(field, 'Gleich da.{Enter}');
+    const rowNow = () => screen.getByText('Gleich da.').closest('li') as HTMLElement;
+    await waitFor(() => expect(rowNow().textContent?.includes('gesendet') && !rowNow().textContent?.includes('wird gesendet')).toBe(true));
+    const outgoing = rowNow();
+    await user.keyboard('Und noch');
+    release();
+    await waitFor(() => expect(rowNow() !== outgoing).toBe(true));
+    expect(document.activeElement === field).toBe(true);
+    await user.keyboard(' etwas.');
+    expect((field as HTMLInputElement).value).toBe('Und noch etwas.');
+  });
+
   test('Antworten, by mouse or touch, answers a message in its thread as r does', async () => {
     const user = userEvent.setup();
     const held = heldSends();

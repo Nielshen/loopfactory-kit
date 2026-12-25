@@ -58,9 +58,11 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   database is away. So watch the 503s of the requests, not `/healthz`: it stays
   200 while no query works. The app recovers by itself when the database is
   back: while it cannot connect or sign in it tries less and less often, in
-  the end every 2.5 to 5 s, and answers 503 at once in between, so it is back
-  5 s at most after the database is. A renewed password in `DATABASE_URL` needs a restart that nothing
-  triggers; one in `DATABASE_PASSWORD_FILE` does not.
+  the end every 2.5 to 5 s, and answers 503 at once in between. So it is back
+  5 s at most after the database is, or 10 s if the database did not answer
+  at all: a sign-in under way then first runs into its own limit of 5 s. A
+  renewed password in `DATABASE_URL` needs a restart that nothing triggers;
+  one in `DATABASE_PASSWORD_FILE` does not.
 - **A password that changes while the app runs:** give the URL without one and
   the path of a file, such as a mounted Secret (as a directory: Kubernetes does
   not renew one mounted with `subPath`):

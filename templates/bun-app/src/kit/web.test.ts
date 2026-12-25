@@ -36,6 +36,8 @@ const SITE = {
   "a name.txt": "blank",
   "100%.txt": "percent",
   "clip.mp4": "0123456789",
+  "clip.vtt": "WEBVTT",
+  "old.HTM": "old",
   "data.unknown": "?",
 };
 
@@ -52,13 +54,15 @@ function got(...asked: Parameters<typeof ask>): Response {
 describe("a file", () => {
   test("goes out with its type and the headers of a page", async () => {
     const web = await load();
-    const types = { "/index.html": "text/html; charset=utf-8", "/styles.css": "text/css; charset=utf-8", "/assets/main-96ry3rq5.js": "text/javascript; charset=utf-8", "/clip.mp4": "video/mp4", "/data.unknown": "application/octet-stream" };
+    const types = { "/index.html": "text/html; charset=utf-8", "/styles.css": "text/css; charset=utf-8", "/assets/main-96ry3rq5.js": "text/javascript; charset=utf-8", "/clip.mp4": "video/mp4", "/old.HTM": "text/html; charset=utf-8", "/clip.vtt": "text/vtt; charset=utf-8", "/data.unknown": "application/octet-stream" };
     for (const [path, type] of Object.entries(types)) {
       const response = got(web, path);
       expect([path, response.status, response.headers.get("content-type")]).toEqual([path, 200, type]);
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(response.headers.get("referrer-policy")).toBe("same-origin");
       expect(response.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+      expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(response.headers.get("permissions-policy")).toBe("camera=(), geolocation=(), microphone=()");
       expect(response.headers.get("content-security-policy")).toBe(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
       );
@@ -85,6 +89,12 @@ describe("a file", () => {
     for (const name of ["logo.svg", "hero-1280x720.png", "font-400latin.woff2", "report-2026abcd.pdf", "terms-1dec2026.pdf"]) expect([name, hasHash(`/${name}`)]).toEqual([name, false]);
   });
 
+  test("has another tag as soon as its content differs, also with the same length", async () => {
+    const tag = async (content: string, name = "index.html") => got(await load({}, { [name]: content }), `/${name}`).headers.get("etag");
+    expect(await tag("one")).not.toBe(await tag("two"));
+    expect(await tag("one")).toBe(await tag("one", "other.html"));
+  });
+
   test("is not sent again to a browser that has it", async () => {
     const web = await load();
     const etag = got(web, "/styles.css").headers.get("etag") ?? "";
@@ -92,7 +102,7 @@ describe("a file", () => {
     for (const known of [etag, `W/${etag}`, `"other", ${etag}`, "*"]) {
       const response = got(web, "/styles.css", { "if-none-match": known });
       expect([known, response.status, await response.text()]).toEqual([known, 304, ""]);
-      expect([response.headers.get("etag"), response.headers.get("cache-control")]).toEqual([etag, "public, no-cache"]);
+      expect([response.headers.get("etag"), response.headers.get("cache-control"), response.headers.get("content-type")]).toEqual([etag, "public, no-cache", null]);
     }
     for (const other of ['"other"', etag.slice(1, -1), ""]) expect(got(web, "/styles.css", { "if-none-match": other }).status).toBe(200);
     expect(got(web, "/index.html").headers.get("etag")).not.toBe(etag);
@@ -128,6 +138,7 @@ describe("a file", () => {
     expect(await part("bytes=8-99")).toEqual([206, "bytes 8-9/10", "89"]);
     for (const outside of ["bytes=10-", "bytes=99-100", "bytes=-0"]) expect([outside, ...(await part(outside))]).toEqual([outside, 416, "bytes */10", ""]);
     for (const none of ["bytes=5-2", "bytes=-", "bytes=0-1,3-4", "lines=0-1", "bytes=a-b", `bytes=0-${"9".repeat(99)}`]) expect([none, ...(await part(none))]).toEqual([none, 200, null, "0123456789"]);
+    expect(got(web, "/clip.mp4", { range: "bytes=10-" }).headers.get("cache-control")).toBe("no-store");
     const etag = got(web, "/clip.mp4").headers.get("etag") ?? "";
     expect((await part("bytes=0-1", { "if-range": etag }))[0]).toBe(206);
     expect((await part("bytes=0-1", { "if-range": '"older"' }))[0]).toBe(200);
@@ -144,6 +155,7 @@ describe("an address", () => {
     expect(await got(web, "/docs/").text()).toBe("<title>docs</title>");
     const moved = got(web, "/docs?a=1&b=//x");
     expect([moved.status, moved.headers.get("location")]).toEqual([308, "/docs/?a=1&b=//x"]);
+    for (const header of ["content-security-policy", "x-content-type-options", "referrer-policy"]) expect([header, moved.headers.get(header)]).toEqual([header, got(web, "/docs/").headers.get(header)]);
   });
 
   test("without a file is left to the endpoints, whatever it looks like", async () => {
@@ -280,27 +292,40 @@ function raw(port: number, path: string): Promise<string> {
   });
 }
 
-describe("who may have a file", () => {
-  /** The rule in the README: public files by name, everything else behind the session. */
-  const PUBLIC = new Set(["/index.html", "/styles.css"]);
-  const guarded = (web: Web, path: string, signedIn = false) => {
-    const found = web.find(new Request(`http://app.example.com${path}`));
-    if (found === undefined) return "endpoints";
-    if (PUBLIC.has(found.path)) return found.response();
-    return signedIn ? found.response("private") : "sign in";
-  };
+describe("a private folder", () => {
+  const files = { ...SITE, "members/index.html": SECRET, "members/list.html": SECRET, "members/assets/list-96ry3rq5.js": SECRET, "members.html": "<title>join</title>" };
+  const inside = ["/members/", "/members", "/%6dembers/", "/x/../members/", "/members/index.html", "/members/%6cist%2ehtml", "/members/list.html", "/members/assets/list-96ry3rq5.js"];
+  const find = (web: Web, path: string, headers: Record<string, string> = {}) => web.find(new Request(`http://app.example.com${path}`, { headers }));
 
-  test("is decided by the file, however its address is written", async () => {
-    const web = await load();
-    for (const path of ["/docs/", "/docs", "/%64ocs/", "/docs/index.html", "/x/../docs/", "/docs/%69ndex%2ehtml", "/about.html", "/%61bout.html"]) expect([path, guarded(web, path)]).toEqual([path, "sign in"]);
-    for (const path of ["/", "/index.html", "/styles.css"]) expect(guarded(web, path)).toBeInstanceOf(Response);
+  test("is never served by `handle`, however an address is written", async () => {
+    for (const more of [{}, { spa: true }, { immutable: ["/members/assets/"] }]) {
+      const web = await load({ privateFolders: ["/members/"], ...more }, files);
+      for (const path of inside) {
+        expect([path, ask(web, path)]).toEqual([path, undefined]);
+        const found = find(web, path);
+        expect([path, found?.isPrivate, found?.path.startsWith("/members/")]).toEqual([path, true, true]);
+      }
+      for (const path of ["/", "/members.html", "/assets/main-96ry3rq5.js"]) expect([path, find(web, path)?.isPrivate, ask(web, path)?.status]).toEqual([path, false, 200]);
+    }
   });
 
-  test("is kept by no cache in between when it is not for everybody", async () => {
-    const web = await load();
-    const cache = (path: string) => (guarded(web, path, true) as Response).headers.get("cache-control");
-    expect(cache("/about.html")).toBe("private, no-cache");
-    expect(cache("/assets/main-96ry3rq5.js")).toBe("private, max-age=31536000, immutable");
+  test("stays with no cache in between, and the browser asks for each file each time", async () => {
+    const web = await load({ privateFolders: ["/members/"], immutable: ["/members/assets/"] }, files);
+    for (const path of inside) expect([path, find(web, path)?.response().headers.get("cache-control")]).toEqual([path, "private, no-cache"]);
+    const page = find(web, "/members/list.html")?.response();
+    expect(await page?.text()).toBe(SECRET);
+    expect(find(web, "/members/list.html", { "if-none-match": page?.headers.get("etag") ?? "" })?.response().headers.get("cache-control")).toBe("private, no-cache");
+  });
+
+  test("can be all there is, the page for a missing file too", async () => {
+    const web = await load({ privateFolders: ["/"] }, { ...SITE, "404.html": "gone" });
+    for (const path of ["/", "/styles.css", "/missing"]) expect([path, find(web, path)?.isPrivate, ask(web, path)]).toEqual([path, true, undefined]);
+  });
+
+  test("the file, not the address, is what a missing page and a folder are known by", async () => {
+    const web = await load({ spa: true }, { ...SITE, "404.html": "gone" });
+    const paths = { "/missing.js": "/404.html", "/items/7": "/index.html", "/docs": "/docs/index.html", "/%64ocs/": "/docs/index.html" };
+    for (const [address, path] of Object.entries(paths)) expect([address, find(web, address)?.path]).toEqual([address, path]);
   });
 });
 
@@ -340,7 +365,10 @@ describe("the start", () => {
     expect(await reason({ dir })).toBe("web files: /link.txt is no plain file");
     for (const path of ["api/x.json", "auth/index.html", "healthz"]) expect(await reason({}, { [path]: "" })).toContain(`/${path} can never be served`);
     expect(await reason({ spa: true }, { "a.html": "" })).toContain("spa needs an index.html");
-    expect(await reason({ immutable: ["assets"] })).toContain("write a folder");
+    for (const path of ["a\\b.txt", "a\nb.txt"]) expect(await reason({}, { [path]: "" })).toContain("a backslash or a control character");
+    for (const folder of ["assets/", "/assets"]) for (const option of ["immutable", "privateFolders"]) expect(await reason({ [option]: [folder] })).toBe(`web files: ${folder} is no folder; write it as in /assets/`);
+    expect(await reason({ privateFolders: ["/member/"] })).toContain("privateFolders names /member/, which has no file");
+    expect(await reason({ include: ["/a.js.map.gz"] }, { "a.js.map": "", "a.js.map.gz": "" })).toContain("as a file of its own");
   });
 
   test("the policy and the headers can only be widened by name", async () => {
@@ -353,6 +381,10 @@ describe("the start", () => {
     for (const directive of ["default-src 'none'", "connect-src 'self' https://api.example.com wss:", "frame-src https://maps.example.com", "frame-ancestors 'self'", "style-src-attr 'unsafe-inline'", "script-src 'self'"]) expect(csp).toContain(directive);
     expect([headers.get("cross-origin-opener-policy"), headers.get("x-robots-tag"), headers.get("x-content-type-options")]).toEqual(["unsafe-none", "noindex", "nosniff"]);
     for (const source of ["a; script-src *", "a b", "a,b", "", "'none'", "a\r\nb"]) expect(await reason({ csp: { "img-src": [source] } })).toContain("csp adds sources");
+    for (const word of ["self", "None", "unsafe-inline", "sha256-abc=", "nonce-abc", "strict-dynamic"]) expect(await reason({ csp: { "script-src": [word] } })).toBe(`web files: csp: ${word} in script-src needs quotes of its own: "'${word}'"`);
+    expect(await reason({ csp: { "script-src": ["self.example.com", "nonce-a.example.com", "'sha256-abc='"] } })).toBe("started");
+    expect(await reason({ csp: { "img-src *; script-src": ["*"] } as object })).toContain("csp does not know");
+    for (const [name, value] of [["x-a", "a\nb"], ["x a", "b"], ["x-a", "\u2025"]] as const) expect(await reason({ headers: { [name]: value } })).toContain("is not valid in a header");
     expect(await reason({ headers: { "Content-Security-Policy": "default-src *" } })).toContain("add to it with csp");
     expect(await reason({ headers: { "Cache-Control": "no-store" } })).toContain("headers cannot set cache-control");
   });

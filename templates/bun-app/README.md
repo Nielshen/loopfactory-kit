@@ -137,15 +137,16 @@ answers from memory: no path of a request reaches the file system.
 | `/api`, `/auth`, `/healthz` | never a file. Keep endpoints below `/api`: elsewhere a file, `spa` or `404.html` would answer a `GET` first |
 
 - **Kept for a year** is what lies in an `immutable` folder or shows a hash in its
-  name (`main-96ry3rq5.js`). A page and every other name is asked for again each
-  time (`no-cache`), which costs a `304`.
+  name (`main-96ry3rq5.js`), except in a private folder. A page and every other
+  name is asked for again each time (`no-cache`), which costs a `304`.
 - **Never served,** and named in the log at the start: a name that begins with a
   dot, also of a folder, and source maps. `include: ["/.well-known/security.txt"]`
   serves one all the same.
-- **The start ends with a reason** when the folder is missing, holds a link, or
-  passes a limit: 2,000 files, 8 MiB for one, 32 MiB for all, which stay in memory
-  (`maxFiles`, `maxFileBytes`, `maxBytes`). Large downloads do not belong here:
-  the platform ends an answer after 25 s.
+- **The start ends with a reason** when the folder is missing, holds a link or a name
+  no request can reach, when an option is not valid, or past a limit: 2,000 files,
+  8 MiB for one, 32 MiB for all, which stay in memory (`maxFiles`, `maxFileBytes`,
+  `maxBytes`). Large downloads do not belong here: the platform ends an answer
+  after 25 s.
 - **A page loads and calls only what comes from the app itself:** no script or
   style in the HTML, no other host, no frame around it. A page that needs more
   says in the console of the browser what was refused. Add just that:
@@ -154,25 +155,30 @@ answers from memory: no path of a request reaches the file system.
   loadWeb({ dir, csp: { "connect-src": ["https://api.example.com"] }, headers: { "cross-origin-opener-policy": "same-origin-allow-popups" } });
   ```
 
-  For a script in the HTML add its hash (`'sha256-...'`), never `'unsafe-inline'`.
-  `strict-transport-security` comes from the platform's route.
+  For a script in the HTML add its hash (`"'sha256-...'"`, with both quotes), never
+  `'unsafe-inline'`. `strict-transport-security` comes from the platform's route.
 
-**Pages behind a sign-in,** with `@loopfactory/auth` (see "Not here yet"). Decide
-by `found.path`, the file that would go out, and never by the address: `/%61bout.html`
-is `/about.html` too. List what is public, so that a new file is not:
+**Pages behind a sign-in,** with `@loopfactory/auth` (see "Not here yet"), lie in a
+folder of their own, built on their own: **what a private page loads is private only
+if it lies in that folder too,** as `/assets/` is for everybody. For `src/members/`
+add to the script `build`:
+
+```sh
+bun build src/members/index.html --outdir dist/members --minify --public-path /members/ --chunk-naming 'assets/[name]-[hash].[ext]' --asset-naming 'assets/[name]-[hash].[ext]'
+```
+
+and to `loadWeb` `privateFolders: ["/members/"]`. `web.handle` serves nothing from
+there. `web.find` does, and says so; the session comes first:
 
 ```ts
-const PUBLIC = new Set(["/index.html", "/404.html"]);
-const isPublic = (path: string) => PUBLIC.has(path) || path.startsWith("/assets/");
-
 return async (request) => {
   const answer = await auth.handle(request);
   if (answer !== undefined) return answer;
   const found = web.find(request);
   if (found === undefined) return endpoints(request);
-  if (isPublic(found.path)) return found.response();
+  if (!found.isPrivate) return found.response();
   try {
-    if ((await auth.session(request)) !== undefined) return found.response("private");
+    if ((await auth.session(request)) !== undefined) return found.response();
   } catch (error) {
     if (error instanceof AuthError) return error.response();
     throw error;
@@ -182,8 +188,14 @@ return async (request) => {
 };
 ```
 
-With `spa: true` every page is `/index.html`, so this hides nothing: the data does
-not leave the endpoints without a session, and that is where it is kept safe.
+- A private file goes out as `private, no-cache`, also with a hash in its name: the
+  browser asks again at each use, and without a session it gets the sign-in, not a
+  `304`.
+- Never decide by the address: `/%6dembers/` is `/members/` too. `found.path` is the
+  file that would go out.
+- `privateFolders: ["/"]` for an app that has nothing public.
+- With `spa: true` every page is the public `/index.html`, so this hides nothing. The
+  data is kept safe where it comes from: no endpoint answers without a session.
 
 On the platform this needs nothing in `app.toml` but `kind = "service"` and the
 host. It is not `kind = "static"`, which has no pod.

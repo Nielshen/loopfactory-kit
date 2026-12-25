@@ -79,5 +79,7 @@ and does not see SQL made at run time (`EXECUTE` in a `DO` block).
 4. If the browser's console says that the policy refused something the page needs,
    add that one source to `csp` in `loadWeb` (`src/server.ts`), never `*` or
    `'unsafe-inline'` for scripts.
-5. Keep endpoints below `/api`. **Every page is public,** as every endpoint is;
-   for pages behind a sign-in see "Web files" in the README.
+5. Keep endpoints below `/api`. **Every page is public,** as every endpoint is. A
+   page behind a sign-in never goes into `src/web/`: its script and images would be
+   public in `/assets/`. It gets a folder and a build of its own, see "Pages behind a
+   sign-in" in the README.

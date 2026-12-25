@@ -18,6 +18,8 @@ export interface WebOptions {
   readonly include?: readonly string[];
   /** Folders in which every name changes with its content, beside the names that show a hash: `["/assets/"]`. */
   readonly immutable?: readonly string[];
+  /** Folders for signed-in users: `["/members/"]`. `handle` never serves them, only `find`, whose caller asks for the session first. */
+  readonly privateFolders?: readonly string[];
   /** Added to the content security policy: `{ "connect-src": ["https://api.example.com"] }`. */
   readonly csp?: Partial<Record<Directive, readonly string[]>>;
   /** Further headers, or another value for one of `HEADERS`. */
@@ -31,9 +33,9 @@ export interface WebOptions {
 }
 
 export interface Web {
-  /** The answer, or nothing when the request is for no file: then the endpoints are asked. */
+  /** The answer, or nothing when the request is for no file or a private one: then the endpoints are asked. */
   handle(request: Request): Response | undefined;
-  /** The file a request leads to, to decide first who may have it. */
+  /** The file a request leads to, private ones too, to decide first who may have it. */
   find(request: Request): Found | undefined;
   /** What is served, and the dot files and source maps that are not. */
   readonly files: readonly string[];
@@ -41,10 +43,11 @@ export interface Web {
 }
 
 export interface Found {
-  /** Of the file, such as `/members/index.html`. Decide by this and never by the address, which can be written in many ways. */
+  /** Of the file, such as `/members/index.html`: not the address, which can be written in many ways. */
   readonly path: string;
-  /** `private` for what not everybody may see: no cache in between keeps it. */
-  response(visibility?: "public" | "private"): Response;
+  /** It lies in one of `privateFolders`: `response()` is for a request with a session only. */
+  readonly isPrivate: boolean;
+  response(): Response;
 }
 
 /** What a page may load and do: only what comes from the app itself. */
@@ -63,7 +66,11 @@ const CSP = {
   "base-uri": ["'none'"],
   "frame-ancestors": ["'none'"],
 } as const;
-export type Directive = keyof typeof CSP | "frame-src" | "object-src" | "style-src-attr";
+/** Without sources until the app adds some: `style-src` counts for the last, `default-src` for the others. */
+const MORE = ["frame-src", "object-src", "style-src-attr"] as const;
+export type Directive = keyof typeof CSP | (typeof MORE)[number];
+/** Means something only in quotes; without them it would be a host of that name. */
+const KEYWORD = /^(?:none|self|strict-dynamic|report-sample|unsafe-.*|wasm-unsafe-eval|(?:nonce|sha256|sha384|sha512)-[^.]*)$/i;
 
 /** The platform's route adds `strict-transport-security`. */
 const HEADERS: Readonly<Record<string, string>> = {
@@ -85,24 +92,30 @@ const TYPES: Readonly<Record<string, string>> = {
   css: "text/css; charset=utf-8",
   csv: "text/csv; charset=utf-8",
   gif: "image/gif",
+  htm: "text/html; charset=utf-8",
   html: "text/html; charset=utf-8",
   ico: "image/x-icon",
   jpeg: "image/jpeg",
   jpg: "image/jpeg",
   js: "text/javascript; charset=utf-8",
   json: "application/json; charset=utf-8",
+  m4a: "audio/mp4",
   map: "application/json; charset=utf-8",
   md: "text/markdown; charset=utf-8",
   mjs: "text/javascript; charset=utf-8",
+  mov: "video/quicktime",
   mp3: "audio/mpeg",
   mp4: "video/mp4",
+  ogg: "audio/ogg",
   otf: "font/otf",
   pdf: "application/pdf",
   png: "image/png",
   svg: "image/svg+xml; charset=utf-8",
   ttf: "font/ttf",
   txt: "text/plain; charset=utf-8",
+  vtt: "text/vtt; charset=utf-8",
   wasm: "application/wasm",
+  wav: "audio/wav",
   webm: "video/webm",
   webmanifest: "application/manifest+json; charset=utf-8",
   webp: "image/webp",
@@ -129,15 +142,16 @@ interface Body {
 interface File extends Body {
   readonly path: string;
   readonly type: string;
-  readonly maxAge: string;
+  readonly isPrivate: boolean;
+  readonly cache: string;
   readonly coded: readonly (Body & { readonly coding: string })[];
 }
 
 /** Reads the folder. A link, a file too many or one too large ends the start with a reason. */
 export async function loadWeb(options: WebOptions): Promise<Web> {
-  const { spa = false, include = [], immutable = [], maxFiles = 2_000, maxFileBytes = 8 * 1024 * 1024, maxBytes = 32 * 1024 * 1024 } = options;
+  const { spa = false, include = [], immutable = [], privateFolders = [], maxFiles = 2_000, maxFileBytes = 8 * 1024 * 1024, maxBytes = 32 * 1024 * 1024 } = options;
   const dir = options.dir instanceof URL ? fileURLToPath(options.dir) : options.dir;
-  const headers = { ...HEADERS, ...ownHeaders(options.headers ?? {}), "content-security-policy": policy(options.csp ?? {}) };
+  const headers = commonHeaders(options);
   const all = new Set(await list(dir, maxFiles));
 
   let total = 0;
@@ -163,17 +177,23 @@ export async function loadWeb(options: WebOptions): Promise<Web> {
     const coded = [];
     for (const { name, ending } of CODINGS) if (all.has(path + ending)) coded.push({ coding: name, ...(await read(path + ending)) });
     const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
-    const isForever = extension !== "html" && (hasHash(path) || immutable.some((folder) => path.startsWith(folder)));
+    const type = TYPES[extension] ?? UNKNOWN_TYPE;
+    const isPrivate = privateFolders.some((folder) => path.startsWith(folder));
+    const isForever = !type.startsWith("text/html") && (hasHash(path) || immutable.some((folder) => path.startsWith(folder)));
     files.set(path, {
       path,
       ...(await read(path)),
-      type: TYPES[extension] ?? UNKNOWN_TYPE,
-      maxAge: isForever ? "max-age=31536000, immutable" : "no-cache",
+      type,
+      isPrivate,
+      // A private file whatever its name: the browser asks each time, and so the session is asked for too.
+      cache: isPrivate ? "private, no-cache" : isForever ? "public, max-age=31536000, immutable" : "public, no-cache",
       coded,
     });
   }
-  for (const path of include) if (!files.has(path)) throw refused(`include names ${path}, which ${dir} does not have; write it from the folder on, as in /.well-known/security.txt`);
-  for (const folder of immutable) if (!/^\/.*\/$/.test(folder)) throw refused(`immutable names ${folder}; write a folder, as in /assets/`);
+  for (const path of include) if (!files.has(path)) throw refused(`include names ${path}, which ${dir} does not have as a file of its own; write it from the folder on, as in /.well-known/security.txt`);
+  for (const folder of [...immutable, ...privateFolders]) if (!folder.startsWith("/") || !folder.endsWith("/")) throw refused(`${folder} is no folder; write it as in /assets/`);
+  // One written wrongly would make its files public.
+  for (const folder of privateFolders) if (![...files.keys()].some((path) => path.startsWith(folder))) throw refused(`privateFolders names ${folder}, which has no file in ${dir}`);
   if (spa && !files.has("/index.html")) throw refused(`spa needs an index.html in ${dir}`);
 
   const find = (request: Request): Found | undefined => {
@@ -183,20 +203,26 @@ export async function loadWeb(options: WebOptions): Promise<Web> {
     const path = url === null ? undefined : decodedPath(url.pathname);
     if (url === null || path === undefined || isNotWeb(path)) return undefined;
     const file = files.get(path.endsWith("/") ? `${path}index.html` : path);
-    if (file !== undefined) return { path: file.path, response: (visibility) => answer(request, file, headers, visibility) };
+    if (file !== undefined) return found(file, () => answer(request, file, headers));
     // Without the slash the page's relative addresses would lead beside its folder.
     const inside = files.get(`${path}/index.html`);
     if (inside !== undefined) {
       const location = `${path.split("/").map(encodeURIComponent).join("/")}/${url.search}`;
-      return { path: inside.path, response: () => new Response(null, { status: 308, headers: { ...headers, location, "cache-control": "no-cache" } }) };
+      return found(inside, () => new Response(null, { status: 308, headers: { ...headers, location, "cache-control": inside.cache } }));
     }
     const index = spa && isPage(path) ? files.get("/index.html") : undefined;
-    if (index !== undefined) return { path: index.path, response: (visibility) => answer(request, index, headers, visibility) };
+    if (index !== undefined) return found(index, () => answer(request, index, headers));
     const missing = files.get("/404.html");
-    return missing && { path: missing.path, response: () => notFound(request, missing, headers) };
+    return missing && found(missing, () => notFound(request, missing, headers));
   };
-  return { find, handle: (request) => find(request)?.response(), files: [...files.keys()], leftOut };
+  const handle = (request: Request) => {
+    const file = find(request);
+    return file === undefined || file.isPrivate ? undefined : file.response();
+  };
+  return { find, handle, files: [...files.keys()], leftOut };
 }
+
+const found = ({ path, isPrivate }: File, response: () => Response): Found => ({ path, isPrivate, response });
 
 function refused(reason: string): Error {
   return new Error(`web files: ${reason}`);
@@ -212,6 +238,7 @@ async function list(dir: string, maxFiles: number): Promise<string[]> {
     });
     for (const entry of entries) {
       const path = `${folder}/${entry.name}`;
+      if (UNREACHABLE.test(entry.name)) throw refused(`${JSON.stringify(path)} can never be served: its name has a backslash or a control character`);
       if (entry.isDirectory()) folders.push(path);
       // A link could lead to any file of the image.
       else if (!entry.isFile()) throw refused(`${path} is no plain file`);
@@ -225,9 +252,11 @@ async function list(dir: string, maxFiles: number): Promise<string[]> {
 function policy(added: NonNullable<WebOptions["csp"]>): string {
   const directives = new Map<string, readonly string[]>(Object.entries(CSP));
   for (const [name, sources] of Object.entries(added)) {
+    if (!directives.has(name) && !MORE.some((other) => other === name)) throw refused(`csp does not know ${JSON.stringify(name)}`);
     for (const source of sources) {
       // A blank, comma or semicolon would begin another source, policy or directive.
       if (!/^[!-+\--:<-~]+$/.test(source) || source === "'none'") throw refused(`csp adds sources, and ${JSON.stringify(source)} in ${name} is none`);
+      if (KEYWORD.test(source)) throw refused(`csp: ${source} in ${name} needs quotes of its own: "'${source}'"`);
     }
     const all = [...(directives.get(name) ?? []), ...sources].filter((source) => source !== "'none'");
     if (all.length > 0) directives.set(name, all);
@@ -235,17 +264,27 @@ function policy(added: NonNullable<WebOptions["csp"]>): string {
   return [...directives].map(([name, sources]) => `${name} ${sources.join(" ")}`).join("; ");
 }
 
-function ownHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
-  const entries = Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value] as const);
-  for (const [name] of entries) if (OWN_HEADERS.includes(name)) throw refused(`headers cannot set ${name}${name === "content-security-policy" ? "; add to it with csp" : ", which follows from the file"}`);
-  return Object.fromEntries(entries);
+/** Of every answer. A name or a value that is no header ends the start, not the first request. */
+function commonHeaders({ headers = {}, csp = {} }: WebOptions): Record<string, string> {
+  const own = new Headers();
+  for (const [name, value] of Object.entries(headers)) {
+    try {
+      own.set(name, value);
+    } catch {
+      throw refused(`headers: ${JSON.stringify(name)} or its value ${JSON.stringify(value)} is not valid in a header`);
+    }
+  }
+  for (const name of own.keys()) if (OWN_HEADERS.includes(name)) throw refused(`headers cannot set ${name}${name === "content-security-policy" ? "; add to it with csp" : ", which follows from the file"}`);
+  return { ...HEADERS, ...Object.fromEntries(own), "content-security-policy": policy(csp) };
 }
+
+const UNREACHABLE = /[\\\p{Cc}]/u;
 
 /** The path as the file system would name it, decoded once. Nothing for one that is not valid or could mean another folder. */
 function decodedPath(pathname: string): string | undefined {
   try {
     const parts = pathname.split("/").map(decodeURIComponent);
-    return parts.some((part) => part === "." || part === ".." || /[/\\\p{Cc}]/u.test(part)) ? undefined : parts.join("/");
+    return parts.some((part) => part === "." || part === ".." || part.includes("/") || UNREACHABLE.test(part)) ? undefined : parts.join("/");
   } catch {
     return undefined;
   }
@@ -269,7 +308,7 @@ const WORD = beforeEnding("[a-z]?[A-Z]?[a-z]*[0-9]+[A-Z]?[a-z]*[0-9]*|[A-Z]+[0-9
  */
 export const hasHash = (path: string) => HASHED.test(path) && !WORD.test(path);
 
-function answer(request: Request, file: File, common: Readonly<Record<string, string>>, visibility: "public" | "private" = "public"): Response {
+function answer(request: Request, file: File, common: Readonly<Record<string, string>>): Response {
   const isHead = request.method === "HEAD";
   // A part is always one of the plain file, so parts of two answers fit together.
   const range = isHead ? null : request.headers.get("range");
@@ -279,7 +318,7 @@ function answer(request: Request, file: File, common: Readonly<Record<string, st
   const headers = new Headers({
     ...common,
     "content-type": file.type,
-    "cache-control": `${visibility}, ${file.maxAge}`,
+    "cache-control": file.cache,
     etag,
     "accept-ranges": "bytes",
     ...(file.coded.length > 0 ? { vary: "accept-encoding" } : {}),

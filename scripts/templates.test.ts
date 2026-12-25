@@ -181,10 +181,11 @@ test("the protocol package's browser entry does not reach the fake", async () =>
   }
 });
 
-test('the bun-app template is a Bun service with Postgres as its one package, scale-to-zero and a hardened Containerfile', async () => {
+test('the bun-app template is a Bun service with Postgres as its one package and a hardened Containerfile', async () => {
   const { manifest: app } = await manifest('bun-app');
   expect(app.kind).toBe('service');
-  expect(app.scaling).toEqual({ scale_to_zero: true, idle_seconds: 300, min_replicas: 0 });
+  // The platform refuses a release that asks for scaling, so a copy could not be released.
+  expect(app.scaling).toBeUndefined();
   expect(app.capabilities).toEqual({ postgres: true });
 
   const pkg = JSON.parse(await read('bun-app', 'package.json')) as {
@@ -222,6 +223,8 @@ test('the bun-app template is a Bun service with Postgres as its one package, sc
   const tests = ['**/*.test.ts', 'src/test-app.ts', 'src/kit/testing.ts', 'src/kit/dev.ts'];
   for (const entry of ['.git', '.env*', 'node_modules', ...tests]) expect(dockerignore).toContain(entry);
   expect(dockerignore).not.toContain('app.toml');
+  const gitignore = (await read('bun-app', '.gitignore')).split('\n');
+  for (const entry of ['node_modules', '.env*']) expect(gitignore).toContain(entry);
 
   // Everything the server reaches is in the image: Bun, the one package and the app.
   const root = new URL('../templates/bun-app/', import.meta.url).pathname;

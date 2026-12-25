@@ -1,8 +1,8 @@
 # bun-app
 
 A CRUD app in **TypeScript on Bun** with Postgres and one runtime package (the
-client `postgres`), as an OCI image for a Kata microVM that sleeps when nobody
-asks. Adding a feature: [AGENTS.md](AGENTS.md).
+client `postgres`), as an OCI image for a Kata microVM. Adding a feature:
+[AGENTS.md](AGENTS.md).
 
 ```sh
 bun install        # from bun.lock, like the image: commit it with every change of package.json
@@ -19,6 +19,25 @@ bun run start      # the production server
 `schema.ts` (server), `client.ts` (browser), `db.ts`, `http.ts`, `migrate.ts` with
 `migrations/` (how the files are read, checked and run, a copy of
 `@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which never reach the image.
+
+## After copying it
+
+1. **The name:** `bun-app` in `package.json`, `src/server.ts`, `src/routes.ts`
+   and `src/server.test.ts`.
+2. **The host:** `[network] public` in `app.toml`, one that the platform granted.
+   With any other the app is released all the same, and nobody reaches it.
+3. **Without a database,** take all of it out. `postgres = true` alone is not
+   enough: the server does not start without `DATABASE_URL`, and the platform
+   refuses migrations of an app that asks for no database.
+   - `app.toml`: `postgres = true`
+   - `migrations/`, its `COPY` in the `Containerfile`, and in `package.json` the
+     script `migrate` and `bun run migrate check` in `check`
+   - `src/items.ts` and `src/items.test.ts`, and its line in `src/routes.ts`
+   - what uses `db` or `sql` in `src/server.ts` and `src/context.ts`, and with it
+     `src/test-app.ts` and the tests in `src/server.test.ts` that need it
+   - `dev`: `bun --watch src/server.ts`; `src/kit/dev.ts` starts a database
+
+   `src/kit/` and the package `postgres` stay: `endpoint.ts` imports `db.ts`.
 
 ## What the platform gives, and what the app must keep
 
@@ -42,9 +61,8 @@ bun run start      # the production server
   but not their sum.
 - **`SIGTERM`** closes the port, finishes the open requests and exits 0. After
   10 s it cuts what is still open and exits 1.
-- **Sleep:** after `idle_seconds` without a request the app scales to zero and
-  the next request waits for the start, about 1 to 4 s (an estimate). Keep
-  nothing in memory that must survive.
+- **Memory:** a release or a restart starts the app anew. Keep nothing in memory
+  that must survive.
 - **Migrations:** the start runs what is missing in `migrations/`, in one
   transaction, and refuses psql commands, `CREATE EXTENSION` and `SECURITY
   DEFINER`, but does not see them in SQL that a file makes at run time
@@ -58,6 +76,9 @@ bun run start      # the production server
 
 ## Not here yet
 
+- **Sleep.** The platform refuses `[scaling]` in `app.toml` so far and runs one
+  copy. Once it can, the app scales to zero after `idle_seconds` without a
+  request, and the next one waits for the start.
 - **Sign-in. Every endpoint is public,** the deletes too. Before real data, add
   the user to `Context` in `createApp` (`src/server.ts`) and to every `where`.
 - **Pages.** The server answers JSON only. `client.ts` expects a page on the

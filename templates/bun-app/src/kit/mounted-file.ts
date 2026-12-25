@@ -2,11 +2,11 @@ import { promises as fs } from "node:fs";
 
 /** A file that nobody wrote to for so long is whole. */
 const SETTLED_MS = 2_000;
-/** A younger one is, once so many looks in a row found the same. Counted, since in a machine that stood still time alone says nothing. */
+/** A younger one is, once so many looks in a row found the same. Counted: where the machine or this app stands still, time alone says nothing. */
 const SAME_LOOKS = 8;
 const AGAIN_MS = 15;
-/** How long one that is missing or being written to is waited for. */
-const LIMIT_MS = 1_000;
+/** So often one that is missing, or another at each look, is looked at: for a second or more. */
+const MAX_LOOKS = 60;
 
 /** The version of each file that was found whole last: it is not waited for again. */
 const known = new Map<string, string>();
@@ -35,15 +35,15 @@ export async function mountedText(path: string, maxBytes: number, refuse: (why: 
 }
 
 async function whole(path: string, length: number, refuse: (why: string) => Error): Promise<Uint8Array> {
-  const from = performance.now();
   let last = "";
-  for (let looks = 0; ; ) {
+  let same = 0;
+  for (let looks = 1; ; looks += 1) {
     let why = "is being written to";
     try {
       const { bytes, version, modified } = await read(path, length);
-      looks = version === last ? looks + 1 : 1;
+      same = version === last ? same + 1 : 1;
       last = version;
-      if (version === known.get(path) || looks >= SAME_LOOKS || Date.now() - modified >= SETTLED_MS) {
+      if (version === known.get(path) || same >= SAME_LOOKS || Date.now() - modified >= SETTLED_MS) {
         known.set(path, version);
         return bytes;
       }
@@ -51,8 +51,9 @@ async function whole(path: string, length: number, refuse: (why: string) => Erro
       const code = (error as { code?: unknown }).code;
       why = `cannot be read (${typeof code === "string" ? code : "unknown reason"})`;
       if (code !== "ENOENT") throw refuse(why);
+      same = 0;
     }
-    if (performance.now() - from >= LIMIT_MS) throw refuse(why);
+    if (looks >= MAX_LOOKS && same < 2) throw refuse(why);
     await Bun.sleep(AGAIN_MS);
   }
 }

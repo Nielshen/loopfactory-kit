@@ -88,6 +88,20 @@ test("a machine that stands still in the middle of a write does not make it whol
   expect(await reading).toBe(`${value(1, PAGE)}the end`);
 });
 
+test("an app that is busy waits for longer, it does not refuse", async () => {
+  await Bun.write(file, "one");
+  let on = true;
+  const busy = (async () => {
+    while (on) {
+      Bun.sleepSync(40);
+      await new Promise((next) => setImmediate(next));
+    }
+  })();
+  expect(await read()).toBe("one");
+  on = false;
+  await busy;
+});
+
 test("one that was found whole is not waited for again, until it changes", async () => {
   await Bun.write(file, "one");
   await read();

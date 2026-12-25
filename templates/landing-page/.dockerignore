@@ -1,0 +1,9 @@
+.git
+.DS_Store
+.env*
+node_modules
+dist
+*.tsbuildinfo
+**/*.test.ts
+README.md
+tsconfig.json

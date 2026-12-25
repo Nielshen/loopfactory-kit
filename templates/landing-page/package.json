@@ -1,0 +1,17 @@
+{
+  "name": "landing-page",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "dev": "bun run build && bun --watch src/server.ts",
+    "start": "bun src/server.ts",
+    "check": "bun run typecheck && bun test",
+    "test": "bun test",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

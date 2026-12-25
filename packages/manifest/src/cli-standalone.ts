@@ -31,7 +31,8 @@ The app:
   --env <NAME=value>         a further variable, never a secret; repeatable
 
 What app.toml asks for comes from Secrets you make, <app>-postgres, <app>-nats,
-<app>-s3 and, for [login], <app>-oidc; NOTES.md lists their keys.
+<app>-s3 and, for [login] and [secrets], <app>-oidc and <app>-secrets; NOTES.md
+lists their keys.
   --postgres-ca              <app>-postgres also holds ca.crt
   --postgres-port <port>     the port of the Postgres pods (default 5432)
   --nats-url <url>           a NATS server without TLS and user, for <app>-nats
@@ -201,6 +202,7 @@ function context(values: Values, manifest: AppManifestV1): StandaloneContext {
     natsSecret: values["nats-url"] === undefined ? { name: `${name}-nats` } : undefined,
     s3Secret: { name: `${name}-s3` },
     oidcSecret: values.oidc || manifest.login ? { name: `${name}-oidc` } : undefined,
+    appSecret: manifest.secrets ? { name: `${name}-secrets` } : undefined,
     env: values.env && Object.fromEntries(values.env.map(variable)),
     allowEgress: values["allow-egress"]?.map(egress),
     openOutbound: values["open-outbound"],

@@ -10,6 +10,8 @@ import {
   MAX_IDLE_SECONDS,
   MAX_MANIFEST_BYTES,
   MAX_REPLICAS,
+  MAX_SECRETS,
+  MAX_SECRET_REASON,
   MIN_IDLE_SECONDS,
   MIN_MAX_REPLICAS,
   MIN_REPLICAS,
@@ -378,6 +380,35 @@ describe("[login]", () => {
   });
 });
 
+const GOOD_REASONS = ["send mail", "send mail through the provider, sender@example.com", `x ${"y".repeat(MAX_SECRET_REASON - 2)}`];
+const BAD_REASONS = ["", " ", "sk_live_4242", "send ", " send mail", "send\nmail now", "send\tmail", "send mail\u0007", "send\u2028mail now", `x ${"y".repeat(MAX_SECRET_REASON - 1)}`];
+const secretsToml = (reason: string) => `schema = 1\n[secrets]\nmail-key = ${JSON.stringify(reason).replaceAll("\u2028", "\\u2028")}\n`;
+
+describe("[secrets]", () => {
+  test("names each secret with what it is for", () => {
+    for (const reason of GOOD_REASONS) expect(parseAppManifest(secretsToml(reason))).toEqual({ manifest: { schema: 1, secrets: { "mail-key": reason } }, warnings: [] });
+    expect(parseAppManifest("schema = 1\n[secrets]\n")).toEqual({ manifest: { schema: 1, secrets: {} }, warnings: [] });
+  });
+
+  test("refuses a reason that may be the value, and does not repeat it", () => {
+    for (const reason of BAD_REASONS) {
+      const error = only(secretsToml(reason));
+      expect([reason, error.code, error.path]).toEqual([reason, "secret-reason", "secrets.mail-key"]);
+      if (reason.trim() !== "") expect(error.message).not.toContain(reason);
+    }
+  });
+
+  test("refuses other names, other types, too many, and a static site", () => {
+    expect(only('schema = 1\n[secrets]\nMAIL_KEY = "send mail"\n')).toMatchObject({ code: "name", path: "secrets.MAIL_KEY" });
+    expect(only("schema = 1\n[secrets]\nmail-key = true\n")).toMatchObject({ code: "type", path: "secrets.mail-key" });
+    expect(only('schema = 1\nsecrets = ["mail-key"]\n')).toMatchObject({ code: "type", path: "secrets" });
+    const many = (count: number) => `schema = 1\n[secrets]\n${Array.from({ length: count }, (_, i) => `key-${i} = "for number ${i}"\n`).join("")}`;
+    expect("manifest" in parseAppManifest(many(MAX_SECRETS))).toBe(true);
+    expect(only(many(MAX_SECRETS + 1))).toMatchObject({ code: "range", path: "secrets" });
+    expect(only('schema = 1\nkind = "static"\n[secrets]\nmail-key = "send mail"\n')).toMatchObject({ code: "incompatible", path: "secrets" });
+  });
+});
+
 describe("schema/app.v1.json agrees with the parser", () => {
   type Node = {
     properties?: Record<string, Node>;
@@ -425,6 +456,16 @@ describe("schema/app.v1.json agrees with the parser", () => {
     expect(needs?.if).toEqual({ required: ["login"] });
     expect(needs?.then).toEqual({ required: ["capabilities"], properties: { capabilities: { required: ["postgres"], properties: { postgres: { const: true } } } } });
     expect(root.allOf?.[0]?.then?.properties?.["login"] as unknown).toBe(false);
+  });
+
+  test("the same secrets: how many, and what a reason is", () => {
+    const secrets = p["secrets"] as unknown as { maxProperties: number; propertyNames: unknown; additionalProperties: { maxLength: number; pattern: string } };
+    expect(secrets.maxProperties).toBe(MAX_SECRETS);
+    expect(secrets.propertyNames).toEqual({ $ref: "#/$defs/name" });
+    const { maxLength, pattern } = secrets.additionalProperties;
+    expect(maxLength).toBe(MAX_SECRET_REASON);
+    for (const reason of [...GOOD_REASONS, ...BAD_REASONS]) expect([reason, reason.length <= maxLength && new RegExp(pattern).test(reason)]).toEqual([reason, "manifest" in parseAppManifest(secretsToml(reason))]);
+    expect(root.allOf?.[0]?.then?.properties?.["secrets"] as unknown).toBe(false);
   });
 
   test("the same platform capabilities", () => {

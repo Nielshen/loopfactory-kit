@@ -296,6 +296,19 @@
           }
         }
       }
+    },
+    "secrets": {
+      "type": "object",
+      "maxProperties": 20,
+      "description": "Secrets of the app's own, such as a mail provider's key: each name with what it is for, in two words or more. Never the value: it is set apart from this file, and the app finds it in a file of that name.",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 200,
+        "pattern": "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+(?: +[^\\s\\u0000-\\u001f\\u007f-\\u009f]+)+$"
+      }
     }
   },
   "allOf": [
@@ -349,7 +362,8 @@
           "service": {
             "maxItems": 0
           },
-          "login": false
+          "login": false,
+          "secrets": false
         }
       },
       "else": {

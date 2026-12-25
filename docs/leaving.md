@@ -90,6 +90,7 @@ things differ:
 | `blobstore` | `<app>-s3` | `region`, `bucket`, `access-key-id`, `secret-access-key`, `endpoint` (not for AWS) | `FILES_S3_*` |
 | `[login]` | `<app>-oidc` | `issuer`, `client-id`, `client-key`; `project` and `organisation` with Zitadel | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_KEY_FILE`, `OIDC_PROJECT`, `OIDC_ORGANISATION`, and `AUTH_HOSTS` from `public` |
 | no `[login]`; `--oidc` | `<app>-oidc` | `issuer`, `client-id`, `client-secret` (not for a public client) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` |
+| `[secrets]` | `<app>-secrets` | one for each name | files in `APP_SECRETS_DIR` |
 
 Good to know:
 
@@ -108,7 +109,8 @@ Good to know:
   text, so never a secret. `@loopfactory/files` needs
   `FILES_TENANT_QUOTA_BYTES`; the console template takes `ORIGIN`.
 - After a change to a Secret, restart the app:
-  `kubectl rollout restart deployment/<app>`.
+  `kubectl rollout restart deployment/<app>`. Not for `[secrets]`, if the app
+  reads the file each time, as `secret()` in the Bun template does.
 
 ## What is not included
 

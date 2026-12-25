@@ -34,7 +34,7 @@ export const MAX_REPLICAS = 10;
 
 /** The fields each table allows; anything else is refused. */
 export const KNOWN_FIELDS = {
-  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling", "login"],
+  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling", "login", "secrets"],
   network: ["outbound", "public"],
   capabilities: ["postgres", "blobstore", "keyvalue", "messaging", "platform"],
   keyvalue: ["buckets", "no_backup"],
@@ -54,7 +54,10 @@ export const PLATFORM_CAPABILITIES: readonly PlatformCapabilityV1[] = ["identity
 /** Whose users sign in; a closed list. */
 export const LOGIN_USERS: readonly LoginUsersV1[] = ["team"];
 
-/** App, service, bucket and stream names: a short DNS label. */
+export const MAX_SECRETS = 20;
+export const MAX_SECRET_REASON = 200;
+
+/** App, service, bucket, stream and secret names: a short DNS label. */
 const NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const TOP_LEVEL = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -146,6 +149,8 @@ class Validator {
     if (scaling) manifest.scaling = scaling;
     const login = this.login(doc["login"], effectiveKind, manifest);
     if (login) manifest.login = login;
+    const secrets = this.secrets(doc["secrets"], effectiveKind);
+    if (secrets) manifest.secrets = secrets;
 
     if (effectiveKind === "static") {
       this.checkStaticCompatibility(manifest);
@@ -285,6 +290,26 @@ class Validator {
       this.error("login-users", "login.users", `${why}; expected ${LOGIN_USERS.join(" or ")}`);
     }
     return known;
+  }
+
+  /** No message repeats a reason: somebody may have put the value there. */
+  private secrets(value: unknown, effectiveKind: AppKindV1): Record<string, string> | undefined {
+    if (value === undefined) return undefined;
+    if (!this.table(value, "secrets")) return undefined;
+    if (effectiveKind === "static") {
+      this.error("incompatible", "secrets", '[secrets] is not available for kind = "static" apps; everything a static site has, its visitors can read');
+      return undefined;
+    }
+    const entries = Object.entries(value);
+    if (entries.length > MAX_SECRETS) this.error("range", "secrets", `${entries.length} secrets; at most ${MAX_SECRETS} are allowed`);
+    const secrets: Record<string, string> = {};
+    for (const [name, reason] of entries) {
+      this.name(name, `secrets.${name}`);
+      if (typeof reason !== "string") this.error("type", `secrets.${name}`, `expected a string that says what the secret is for, found ${describe(reason)}`);
+      else if (!isReason(reason)) this.error("secret-reason", `secrets.${name}`, SECRET_REASON);
+      else secrets[name] = reason;
+    }
+    return secrets;
   }
 
   private checkStaticCompatibility(manifest: AppManifestV1): void {
@@ -616,6 +641,13 @@ function checkHostName(host: string): Problem | undefined {
     return { code: "host", message: "the top-level domain must start with a letter" };
   }
   return undefined;
+}
+
+const SECRET_REASON = `say in two words or more, on one line of at most ${MAX_SECRET_REASON} characters, what the secret is for; never its value, which does not belong into this file`;
+
+/** Two words at least, which a key or a password seldom has. */
+function isReason(reason: string): boolean {
+  return reason.length <= MAX_SECRET_REASON && /^[^\s\p{Cc}]+(?: +[^\s\p{Cc}]+)+$/u.test(reason);
 }
 
 function checkSubject(subject: string): Problem | undefined {

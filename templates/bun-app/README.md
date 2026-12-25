@@ -92,6 +92,14 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   LF or CRLF, spaces around a password or more than 8 KiB are refused. A file
   that is missing or refused counts as the database being away: 503, and the
   reason, without the content, in the log.
+- **Secrets of the app's own,** such as a mail provider's key: name each in
+  `[secrets]` in `app.toml` with what it is for, never the value, and call
+  `await secret("mail-key")` (`src/kit/secret.ts`) each time you need it. So a
+  changed value works without a restart; one kept in a variable does not. A
+  value that is missing or empty throws. On your machine, put each into a file
+  of that name in a directory outside the repository and start with
+  `APP_SECRETS_DIR=<that directory>`. The platform refuses `[secrets]` in
+  `app.toml` so far.
 - **Time limit:** a query, or a whole transaction, has 10 s, the wait for a
   connection included; then it is undone and answers 503. This needs **Postgres
   17 or later**. An older one limits each statement and each pause between two,

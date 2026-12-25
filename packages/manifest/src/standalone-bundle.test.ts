@@ -157,7 +157,7 @@ function misfits(object: KubeObject, all: readonly KubeObject[]): string[] {
     const mounts = container.volumeMounts.map((m) => m.name).sort();
     expect(mounts).toEqual(template.spec.volumes.map((v) => v.name).sort());
     for (const { name = "", value = "" } of container.env ?? []) {
-      if (value.startsWith("/")) need(container.volumeMounts.some((m) => value.startsWith(`${m.mountPath}/`)), `${name} names a file that is not mounted`);
+      if (value.startsWith("/")) need(container.volumeMounts.some((m) => `${value}/`.startsWith(`${m.mountPath}/`)), `${name} names a file or directory that is not mounted`);
     }
     expect(template.spec.securityContext).toMatchObject({ runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } });
     expect(container.securityContext).toEqual({ allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } });

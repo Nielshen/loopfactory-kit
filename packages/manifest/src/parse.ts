@@ -52,7 +52,7 @@ export const KNOWN_FIELDS = {
 export const SERVICE_RUNTIMES: readonly ServiceRuntimeV1[] = ["wasm", "native", "bun"];
 
 /** The platform's own services an app may ask for; a closed list. */
-export const PLATFORM_CAPABILITIES: readonly PlatformCapabilityV1[] = ["identity", "delivery", "insight"];
+export const PLATFORM_CAPABILITIES: readonly PlatformCapabilityV1[] = ["identity", "delivery", "insight", "secrets"];
 
 /** Whose users sign in; a closed list. */
 export const LOGIN_USERS: readonly LoginUsersV1[] = ["team"];

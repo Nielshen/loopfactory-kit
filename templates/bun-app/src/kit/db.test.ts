@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clientOptions, ConfigError, connect, type Database, DatabaseUnavailable, sqlState } from "./db.ts";
+import { clientOptions, ConfigError, connect, type Database, DatabaseUnavailable, PAUSE_MAX_S, poolOptions, sqlState } from "./db.ts";
 import { startPostgres, type TestPostgres } from "./testing.ts";
 
 describe("the environment", () => {
@@ -20,6 +20,22 @@ describe("the environment", () => {
       }
       expect(message).toContain("DATABASE_URL");
       expect(message).not.toContain("hunter2");
+    }
+  });
+
+  test("every pool has the short pause, with a password file or without", () => {
+    const file = { password: () => Promise.resolve("one"), refused: () => Promise.resolve(false), own: () => ({ ...file, worked: () => {} }) };
+    for (const [login, password] of [
+      [undefined, "p"],
+      [file, file.password],
+    ] as const) {
+      const pool = poolOptions(options("postgres://web:p@localhost/shop"), 3, 2_000, login);
+      expect(pool).toMatchObject({ max: 3, queue_timeout: 2, query_timeout: 2, connect_timeout: 2, cancel_timeout: 2, password });
+      const { backoff } = pool;
+      if (typeof backoff !== "function") throw new Error("the pool has the client's own pause");
+      // The client's own is 20 s by now, and counts each of the pool's first failures.
+      for (let more = 0; more < 20; more += 1) expect(backoff(3 + 20)).toBeWithin(PAUSE_MAX_S / 2, PAUSE_MAX_S + 1e-9);
+      expect(backoff(3)).toBeLessThanOrEqual(0.03);
     }
   });
 

@@ -133,7 +133,35 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
     );
   }
   // Without a file: the public CAs, and the file in NODE_EXTRA_CA_CERTS.
-  return { rejectUnauthorized: true, ...(caFile ? { ca: readFileSync(caFile, "utf8") } : {}) };
+  return caFile ? withCa(caFile) : { rejectUnauthorized: true };
+}
+
+/**
+ * The client copies these settings for each connection, so each reads the file
+ * anew: a new CA needs no restart. A file that is missing or cut short, as for a
+ * moment while it changes, leaves the CA as it was; it never trusts more.
+ */
+function withCa(file: string): { rejectUnauthorized: true; ca: string } {
+  // At the start such a file is an error: with an empty `ca` the client would go by the public CAs.
+  let last = readFileSync(file, "utf8");
+  if (!wholeCertificates(last)) throw new Error(`PGSSLROOTCERT: ${file} holds no whole certificate`);
+  return {
+    rejectUnauthorized: true,
+    get ca() {
+      try {
+        const text = readFileSync(file, "utf8");
+        if (wholeCertificates(text)) last = text;
+      } catch {
+        // As it was.
+      }
+      return last;
+    },
+  };
+}
+
+function wholeCertificates(text: string): boolean {
+  const count = (line: string) => text.split(`-----${line} CERTIFICATE-----`).length - 1;
+  return count("BEGIN") > 0 && count("BEGIN") === count("END");
 }
 
 type Settings = postgres.Options<Record<string, never>>;

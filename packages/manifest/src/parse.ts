@@ -12,7 +12,9 @@ import type {
   NetworkV1,
   OutboundHost,
   ParseResult,
+  PasswordFileFormV1,
   PlatformCapabilityV1,
+  PostgresV1,
   ScalingV1,
   ServiceRuntimeV1,
   ServiceV1,
@@ -34,7 +36,7 @@ export const MAX_REPLICAS = 10;
 
 /** The fields each table allows; anything else is refused. */
 export const KNOWN_FIELDS = {
-  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling", "login", "secrets"],
+  root: ["schema", "network", "capabilities", "call", "service", "kind", "static", "scaling", "login", "secrets", "postgres"],
   network: ["outbound", "public"],
   capabilities: ["postgres", "blobstore", "keyvalue", "messaging", "platform"],
   keyvalue: ["buckets", "no_backup"],
@@ -44,6 +46,7 @@ export const KNOWN_FIELDS = {
   static: ["dir", "spa"],
   scaling: ["scale_to_zero", "idle_seconds", "min_replicas", "max_replicas"],
   login: ["users", "native"],
+  postgres: ["password_file"],
 } as const;
 
 export const SERVICE_RUNTIMES: readonly ServiceRuntimeV1[] = ["wasm", "native", "bun"];
@@ -53,6 +56,9 @@ export const PLATFORM_CAPABILITIES: readonly PlatformCapabilityV1[] = ["identity
 
 /** Whose users sign in; a closed list. */
 export const LOGIN_USERS: readonly LoginUsersV1[] = ["team"];
+
+/** The forms of the database's password file an app can read; a closed list. */
+export const PASSWORD_FILE_FORMS: readonly PasswordFileFormV1[] = [2];
 
 export const MAX_SECRETS = 20;
 export const MAX_SECRET_REASON = 200;
@@ -151,6 +157,8 @@ class Validator {
     if (login) manifest.login = login;
     const secrets = this.secrets(doc["secrets"], effectiveKind);
     if (secrets) manifest.secrets = secrets;
+    const postgres = this.postgres(doc["postgres"], effectiveKind, manifest);
+    if (postgres) manifest.postgres = postgres;
 
     if (effectiveKind === "static") {
       this.checkStaticCompatibility(manifest);
@@ -319,6 +327,32 @@ class Validator {
       else secrets[name] = reason;
     }
     return secrets;
+  }
+
+  /** After `capabilities`, which it needs. */
+  private postgres(value: unknown, effectiveKind: AppKindV1, manifest: AppManifestV1): PostgresV1 | undefined {
+    if (value === undefined) return undefined;
+    if (!this.table(value, "postgres")) return undefined;
+    this.unknownFields(value, KNOWN_FIELDS.postgres, "postgres");
+    if (effectiveKind === "static") {
+      this.error("incompatible", "postgres", '[postgres] is not available for kind = "static" apps; a static site has no database');
+      return undefined;
+    }
+    if (manifest.capabilities?.postgres !== true) {
+      this.error("incompatible", "postgres", "[postgres] needs postgres = true in [capabilities]; an app without a database leaves it out");
+    }
+    const form = value["password_file"];
+    if (form === undefined) return {};
+    if (typeof form !== "bigint") {
+      this.error("type", "postgres.password_file", `expected the integer ${PASSWORD_FILE_FORMS.join(" or ")}, found ${describe(form)}`);
+      return undefined;
+    }
+    const known = PASSWORD_FILE_FORMS.find((one) => BigInt(one) === form);
+    if (known === undefined) {
+      this.error("password-file", "postgres.password_file", `form ${form} is not known; expected ${PASSWORD_FILE_FORMS.join(" or ")}, and only with code that reads it: the password now in line 1, the next one in line 2`);
+      return undefined;
+    }
+    return { password_file: known };
   }
 
   private checkStaticCompatibility(manifest: AppManifestV1): void {

@@ -43,6 +43,34 @@ describe("the environment", () => {
   });
 });
 
+test("a refused query is known in a minified bundle too, and an error of the system is none", async () => {
+  const postgres = await startPostgres();
+  const built = await Bun.build({
+    entrypoints: ["./app.ts"],
+    root: import.meta.dir,
+    target: "bun",
+    minify: true,
+    files: {
+      "./app.ts": `import { connect, sqlState } from "${import.meta.dir}/db.ts";
+        export const refused = (url: string) => {
+          const db = connect({ DATABASE_URL: url });
+          return db.sql\`select * from nope\`.catch(sqlState).finally(() => db.close());
+        };`,
+    },
+  });
+  const dir = await mkdtemp(join(tmpdir(), "bun-app-bundle-"));
+  try {
+    const file = join(dir, "app.js");
+    await Bun.write(file, (await built.outputs[0]?.text()) ?? "");
+    const { refused } = (await import(file)) as { refused: (url: string) => Promise<unknown> };
+    expect(await refused(postgres.url)).toBe("42P01");
+  } finally {
+    await postgres.close();
+    await rm(dir, { recursive: true });
+  }
+  expect(sqlState(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))).toBeUndefined();
+}, 30_000);
+
 describe("queries", () => {
   let postgres: TestPostgres;
   let db: Database;

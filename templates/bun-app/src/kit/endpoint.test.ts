@@ -12,7 +12,7 @@ const fail = (error: () => unknown) =>
   });
 // Like the client's own, which db.test.ts reads: these tests also run in an app without the client.
 const postgresError = (state: string) =>
-  Object.assign(new Error("duplicate key"), { name: "PostgresError", code: state, detail: "Key (email)=(a@example.com) already exists." });
+  Object.assign(new Error("duplicate key"), { name: "PostgresError", severity: "ERROR", code: state, detail: "Key (email)=(a@example.com) already exists." });
 
 const routes = {
   "GET /things/:id": endpoint(

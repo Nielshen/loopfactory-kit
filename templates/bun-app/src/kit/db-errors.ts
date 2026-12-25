@@ -11,9 +11,14 @@ export class DatabaseUnavailable extends Error {
   }
 }
 
-/** The SQLSTATE of a refused query, such as `23505` for a unique violation. By the name the client gives its error. */
+/**
+ * The SQLSTATE of a refused query, such as `23505` for a unique violation. By
+ * the fields and not the name, which a minified bundle changes: the client
+ * gives every error of the server a severity, and those of the system, whose
+ * code may be as long (`EPIPE`), have none.
+ */
 export function sqlState(error: unknown): string | undefined {
-  if (!(error instanceof Error) || error.name !== "PostgresError") return undefined;
+  if (!(error instanceof Error) || !("severity" in error)) return undefined;
   const { code } = error as { code?: unknown };
-  return typeof code === "string" ? code : undefined;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
 }

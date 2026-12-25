@@ -36,6 +36,7 @@ never reach the image.
    - `src/items.ts` and `src/items.test.ts`, and its line in `src/routes.ts`
    - what uses `db` or `sql` in `src/server.ts` and `src/context.ts`, and with it
      `src/test-app.ts` and the tests in `src/server.test.ts` that need it
+   - in `AGENTS.md` the migrations, the steps of a table and the rules on SQL
    - `dev`: `bun --watch src/server.ts`; `src/kit/dev.ts` starts a database
    - in `src/kit/`: `db.ts`, `migrate.ts`, `migrations/`, `testing.ts`, `dev.ts`
      and the tests of the first two; then the packages `postgres` and

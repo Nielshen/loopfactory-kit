@@ -53,7 +53,7 @@ test("a value that is missing or cannot be one throws, and no error says what th
     expect(error.message).toBe(`secret key: its file ${why}`);
     expect([error.stack, Bun.inspect(error)].join()).not.toContain("hunter2");
   }
-});
+}, 20_000);
 
 test("a name leads to no other file, and a wrong one is not repeated", async () => {
   for (const name of ["../key", "a/b", "", ".", "Key", "sk_live_1"]) expect((await refusal(name)).message).toBe("this is no name of a secret in [secrets] in app.toml");

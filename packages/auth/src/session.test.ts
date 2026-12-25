@@ -1,0 +1,232 @@
+import { describe, expect, test } from "bun:test";
+import { AuthError } from "./index.ts";
+import { alice, Browser, failure, member, MINUTE, ORIGIN, prepare, setup } from "./test-setup.ts";
+
+prepare();
+
+const code = (error: unknown) => (error instanceof AuthError ? `${error.status} ${error.code}` : error);
+
+describe("a request that can change something, with the user's cookie", () => {
+  const foreign: Record<string, Record<string, string>> = {
+    "from a neighbour under the same domain": { origin: "https://other.example.com", "sec-fetch-site": "same-site" },
+    "from another site": { origin: "https://evil.example.net", "sec-fetch-site": "cross-site" },
+    "without an Origin": {},
+    "with an empty Origin": { origin: "" },
+    "with the Origin of a page that hides itself": { origin: "null" },
+    "from the app's other host": { origin: "https://www.example.com" },
+    "over plain http": { origin: "http://hub.example.com" },
+    "from another port": { origin: "https://hub.example.com:8443" },
+    "with an Origin that only begins like ours": { origin: `${ORIGIN}.evil.example.net` },
+    "with our Origin, but the browser says same-site": { origin: ORIGIN, "sec-fetch-site": "same-site" },
+  };
+  for (const [name, headers] of Object.entries(foreign)) {
+    test(`${name}: refused, whatever the method, and the session goes on`, async () => {
+      const world = setup();
+      const browser = new Browser(world);
+      await browser.signIn();
+      for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+        const request = browser.request("/api/items", { method, headers });
+        expect(code(await failure(world.auth.session(request)))).toBe("403 cross_site");
+        expect(code(await failure(world.auth.requireRole(request, "member")))).toBe("403 cross_site");
+      }
+      expect((await browser.open("/auth/logout", { method: "POST", headers })).status).toBe(403);
+      expect((await browser.session())?.user.id).toBe("alice");
+    });
+  }
+
+  test("a WebSocket opened by a neighbour is refused, by the app's own page not", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    const upgrade = { connection: "Upgrade", upgrade: "websocket" };
+    const theirs = browser.request("/live", { headers: { ...upgrade, origin: "https://other.example.com" } });
+    expect(code(await failure(world.auth.session(theirs)))).toBe("403 cross_site");
+    expect((await world.auth.session(browser.request("/live", { headers: { ...upgrade, origin: ORIGIN } })))?.user.id).toBe("alice");
+  });
+
+  test("from the app's own page it goes through, also where the browser sends no Sec-Fetch-Site", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    expect((await world.auth.session(browser.post("/api/items")))?.user.id).toBe("alice");
+    expect((await world.auth.session(browser.request("/api/items", { method: "POST", headers: { origin: ORIGIN } })))?.user.id).toBe("alice");
+  });
+
+  test("at a host we do not know nothing goes through", async () => {
+    const world = setup();
+    const browser = new Browser(world, "https://evil.example.net");
+    browser.cookies.set("__Host-session", "A".repeat(43));
+    expect(code(await failure(world.auth.session(browser.post("/api/items"))))).toBe("403 cross_site");
+  });
+
+  test("without a cookie there is nothing to guard: nobody asks", async () => {
+    const { auth } = setup();
+    expect(await auth.session(new Request(`${ORIGIN}/api/items`, { method: "POST" }))).toBeUndefined();
+  });
+});
+
+describe("a session", () => {
+  test("ends after an hour without use, and lives on with it", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    for (let i = 0; i < 3; i += 1) {
+      world.later(59 * MINUTE);
+      expect((await browser.session())?.user.id).toBe("alice");
+    }
+    world.later(60 * MINUTE);
+    expect(await browser.session()).toBeUndefined();
+  });
+
+  test("ends twelve hours after the sign-in, whatever the use", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    for (let i = 0; i < 23; i += 1) {
+      world.later(30 * MINUTE);
+      expect(await browser.session()).toBeDefined();
+    }
+    world.later(30 * MINUTE);
+    expect(await browser.session()).toBeUndefined();
+  });
+
+  test("a shorter limit holds for sessions that are open already", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    world.later(6 * MINUTE);
+    const strict = setup({ idleMs: 5 * MINUTE, keyFile: world.keyFile }, { now: world.now });
+    expect(await strict.auth.session(browser.request("/"))).toBeUndefined();
+    expect(await browser.session()).toBeDefined();
+  });
+
+  test("is written to at most once a minute", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    const seen = async () => (await world.database.query<{ at: Date }>("SELECT seen_at AS at FROM auth_sessions")).rows[0]?.at.getTime();
+    const start = world.now();
+    world.later(MINUTE - 1);
+    await browser.session();
+    expect(await seen()).toBe(start);
+    world.later(1);
+    await browser.session();
+    expect(await seen()).toBe(world.now());
+  });
+
+  test("a made-up or broken cookie is nobody", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    for (const value of ["A".repeat(43), "' OR 1=1 --", "", "A".repeat(100_000)]) {
+      browser.cookies.set("__Host-session", value);
+      expect(await browser.session()).toBeUndefined();
+    }
+  });
+
+  test("the rows of sessions and sign-ins that ran out go at the next one", async () => {
+    const world = setup();
+    await new Browser(world).signIn();
+    await new Browser(world).start();
+    world.later(60 * MINUTE);
+    await new Browser(world).signIn(member("bob"));
+    expect([await world.count("auth_sessions"), await world.count("auth_sign_ins")]).toEqual([1, 0]);
+  });
+
+  test("endSessionsOf ends all of one user, and nobody else's", async () => {
+    const world = setup();
+    const [phone, laptop, bob] = [new Browser(world), new Browser(world), new Browser(world)];
+    await phone.signIn();
+    await laptop.signIn();
+    await bob.signIn(member("bob"));
+    expect(await world.auth.endSessionsOf("alice")).toBe(2);
+    expect([await phone.session(), await laptop.session()]).toEqual([undefined, undefined]);
+    expect((await bob.session())?.user.id).toBe("bob");
+    expect(await world.auth.endSessionsOf("alice")).toBe(0);
+  });
+});
+
+test("requireRole: one of the roles, 403 with others, 401 for nobody", async () => {
+  const world = setup();
+  const browser = new Browser(world);
+  const ask = (...roles: [string, ...string[]]) => world.auth.requireRole(browser.request("/admin"), ...roles);
+  expect(code(await failure(ask("member")))).toBe("401 unauthenticated");
+  await browser.signIn(member("alice", ["member"]));
+  expect((await ask("owner", "member")).user.id).toBe("alice");
+  const error = await failure(ask("owner"));
+  expect(code(error)).toBe("403 forbidden");
+  const response = (error as AuthError).response();
+  expect([response.status, await response.json()]).toEqual([403, { error: "forbidden" }]);
+});
+
+describe("signing out", () => {
+  const signOut = (browser: Browser) => browser.open("/auth/logout", { method: "POST", headers: { origin: ORIGIN, "sec-fetch-site": "same-origin" } });
+  const next = async (response: Response) => /content="0;url=([^"]+)"/.exec(await response.text())?.[1]?.replaceAll("&amp;", "&");
+
+  test("ends the session here and leads to the end of the one at the issuer, without a token", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    const cookie = browser.cookies.get("__Host-session") ?? "";
+    const response = await signOut(browser);
+    expect(response.status).toBe(200);
+    const url = new URL((await next(response)) ?? "");
+    expect([url.origin + url.pathname, Object.fromEntries(url.searchParams)]).toEqual([
+      "https://id.example.com/end",
+      { client_id: "client-1", post_logout_redirect_uri: `${ORIGIN}/` },
+    ]);
+    expect(browser.cookies.has("__Host-session")).toBe(false);
+    // The cookie kept by somebody opens nothing any more.
+    browser.cookies.set("__Host-session", cookie);
+    expect(await browser.session()).toBeUndefined();
+    expect(world.events.at(-1)).toEqual({ type: "signed-out", userId: "alice" });
+  });
+
+  test("ends it here also while the issuer is away", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    world.later(61 * MINUTE);
+    await browser.signIn();
+    world.later(59 * MINUTE);
+    world.issuer.intercept = () => new Response(null, { status: 503 });
+    world.later(MINUTE - 1);
+    expect(await next(await signOut(browser))).toContain("https://id.example.com/end");
+    await world.database.exec("TRUNCATE auth_sessions");
+    world.later(1);
+    expect(await next(await signOut(browser))).toBe(`${ORIGIN}/`);
+    expect(world.events.at(-1)).toEqual({ type: "issuer-sign-out-failed", reason: "discovery" });
+  });
+
+  test("called for a plain link it refuses, since any page can hold one", async () => {
+    const world = setup();
+    const browser = new Browser(world);
+    await browser.signIn();
+    expect((await world.auth.signOut(browser.request("/leave"))).status).toBe(403);
+    expect(await browser.session()).toBeDefined();
+  });
+
+  test("an issuer without such an address: back to the app", async () => {
+    const world = setup();
+    world.issuer.intercept = (url) =>
+      url.pathname.startsWith("/.well-known")
+        ? Response.json({ issuer: "https://id.example.com", authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/token", jwks_uri: "https://id.example.com/keys" })
+        : undefined;
+    const browser = new Browser(world);
+    await browser.signIn(alice);
+    expect(await next(await signOut(browser))).toBe(`${ORIGIN}/`);
+  });
+});
+
+test("the three addresses and their methods; any other path is the app's", async () => {
+  const world = setup();
+  const browser = new Browser(world);
+  for (const [method, path, allow] of [
+    ["POST", "/auth/login", "GET"],
+    ["POST", "/auth/callback", "GET"],
+    ["GET", "/auth/logout", "POST"],
+  ] as const) {
+    const response = await browser.open(path, { method });
+    expect([path, response.status, response.headers.get("allow")]).toEqual([path, 405, allow]);
+  }
+  for (const path of ["/", "/auth", "/auth/login/", "/auth/other"]) expect(await world.auth.handle(browser.request(path))).toBeUndefined();
+});

@@ -114,6 +114,10 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
   on npm, or a copy of its parser in `src/kit/`.
 - **Sign-in. Every endpoint is public,** the deletes too. Before real data, add
   the user to `Context` in `createApp` (`src/server.ts`) and to every `where`.
+  `@loopfactory/auth` fits as it is: its `0001_auth.sql` as your next migration,
+  `db` as its `sql`, its `handle` before the app's own handler, its `session` in
+  `createApp`. It is not on npm yet, and the platform refuses `[login]` in
+  `app.toml` so far.
 - **Pages.** The server answers JSON only. `client.ts` expects a page on the
   same origin; a page needs its own `content-security-policy`.
 - **Files.** `@loopfactory/files` fits as it is: take its `0001_files.sql` as

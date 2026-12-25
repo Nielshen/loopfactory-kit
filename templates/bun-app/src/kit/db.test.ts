@@ -379,6 +379,19 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
   test("the platform's CA file verifies the server", async () => {
     expect(await query("localhost", "ca.crt")).toEqual([{ a: 1 }]);
   });
+  test("the client gets the certificates of the file, however they are joined or labelled", async () => {
+    const [ca, other] = await Promise.all(["ca.crt", "other.crt"].map(async (name) => (await Bun.file(file(name)).text()).trim())) as [string, string];
+    for (const [what, text] of Object.entries({
+      joined: other + ca,
+      "a BOM": `\uFEFF${ca}`,
+      "text around": `the CA: ${ca}\nand another: ${other}\nthe end`,
+      CRLF: `${other}\n${ca}\n`.replaceAll("\n", "\r\n"),
+      "the old label": `${other}\n${ca}`.replaceAll(" CERTIFICATE", " X509 CERTIFICATE"),
+    })) {
+      await Bun.write(file("form.crt"), text);
+      expect([what, await query("localhost", "form.crt")]).toEqual([what, [{ a: 1 }]]);
+    }
+  });
   test("another CA, another name and a missing file are refused", async () => {
     await expect(query("localhost", "other.crt")).rejects.toThrow("certificate");
     await expect(query("127.0.0.1", "ca.crt")).rejects.toThrow("does not match");
@@ -394,6 +407,8 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
       await expect(signIn()).rejects.toThrow("certificate");
       // Both, as while the server's certificate changes from one to the other.
       await Bun.write(file("bundle.crt"), other + ca);
+      expect(await signIn()).toEqual([{ a: 1 }]);
+      await Bun.write(file("bundle.crt"), other.trim() + ca.trim());
       expect(await signIn()).toEqual([{ a: 1 }]);
       // While the file is being replaced, what it held last goes on.
       for (const cut of ["", ca.slice(0, 200), other + ca.slice(0, 200), broken(ca), other + broken(ca)]) {

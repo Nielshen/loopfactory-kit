@@ -145,14 +145,14 @@ function tls(url: URL, caFile: string | undefined): false | { rejectUnauthorized
  */
 function withCa(file: string): { rejectUnauthorized: true; ca: string } {
   // At the start such a file is an error: with an empty `ca` the client would go by the public CAs.
-  let last = readFileSync(file, "utf8");
-  if (!wholeCertificates(last)) throw new ConfigError(`PGSSLROOTCERT: ${file} has no certificate, or a broken one`);
+  const first = certificates(readFileSync(file, "utf8"));
+  if (first === undefined) throw new ConfigError(`PGSSLROOTCERT: ${file} has no certificate, or a broken one`);
+  let last = first;
   return {
     rejectUnauthorized: true,
     get ca() {
       try {
-        const text = readFileSync(file, "utf8");
-        if (wholeCertificates(text)) last = text;
+        last = certificates(readFileSync(file, "utf8")) ?? last;
       } catch {
         // As it was.
       }
@@ -161,15 +161,17 @@ function withCa(file: string): { rejectUnauthorized: true; ca: string } {
   };
 }
 
-function wholeCertificates(text: string): boolean {
-  const begin = "-----BEGIN CERTIFICATE-----";
-  const [, ...certificates] = text.split(begin);
+/**
+ * The certificates of the file, written anew, so that the client gets what was
+ * read here and nothing else; undefined without one, or if one is broken.
+ */
+function certificates(text: string): string | undefined {
+  const found = text.split(/(?=-----BEGIN (?:X509 )?CERTIFICATE-----)/).filter((one) => one.startsWith("-----BEGIN "));
   try {
-    for (const rest of certificates) new X509Certificate(begin + rest);
+    return found.map((one) => new X509Certificate(one).toString()).join("\n") || undefined;
   } catch {
-    return false;
+    return undefined;
   }
-  return certificates.length > 0;
 }
 
 type Settings = postgres.Options<Record<string, never>>;

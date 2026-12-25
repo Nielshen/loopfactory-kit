@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { promises as fs } from "node:fs";
-import { appendFile, mkdir, mkdtemp, open, rename, rm, symlink, utimes } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, open, rename, rm, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mountedText } from "./mounted-file.ts";
@@ -81,12 +81,12 @@ test("a machine that stands still in the middle of a write does not make it whol
   await writing.write(value(1, PAGE));
   const reading = read();
   await Bun.sleep(20);
-  Bun.sleepSync(300);
+  Bun.sleepSync(2_500);
   await Bun.sleep(1);
   await writing.write("the end");
   await writing.close();
   expect(await reading).toBe(`${value(1, PAGE)}the end`);
-});
+}, 20_000);
 
 test("an app that is busy waits for longer, it does not refuse", async () => {
   await Bun.write(file, "one");
@@ -119,14 +119,75 @@ test("one that was found whole is not waited for again, until it changes", async
   }
 });
 
-test("a file that rests is read at once, an empty one too", async () => {
-  await Bun.write(file, "");
-  const before = new Date(Date.now() - 5_000);
-  await utimes(file, before, before);
-  const opened = spyOn(fs, "open");
+test("one that its reader may not open yet is waited for, and refused if that stays so", async () => {
+  await Bun.write(file, "one");
+  await chmod(file, 0);
+  const reading = read();
+  await Bun.sleep(60);
+  await chmod(file, 0o400);
+  expect(await reading).toBe("one");
+  await chmod(file, 0);
+  await expect(read()).rejects.toThrow("cannot be read (EACCES)");
+}, 20_000);
+
+test("one that goes while it is read is missing", async () => {
+  await Bun.write(file, "one");
+  const reading = read();
+  await Bun.sleep(50);
+  await rm(file);
+  await expect(reading).rejects.toThrow("cannot be read (ENOENT)");
+}, 20_000);
+
+test("one that comes at the last moment is still read to its end", async () => {
+  await Bun.write(file, "one");
+  let looks = 0;
+  const real = fs.open.bind(fs);
+  const opened = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    looks += 1;
+    if (looks < 148) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    return real(...args);
+  });
   try {
-    expect(await read()).toBe("");
-    expect(opened).toHaveBeenCalledTimes(1);
+    expect(await read()).toBe("one");
+  } finally {
+    opened.mockRestore();
+  }
+}, 20_000);
+
+test("one that grows while its time stands still is not whole", async () => {
+  const at = new Date(1_700_000_000_000);
+  await Bun.write(file, "0");
+  const growing = (async () => {
+    for (let i = 1; i <= 30; i += 1) {
+      await appendFile(file, `,${i}`);
+      await utimes(file, at, at);
+      await Bun.sleep(10);
+    }
+  })();
+  await Bun.sleep(20);
+  expect(await read()).toEndWith(",30");
+  await growing;
+});
+
+test("a file that grew between the reading and the look at its size is not whole", async () => {
+  await Bun.write(file, "half");
+  const real = fs.open.bind(fs);
+  let first = true;
+  const opened = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    const handle = await real(...args);
+    if (!first) return handle;
+    first = false;
+    const stat = handle.stat.bind(handle);
+    handle.stat = (async () => {
+      // Meanwhile it is written to its end, and another reader finds it whole.
+      await appendFile(file, " and half");
+      await read();
+      return stat();
+    }) as typeof handle.stat;
+    return handle;
+  });
+  try {
+    expect(await read()).toBe("half and half");
   } finally {
     opened.mockRestore();
   }
@@ -147,9 +208,12 @@ test("one that is replaced whole is the old or the new one", async () => {
   expect(await read()).toBe("two");
 });
 
-test("one that never rests, stays away or cannot be read is refused, and says which", async () => {
+test("one that stays away or cannot be read is refused, and says which", async () => {
   await expect(read()).rejects.toThrow("cannot be read (ENOENT)");
   await expect(read(dir)).rejects.toThrow("cannot be read (EISDIR)");
+}, 20_000);
+
+test("one that never rests is refused", async () => {
   await Bun.write(file, "x");
   let on = true;
   const writing = (async () => {
@@ -158,7 +222,7 @@ test("one that never rests, stays away or cannot be read is refused, and says wh
   await expect(read()).rejects.toThrow("is being written to");
   on = false;
   await writing;
-});
+}, 20_000);
 
 test("no more is read than allowed", async () => {
   await Bun.write(file, "x".repeat(MAX));

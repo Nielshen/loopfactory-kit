@@ -58,7 +58,7 @@ describe("the file", () => {
     await rm(file);
     await expect(source.password()).rejects.toThrow("cannot be read (ENOENT)");
     await expect(passwordFile(dir).password()).rejects.toThrow("DATABASE_PASSWORD_FILE: the file cannot be read (E");
-  });
+  }, 20_000);
 
   test("gives the other password after a refusal, and `current` again after a change", async () => {
     const source = passwordFile(file);
@@ -540,7 +540,8 @@ describe("signing in", () => {
       expect(error.message).toContain("DATABASE_PASSWORD_FILE: the file cannot be read (E");
       expect([error.stack, Bun.inspect(error), Bun.inspect(error.cause), JSON.stringify(error)].join()).not.toContain("hunter2");
     }
-  });
+    // Long: each missing file is waited for.
+  }, 30_000);
 
   test("the file wins over a password in the URL, which does not stand in for it either", async () => {
     postgres.password = "one";
@@ -553,7 +554,7 @@ describe("signing in", () => {
     const plain = connect({ DATABASE_URL: url });
     expect(await plain.sql`select 1 as a`).toEqual([{ a: 1 }]);
     await plain.close();
-  });
+  }, 20_000);
 
   test("refused before the server asked for a password, as by pg_hba.conf: once, and not tried again", async () => {
     await Bun.write(file, "one");
@@ -605,5 +606,5 @@ describe("signing in", () => {
     await Bun.write(file, "one");
     await db.ready(5_000);
     await works();
-  }, 10_000);
+  }, 20_000);
 });

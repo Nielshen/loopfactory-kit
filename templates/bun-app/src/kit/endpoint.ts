@@ -253,7 +253,7 @@ function toHttpError(error: unknown, read: boolean): HttpError {
 }
 
 /** For the log. Postgres's `detail` holds the row's values, so it stays out. */
-function describe(error: unknown): Record<string, unknown> {
+export function describe(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) return { error: String(error) };
   const state = sqlState(error);
   return {

@@ -243,7 +243,9 @@ return async (request) => {
   every other file go out as `private, no-store`: they are not to be kept.
 - **The browser's Back button** may still show the last private page after a
   sign-out, with the data it had loaded: a browser can keep the whole page in memory
-  and ask nobody. On a shared computer, close the window.
+  and ask nobody. Call `neverFromHistory()` from `@loopfactory/auth/browser` in the
+  script of each private page: it hides the page when it is left and loads it anew.
+  On a shared computer, close the browser.
 - Never decide by the address: `/%6dembers/` is `/members/` too. `found.path` is the
   file that would go out.
 - `privateFolders: ["/"]` for an app that has nothing public.

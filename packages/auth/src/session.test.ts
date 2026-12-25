@@ -273,7 +273,7 @@ describe("signing out", () => {
     await browser.signIn();
     const cookie = browser.cookies.get("__Host-session") ?? "";
     const response = await signOut(browser);
-    expect(response.status).toBe(200);
+    expect([response.status, response.headers.get("clear-site-data"), response.headers.get("cache-control")]).toEqual([200, '"cache"', "no-store"]);
     const url = new URL((await next(response)) ?? "");
     expect([url.origin + url.pathname, Object.fromEntries(url.searchParams)]).toEqual([
       "https://id.example.com/end",
@@ -304,14 +304,17 @@ describe("signing out", () => {
 
   test("at a host we do not know it refuses, though page and host agree", async () => {
     const stranger = new Browser(setup(), "https://evil.example.net");
-    expect((await stranger.open("/auth/logout", { method: "POST", headers: { origin: "https://evil.example.net" } })).status).toBe(403);
+    const response = await stranger.open("/auth/logout", { method: "POST", headers: { origin: "https://evil.example.net" } });
+    expect([response.status, response.headers.get("clear-site-data")]).toEqual([403, null]);
   });
 
   test("called for a plain link it refuses, since any page can hold one", async () => {
     const world = setup();
     const browser = new Browser(world);
     await browser.signIn();
-    expect((await world.auth.signOut(browser.request("/leave"))).status).toBe(403);
+    const response = await world.auth.signOut(browser.request("/leave"));
+    // Else a foreign page could empty the browser's cache of this app.
+    expect([response.status, response.headers.get("clear-site-data")]).toEqual([403, null]);
     expect(await browser.session()).toBeDefined();
   });
 

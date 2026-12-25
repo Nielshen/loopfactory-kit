@@ -55,6 +55,20 @@ async function handle(request: Request): Promise<Response> {
 <form method="post" action="/auth/logout"><button>Sign out</button></form>
 ```
 
+5. **After a sign-out** the browser's Back button must not show the last page. That
+   needs both: send private pages and data with `cache-control: private, no-store`,
+   for the answers a browser keeps, and call this in the script of every page that
+   shows something private, for the page it keeps in memory as it was left:
+
+```ts
+import { neverFromHistory } from "@loopfactory/auth/browser";
+
+neverFromHistory(); // hidden when it is left, loaded anew when the browser had kept it
+```
+
+   Its price: Back always loads such a page anew, so a half-filled form and the place
+   on the page are lost, for a signed-in user too.
+
 | | |
 |---|---|
 | `handle(request)` | the three addresses; nothing for any other path |
@@ -90,8 +104,27 @@ own words and language.
   `Origin` of exactly the host it came to; `session` throws otherwise. So a
   `GET` must not change anything.
 - **The host** is one of `AUTH_HOSTS`, and the `Host` header only chooses which.
+- **The sign-out** ends the session in the database, takes the cookie away and tells
+  the browser to drop the answers it kept (`Clear-Site-Data: "cache"`). What the app
+  stored there itself stays; to have it dropped too, set the header on the answer of
+  `signOut(request)` to `"cache", "storage"`.
 - **The client's key** is read again at each sign-in, so a new one needs no
   restart. While the file is unusable, the last good key serves.
+
+**What no server can prevent:** a browser can keep a page in memory as it was left and
+show it again without a request, so neither the ended session nor a header of the
+sign-out reaches it. Tried with Chrome 159: a page sent with `no-cache` came back
+with its data after the sign-out, `Clear-Site-Data` or not. With `no-store` it did
+not, nor with `neverFromHistory` and the `Clear-Site-Data` of the sign-out together.
+Safari and Firefox are not tried. And:
+
+- Another tab or window that is open goes on showing what it has loaded, until it is
+  loaded anew or its own script reacts to the 401 of a request.
+- What the page itself stored (`localStorage`, `IndexedDB`, a service worker's
+  cache), a download or a printout stays. Clear what the page stored before you sign out.
+- Without JavaScript only `no-store` is left, which a browser may read in its own way.
+
+On a shared computer the last step is to close the browser.
 
 Good to know:
 

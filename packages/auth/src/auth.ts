@@ -134,6 +134,7 @@ class CookieAuth implements Auth {
     // redirect of a form against the `form-action` of the page it stood on.
     return page(200, "You are signed out of this app.", { href: await this.afterSignOut(`${originOf(host)}/`), text: "Continue", atOnce: true }, {
       "set-cookie": setCookie(SESSION_COOKIE, "", 0),
+      "clear-site-data": CLEAR_SITE_DATA,
     });
   }
 
@@ -239,6 +240,12 @@ class CookieAuth implements Auth {
   }
 }
 
+/**
+ * What the browser drops at the sign-out: the answers it kept of this host. Not
+ * `"cookies"`, which would take those of every app under the same domain, and not
+ * `"storage"`: what the app itself keeps there may not have reached its server yet.
+ */
+const CLEAR_SITE_DATA = '"cache"';
 const OTHER_ACCOUNT = `${LOGIN_PATH}?account=other`;
 const NOT_A_MEMBER = new Set(["organisation", "no-role"]);
 

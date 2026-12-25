@@ -42,6 +42,9 @@ native = ["https://shop.example.com/app/callback"] # optional, for a phone app
 [secrets]                                # secrets of the app's own: name = what for
 mail-key = "send mail through the provider"
 
+[postgres]                               # how the app uses its database
+password_file = 2                        # the form of the password file its code reads
+
 [[call]]
 app = "billing"
 subject = "billing.invoice.create"
@@ -70,7 +73,7 @@ spa = false                              # index.html for unknown paths (default
   built files the platform serves from object storage. A `"static"` app
   refuses dynamic-only capabilities (`postgres`, `blobstore`, NATS `keyvalue` /
   `messaging` / `[[call]]`, `platform`, `network.outbound`, `[[service]]`,
-  `[scaling]` and `[secrets]`).
+  `[scaling]`, `[postgres]` and `[secrets]`).
 - **`[static]`:** only allowed with `kind = "static"`. `dir` defaults to
   `"dist"` and must be a safe relative path (no leading `/`, no `..`, no
   null bytes). `spa` defaults to `false`: an unknown path is a 404. With
@@ -135,6 +138,14 @@ spa = false                              # index.html for unknown paths (default
   place in the table, since a name may be a value put there by mistake. What
   the platform gives by itself, such as the database's password, does not
   stand here. The platform refuses the field until it renders it.
+- **`[postgres]`:** `password_file` says which form of the file in
+  `DATABASE_PASSWORD_FILE` the app's code reads. It is the author's word, not a
+  proof. The one form known is `2`: line 1 is the password now, line 2, if there
+  is one, the next. The app reads the file for each new connection, takes only a
+  whole one, and tries the other line once the server refused one. It needs
+  `postgres = true`; an app without a database leaves the table out. The platform
+  can refuse an app with a database that does not say `2`, since it would lose
+  the database once its password is renewed.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only
   as an exception the platform owner registers.
 

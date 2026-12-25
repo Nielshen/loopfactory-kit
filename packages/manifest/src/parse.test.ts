@@ -207,6 +207,39 @@ describe("capabilities, call and service", () => {
     ]);
   });
 
+  test("stores the backup leaves out are named among the app's own", () => {
+    const text = (keyvalue: string, messaging: string) =>
+      `schema = 1\n[capabilities]\nkeyvalue = ${keyvalue}\nmessaging = ${messaging}\n`;
+    expect(
+      parseAppManifest(
+        text('{ buckets = ["carts", "cache"], no_backup = ["cache"] }', '{ streams = ["orders"], no_backup = [] }'),
+      ),
+    ).toEqual({
+      manifest: {
+        schema: 1,
+        capabilities: {
+          keyvalue: { buckets: ["carts", "cache"], no_backup: ["cache"] },
+          messaging: { streams: ["orders"], no_backup: [] },
+        },
+      },
+      warnings: [],
+    });
+    const list = errors(
+      parseAppManifest(
+        text('{ buckets = ["carts"], no_backup = ["cart", "carts", "carts"] }', '{ streams = ["orders"], no_backup = true }'),
+      ),
+    );
+    expect(list.map((e) => [e.code, e.path])).toEqual([
+      ["incompatible", "capabilities.keyvalue.no_backup[0]"],
+      ["duplicate", "capabilities.keyvalue.no_backup[2]"],
+      ["type", "capabilities.messaging.no_backup"],
+    ]);
+    expect(only('schema = 1\n[capabilities]\nkeyvalue = { no_backup = ["cache"] }\n')).toMatchObject({
+      code: "required",
+      path: "capabilities.keyvalue.buckets",
+    });
+  });
+
   test("platform capabilities: every known name passes", () => {
     expect(parseAppManifest('schema = 1\n[capabilities]\nplatform = ["identity", "delivery", "insight"]\n')).toEqual({
       manifest: { schema: 1, capabilities: { platform: ["identity", "delivery", "insight"] } },

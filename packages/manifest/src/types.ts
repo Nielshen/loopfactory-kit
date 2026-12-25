@@ -85,11 +85,19 @@ export type PlatformCapabilityV1 = "identity" | "delivery" | "insight";
 export interface KeyValueOptionsV1 {
   /** Bucket names the app owns. */
   buckets: string[];
+  /**
+   * Those of `buckets` the platform's backup leaves out: after a loss they
+   * come back empty. Only for what the app can make again, such as caches and
+   * sessions. Without it every bucket is backed up.
+   */
+  no_backup?: string[];
 }
 
 export interface MessagingOptionsV1 {
   /** Stream names the app owns. */
   streams: string[];
+  /** Those of `streams` the platform's backup leaves out, as with buckets. */
+  no_backup?: string[];
 }
 
 export interface CallV1 {

@@ -72,6 +72,14 @@
                     "$ref": "#/$defs/name"
                   },
                   "description": "Bucket names the app owns."
+                },
+                "no_backup": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "description": "Those of buckets the backup leaves out, such as caches and sessions; after a loss they come back empty. Without it all are backed up."
                 }
               }
             }
@@ -98,6 +106,14 @@
                     "$ref": "#/$defs/name"
                   },
                   "description": "Stream names the app owns."
+                },
+                "no_backup": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "description": "Those of streams the backup leaves out, such as caches and sessions; after a loss they come back empty. Without it all are backed up."
                 }
               }
             }

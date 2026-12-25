@@ -19,9 +19,9 @@ bun run start      # the production server
 `schema.ts` (server), `client.ts` (browser), `db.ts` with `db-errors.ts` and
 `password-file.ts`, `secret.ts`, `mounted-file.ts` (which those two read their
 files with), `http.ts`, `jobs.ts` (what runs on a schedule), `migrate.ts` with
-`migrations/` (how the files are
-read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
-`dev.ts`, which never reach the image.
+`migrations/` (how the files are read, checked and run, a copy of
+`@loopfactory/migrate`), and `testing.ts` and `dev.ts`, which never reach the
+image.
 
 ## After copying it
 

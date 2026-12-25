@@ -126,9 +126,9 @@ read, checked and run, a copy of `@loopfactory/migrate`), and `testing.ts` and
     `outcome` is `succeeded`, `failed`, `timeout`, `stopped` or `lost`. A line
     with `event` `jobs` says that the table cannot be read, so nothing runs.
     **No alert reads these lines yet:** nobody gets a message.
-  - An app copied before the kit had jobs takes `src/kit/jobs.ts`, `src/jobs.ts`,
-    the lines with `runner` in `src/server.ts`, `export` before `describe` in
-    `src/kit/endpoint.ts`, and `migrations/0002_create_kit_jobs.sql` as its next
+  - An app copied before the kit had jobs takes `src/kit/jobs.ts`,
+    `src/kit/endpoint.ts`, `src/jobs.ts`, the lines with `jobs` and `runner` in
+    `src/server.ts`, and `migrations/0002_create_kit_jobs.sql` as its next
     migration.
 - **Memory:** a release or a restart starts the app anew. Keep nothing in memory
   that must survive.

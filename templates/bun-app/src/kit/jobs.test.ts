@@ -476,6 +476,10 @@ test("while the database is away nothing runs, one line says so, and it goes on 
   await lastBegan("pull");
   await until(() => log.length === 2);
   expect(outcomes()).toEqual(["succeeded"]);
+  // The next time it is away is told again.
+  postgres.before = () => postgres.cut();
+  await until(() => log.length === 3);
+  expect(log[2]).toMatchObject({ event: "jobs" });
 });
 
 test("the end of a run is noted once the database is back, and the run is not repeated", async () => {

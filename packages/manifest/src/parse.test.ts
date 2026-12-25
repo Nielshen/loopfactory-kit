@@ -313,7 +313,6 @@ const GOOD_ADDRESSES = [
   "https://shop.example.com/app/",
   "https://shop.example.com/authors",
   "com.example.shop:/callback",
-  "com.example.shop:/",
 ];
 const BAD_ADDRESSES = [
   "http://shop.example.com/app/callback",
@@ -324,6 +323,9 @@ const BAD_ADDRESSES = [
   "https://shop.example.com/a/../b",
   "https://shop.example.com//app",
   "https://shop.example.com/%2e%2e/app",
+  "https://shop.example.com",
+  "https://shop.example.com/",
+  "com.example.shop:/",
   "https://shop.example.com/auth",
   "https://shop.example.com/auth/callback",
   "https://*.example.com/app",
@@ -356,6 +358,7 @@ describe("[login]", () => {
     for (const entry of BAD_ADDRESSES) expect([entry, errors(parseAppManifest(login(entry))).map((e) => [e.code, e.path])]).toEqual([entry, [["login-address", "login.native[0]"]]]);
     expect(only(login("https://other.example.com/app")).message).toContain('"other.example.com" is not one of the domains in network.public');
     expect(only(login("http://shop.example.com/app")).message).toContain("use https");
+    expect(only(login("https://shop.example.com")).message).toContain("must end in a plain path such as /app/callback");
   });
 
   test("own users, unknown ones, none", () => {

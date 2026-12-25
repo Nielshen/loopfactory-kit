@@ -65,7 +65,7 @@ const MAX_SUBJECT = 255;
 const MAX_STATIC_DIR = 255;
 /** A scheme that is a reversed domain name, one slash, a path (RFC 8252, 7.1). */
 const APP_SCHEME = /^[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+:\/(?!\/)/;
-const ADDRESS_PATH = /^(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/;
+const ADDRESS_PATH = /^(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+\/?$/;
 const MAX_ADDRESS = 512;
 const STATIC_DIR_SEGMENT = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
@@ -590,7 +590,7 @@ function checkNativeAddress(entry: string, domains: readonly string[]): Problem 
     const [host = "", ...path] = entry.slice("https://".length).split("/");
     if (!domains.includes(host)) return problem(`${JSON.stringify(host)} is not one of the domains in network.public`);
     if (path[0] === "auth") return problem("the paths below /auth/ are for the sign-in on the web");
-    if (!ADDRESS_PATH.test(entry.slice("https://".length + host.length))) return problem(`${JSON.stringify(entry)} must end in a plain path, without a query`);
+    if (!ADDRESS_PATH.test(entry.slice("https://".length + host.length))) return problem(`${JSON.stringify(entry)} must end in a plain path such as /app/callback, without a query`);
     return undefined;
   }
   const scheme = APP_SCHEME.exec(entry)?.[0];

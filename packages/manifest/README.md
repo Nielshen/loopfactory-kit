@@ -118,7 +118,8 @@ spa = false                              # index.html for unknown paths (default
   addresses of a phone app: `https` on a domain in `public`, not below `/auth/`,
   or a scheme of the app's own that is a reversed domain name
   (`com.example.shop:/callback`). Prefer the first: another app can claim the
-  same scheme. It is not `platform = ["identity"]`, which is for the platform's
+  same scheme. Nothing here checks whose domain a scheme names, so whoever
+  reviews the file has to. It is not `platform = ["identity"]`, which is for the platform's
   own consoles. The platform refuses the field until it renders it.
 - **`runtime = "bun"`** passes with a warning: a Bun service exists only
   as an exception the platform owner registers.

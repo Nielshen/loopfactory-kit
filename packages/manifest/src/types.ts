@@ -62,7 +62,8 @@ export interface LoginV1 {
   /**
    * Return addresses of the app on a phone: an `https` address on one of the
    * `public` domains, or weaker, since another app can claim the same, a scheme
-   * of the app's own such as `com.example.shop:/callback`.
+   * of the app's own such as `com.example.shop:/callback`. Whose
+   * domain it names is for the reviewer to check.
    */
   native?: string[];
 }

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { CliIo } from "./cli.ts";
+import { renderComposeBundle } from "./compose.ts";
 import { standaloneBundle } from "./standalone-bundle.ts";
 import type { StandaloneBundle } from "./standalone-bundle.ts";
 import type { AppManifestV1, EgressRule, GatewayRef, StandaloneContext } from "./types.ts";
@@ -15,6 +16,8 @@ the app on any cluster. A static site gives a Caddyfile instead.
   --namespace <namespace>    default: the app's name
   --out <folder>             write the files there; without it the YAML goes to
                              stdout and the notes to stderr
+  --compose                  render a Docker Compose + Caddy stack instead of
+                             Kubernetes YAML (single-VPS exit bundle)
   --force                    overwrite files in --out
 
 Requests, needed when app.toml names public domains (one of the first two):
@@ -52,6 +55,7 @@ const OPTIONS = {
   image: { type: "string" },
   namespace: { type: "string" },
   out: { type: "string" },
+  compose: { type: "boolean" },
   force: { type: "boolean" },
   gateway: { type: "string" },
   "ingress-class": { type: "string" },
@@ -88,7 +92,9 @@ const FLAGS: Readonly<Record<string, string>> = {
 };
 
 /** All a static site takes. */
-const FOR_ANY_APP = new Set(["name", "out", "force"]);
+const FOR_ANY_APP = new Set(["name", "out", "force", "compose"]);
+/** Options accepted by `--compose`. */
+const FOR_COMPOSE = new Set(["name", "image", "out", "force", "compose", "port", "env", "oidc"]);
 /** Nothing without a Deployment. */
 const FOR_A_POD = new Set(["image", "pull-secret", "health-port", "env"]);
 
@@ -117,12 +123,29 @@ export function standaloneCommand(args: readonly string[]): StandaloneCommand {
     ...(values.out === undefined ? {} : { out: values.out }),
     force: values.force ?? false,
     unused(manifest, component) {
+      if (values.compose) {
+        const allowed = manifest.kind === "static" ? FOR_ANY_APP : FOR_COMPOSE;
+        return Object.keys(values)
+          .filter((option) => !allowed.has(option))
+          .map((option) => `--${option}`);
+      }
       const given = Object.keys(values).filter((option) => !(manifest.kind === "static" ? FOR_ANY_APP.has(option) : !(component && FOR_A_POD.has(option))));
       return given.map((option) => `--${option}`);
     },
     render(manifest, component) {
       requireOptions(manifest, component, values);
       try {
+        if (values.compose) {
+          const parsedPort = port("--port", values.port);
+          return renderComposeBundle(manifest, {
+            appName: values.name ?? "",
+            ...(values.image === undefined ? {} : { image: values.image }),
+            ...(parsedPort === undefined ? {} : { port: parsedPort }),
+            ...(values.env === undefined ? {} : { env: Object.fromEntries(values.env.map(variable)) }),
+            ...(values.oidc ? { oidc: true } : {}),
+            ...(component ? { component: true } : {}),
+          });
+        }
         return standaloneBundle(manifest, { ...context(values, manifest), ...(component ? { component } : {}) });
       } catch (error) {
         throw error instanceof UsageError ? error : new UsageError(byFlag(String((error as Error).message)));
@@ -179,7 +202,7 @@ function requireOptions(manifest: AppManifestV1, component: boolean, values: Val
   if (values.name === undefined) missing.push("--name <app>");
   if (manifest.kind !== "static") {
     if (values.image === undefined && !component) missing.push("--image <image>");
-    if (manifest.network?.public?.length && values.gateway === undefined && values["ingress-class"] === undefined) {
+    if (!values.compose && manifest.network?.public?.length && values.gateway === undefined && values["ingress-class"] === undefined) {
       missing.push("--gateway <namespace/name> or --ingress-class <class>, since app.toml names public domains");
     }
   }

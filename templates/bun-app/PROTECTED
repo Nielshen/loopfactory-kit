@@ -1,0 +1,13 @@
+# The protected core of the bun-app template (NEW-MAINT-04).
+#
+# `lf-kit update` replaces these files whole with the kit's new version, and
+# `lf-kit verify` flags any local drift against `kit.lock` so security fixes
+# (password-file rotation, secret mounting, HTTP hardening, Postgres pooler
+# defaults) reach every customer app cleanly without touching app business
+# logic. This file is protected too.
+
+# Platform seams, Postgres pooler, password-file rotation, HTTP/job/secret helpers
+src/kit/
+
+# Hardened non-root runtime container recipe
+Containerfile

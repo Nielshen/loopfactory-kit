@@ -96,9 +96,15 @@ describe("the client's key file", () => {
   });
 });
 
-test("the migration passes the kit's own lint", async () => {
-  const name = "0001_auth.sql";
-  const { files, problems } = orderMigrations([{ name, text: await Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text() }]);
+test("the migrations pass the kit's own lint", async () => {
+  const names = ["0001_auth.sql", "0002_own_users.sql"] as const;
+  const loaded = await Promise.all(
+    names.map(async (name) => ({
+      name,
+      text: await Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text(),
+    })),
+  );
+  const { files, problems } = orderMigrations(loaded);
   expect(problems).toEqual([]);
   expect(files.flatMap((file) => lint(file.name, file.text))).toEqual([]);
 });

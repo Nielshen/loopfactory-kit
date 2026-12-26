@@ -1,0 +1,165 @@
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { PGlite } from "@electric-sql/pglite";
+import { START_MS } from "../../../templates/bun-app/src/kit/testing.ts";
+import { createOwnAuth } from "./own.ts";
+
+const HOST = "shop.example.com";
+const ORIGIN = `https://${HOST}`;
+const MINUTE = 60_000;
+
+const db = new PGlite();
+const m1 = Bun.file(new URL("../migrations/0001_auth.sql", import.meta.url)).text();
+const m2 = Bun.file(new URL("../migrations/0002_own_users.sql", import.meta.url)).text();
+
+beforeAll(async () => {
+  await db.exec(await m1);
+  await db.exec(await m2);
+}, START_MS);
+
+beforeEach(async () => {
+  await db.exec("TRUNCATE auth_tokens, auth_users, auth_sessions, auth_sign_ins");
+});
+
+function cookiePair(setCookieHeader: string): string {
+  return setCookieHeader.split(";")[0] ?? "";
+}
+
+describe("createOwnAuth (portable Postgres end-user auth)", () => {
+  test("registers with Argon2id hash, authenticates, creates __Host-session and enforces strict Origin on POST", async () => {
+    let time = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const auth = createOwnAuth({
+      config: { hosts: [HOST] },
+      sql: db,
+      now: () => time,
+    });
+
+    const reg = await auth.register({
+      email: "  Alice@Example.com ",
+      password: "correct horse battery staple",
+      name: "Alice",
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok) return;
+    expect(reg.user.email).toBe("alice@example.com");
+    expect(reg.user.roles).toEqual(["user"]);
+    expect(reg.user.emailVerified).toBe(false);
+
+    // Duplicate email (case-insensitive) is refused cleanly.
+    const dup = await auth.register({
+      email: "ALICE@example.com",
+      password: "another strong password",
+      name: "Alice 2",
+    });
+    expect(dup).toEqual({ ok: false, reason: "email_taken" });
+
+    // Weak password refused.
+    const weak = await auth.register({
+      email: "bob@example.com",
+      password: "short",
+      name: "Bob",
+    });
+    expect(weak).toEqual({ ok: false, reason: "weak_password" });
+
+    // Stored hash is Argon2id, never plaintext.
+    const stored = await db.query<{ password_hash: string }>("SELECT password_hash FROM auth_users WHERE id = $1", [reg.user.id]);
+    expect(stored.rows[0]?.password_hash).toStartWith("$argon2id$");
+
+    // Wrong password and unknown user both return undefined.
+    expect(await auth.authenticate("alice@example.com", "wrong password value")).toBeUndefined();
+    expect(await auth.authenticate("nobody@example.com", "correct horse battery staple")).toBeUndefined();
+
+    // Valid password returns the user.
+    const authed = await auth.authenticate("ALICE@EXAMPLE.COM", "correct horse battery staple");
+    expect(authed?.id).toBe(reg.user.id);
+
+    // Session cookie has __Host- prefix + Secure + HttpOnly + SameSite=Lax.
+    const opened = await auth.createSession(reg.user);
+    expect(opened.setCookie).toContain("__Host-session=");
+    expect(opened.setCookie).toContain("HttpOnly");
+    expect(opened.setCookie).toContain("Secure");
+    const cookieHeader = cookiePair(opened.setCookie);
+
+    // GET on configured host succeeds.
+    const getSession = await auth.session(new Request(`${ORIGIN}/api/me`, { headers: { cookie: cookieHeader } }));
+    expect(getSession?.user.id).toBe(reg.user.id);
+
+    // POST from foreign Origin is refused (CSRF protection).
+    const badPost = await auth.session(
+      new Request(`${ORIGIN}/api/orders`, {
+        method: "POST",
+        headers: { cookie: cookieHeader, origin: "https://evil.example.com" },
+      }),
+    );
+    expect(badPost).toBeUndefined();
+
+    // POST from own Origin succeeds.
+    const goodPost = await auth.session(
+      new Request(`${ORIGIN}/api/orders`, {
+        method: "POST",
+        headers: { cookie: cookieHeader, origin: ORIGIN, "sec-fetch-site": "same-origin" },
+      }),
+    );
+    expect(goodPost?.user.id).toBe(reg.user.id);
+
+    // Idle expiry ends session.
+    time += 61 * MINUTE;
+    expect(await auth.session(new Request(`${ORIGIN}/api/me`, { headers: { cookie: cookieHeader } }))).toBeUndefined();
+  });
+
+  test("single-use reset token updates password, revokes all active sessions and cannot be replayed", async () => {
+    let time = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const auth = createOwnAuth({
+      config: { hosts: [HOST], tokenTtlMs: 15 * MINUTE },
+      sql: db,
+      now: () => time,
+      // Fast deterministic hash for token/lifecycle tests.
+      hashPassword: (p) => Promise.resolve(`hash:${p}`),
+      verifyPassword: (p, h) => Promise.resolve(h === `hash:${p}`),
+    });
+
+    const reg = await auth.register({ email: "carol@example.com", password: "old-strong-password", name: "Carol" });
+    if (!reg.ok) throw new Error("register failed");
+
+    const s1 = await auth.createSession(reg.user);
+    const s2 = await auth.createSession(reg.user);
+
+    const issued = await auth.issueToken("carol@example.com", "reset");
+    expect(issued).toBeDefined();
+    if (!issued) return;
+
+    // Raw token is NOT stored in DB (only SHA-256 hex digest).
+    const rows = await db.query<{ token_digest: string }>("SELECT token_digest FROM auth_tokens");
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0]?.token_digest).not.toBe(issued.token);
+    expect(rows.rows[0]?.token_digest).toMatch(/^[0-9a-f]{64}$/);
+
+    // Resetting password consumes token and invalidates both existing sessions.
+    const reset = await auth.resetPassword(issued.token, "new-strong-password");
+    expect(reset).toEqual({ ok: true, userId: reg.user.id });
+
+    // Replaying the same reset token fails.
+    expect(await auth.resetPassword(issued.token, "another-strong-password")).toEqual({ ok: false, reason: "invalid_token" });
+
+    // Both old sessions are revoked.
+    expect(await auth.session(new Request(`${ORIGIN}/me`, { headers: { cookie: cookiePair(s1.setCookie) } }))).toBeUndefined();
+    expect(await auth.session(new Request(`${ORIGIN}/me`, { headers: { cookie: cookiePair(s2.setCookie) } }))).toBeUndefined();
+
+    // Old password fails, new password works.
+    expect(await auth.authenticate("carol@example.com", "old-strong-password")).toBeUndefined();
+    expect((await auth.authenticate("carol@example.com", "new-strong-password"))?.id).toBe(reg.user.id);
+
+    // Email verification + magic link + expiry.
+    const verify = await auth.issueToken("carol@example.com", "verify");
+    expect((await auth.verifyEmail(verify!.token))?.emailVerified).toBe(true);
+
+    const magic = await auth.issueToken("carol@example.com", "magic");
+    time += 16 * MINUTE;
+    expect(await auth.consumeToken(magic!.token, "magic")).toBeUndefined();
+
+    // Disabling user kills active sessions and blocks login.
+    const s3 = await auth.createSession(reg.user);
+    expect(await auth.disableUser(reg.user.id)).toBe(true);
+    expect(await auth.session(new Request(`${ORIGIN}/me`, { headers: { cookie: cookiePair(s3.setCookie) } }))).toBeUndefined();
+    expect(await auth.authenticate("carol@example.com", "new-strong-password")).toBeUndefined();
+  });
+});

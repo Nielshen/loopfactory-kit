@@ -157,3 +157,21 @@ with it every algorithm and form this package must refuse. That part is
 process: pass its `fetch` to `createAuth`, its `newClientKey()` as the key file,
 and let a user in with `signIn(authorizeUrl, { sub: "alice" })`, which answers
 the address the browser goes to next.
+
+## End-user accounts in Postgres (`createOwnAuth`)
+
+For a SaaS app's own end-users (where you do not want every customer's end-user
+stored in Zitadel), apply both `migrations/0001_auth.sql` and
+`migrations/0002_own_users.sql` and use `createOwnAuth({ config: { hosts }, sql })`:
+
+- **Argon2id passwords** via `Bun.password`, with timing-safe dummy hashing so
+  unknown emails cannot be enumerated.
+- **Same hardened sessions:** reuses `auth_sessions`, `__Host-session` cookies
+  (`HttpOnly; Secure; SameSite=Lax`) and strict `Origin` / `Sec-Fetch-Site`
+  CSRF checks on unsafe methods, isolated from OIDC team sessions via a
+  distinct `admission` digest.
+- **Single-use hashed tokens:** `issueToken` / `consumeToken` / `resetPassword`
+  / `verifyEmail` store only the SHA-256 hex digest with TTL; password reset
+  and `disableUser` atomically revoke all active sessions.
+- **Zero lock-in:** every end-user account, password hash and role lives in
+  your app's Postgres and migrates 1:1 with a plain `pg_dump`.

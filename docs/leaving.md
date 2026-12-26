@@ -14,6 +14,20 @@ bun packages/manifest/src/cli.ts standalone path/to/your/app \
   --out leaving/
 ```
 
+No Kubernetes cluster? Pass `--compose` to generate a minimal Docker Compose +
+Caddy stack for any single Linux VPS (for example a €5 Hetzner server) — only
+the services your `app.toml` actually uses (Postgres, optional NATS, S3, OIDC)
+are included:
+
+```sh
+bun packages/manifest/src/cli.ts standalone path/to/your/app \
+  --compose \
+  --name shop \
+  --image registry.example.com/shop@sha256:<digest> \
+  --out leaving/
+cd leaving && cp .env.example .env && docker compose up -d
+```
+
 `standalone --help` lists every option. Without `--out` the YAML goes to
 stdout. Read `leaving/NOTES.md` next: it lists the steps, the Secrets to
 make and what needs your attention.

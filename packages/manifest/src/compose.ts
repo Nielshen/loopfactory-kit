@@ -1,0 +1,424 @@
+import { renderCaddyfile, STATIC_ROOT } from "./caddyfile.ts";
+import { DEFAULT_STATIC_DIR, DEFAULT_STATIC_SPA } from "./parse.ts";
+import { DEFAULT_APP_PORT } from "./standalone.ts";
+import type { StandaloneBundle } from "./standalone-bundle.ts";
+import type { AppManifestV1, StandaloneWarning } from "./types.ts";
+import { toYaml } from "./yaml.ts";
+
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+
+const POSTGRES_IMAGE = "postgres:17-alpine";
+const NATS_IMAGE = "nats:2-alpine";
+const CADDY_IMAGE = "caddy:2-alpine";
+
+export interface ComposeContext {
+  /** DNS label for the app and default database/inbox names. */
+  appName: string;
+  /** Container image (recommended: `<image>@sha256:<digest>`). Required for services unless `component` is true. */
+  image?: string;
+  /** Container HTTP port (default 8080). */
+  port?: number;
+  /** Additional non-secret environment variables. */
+  env?: Record<string, string>;
+  /** Wire standard OIDC environment variables even without `[login]` in `app.toml`. */
+  oidc?: boolean;
+  /** True when the app is a WebAssembly component rather than a container image. */
+  component?: boolean;
+}
+
+/**
+ * Renders `app.toml` into a minimal Docker Compose + Caddy stack so a customer
+ * can run their exported app on any single VPS (`docker compose up -d`) with
+ * zero platform lock-in. Only services actually requested in `app.toml` are
+ * included (Postgres only when `postgres = true`, NATS only when `keyvalue`,
+ * `messaging` or `[[call]]` is declared).
+ */
+export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext): StandaloneBundle {
+  validateComposeContext(manifest, ctx);
+  if (manifest.kind === "static") return staticComposeBundle(manifest, ctx);
+
+  const port = ctx.port ?? DEFAULT_APP_PORT;
+  const hosts = manifest.network?.public ?? [];
+  const needsPostgres = manifest.capabilities?.postgres === true;
+  const needsNats = hasNats(manifest);
+  const needsBlobstore = manifest.capabilities?.blobstore === true;
+  const needsOidc = manifest.login !== undefined || ctx.oidc === true;
+  const secretNames = Object.keys(manifest.secrets ?? {}).toSorted();
+  const warnings = composeWarnings(manifest, ctx);
+
+  const appEnv: Record<string, string> = {
+    PORT: String(port),
+    ...ctx.env,
+  };
+  const envExample: string[] = [
+    `# Environment variables for ${ctx.appName} (copy to .env and fill in real values)`,
+  ];
+
+  if (needsPostgres) {
+    appEnv.DATABASE_URL = "postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-app}?sslmode=disable";
+    envExample.push(
+      "",
+      "# Postgres (local container in compose.yaml)",
+      `POSTGRES_DB=${ctx.appName.replaceAll("-", "_")}`,
+      "POSTGRES_USER=app",
+      "POSTGRES_PASSWORD=change-me-to-a-long-random-password",
+    );
+  }
+  if (needsNats) {
+    appEnv.NATS_URL = "nats://nats:4222";
+    appEnv.NATS_INBOX_PREFIX = `_INBOX.${ctx.appName}`;
+  }
+  if (needsBlobstore) {
+    appEnv.FILES_S3_REGION = "${FILES_S3_REGION:?set FILES_S3_REGION in .env}";
+    appEnv.FILES_S3_BUCKET = "${FILES_S3_BUCKET:?set FILES_S3_BUCKET in .env}";
+    appEnv.FILES_S3_ACCESS_KEY_ID = "${FILES_S3_ACCESS_KEY_ID:?set FILES_S3_ACCESS_KEY_ID in .env}";
+    appEnv.FILES_S3_SECRET_ACCESS_KEY = "${FILES_S3_SECRET_ACCESS_KEY:?set FILES_S3_SECRET_ACCESS_KEY in .env}";
+    appEnv.FILES_S3_ENDPOINT = "${FILES_S3_ENDPOINT:-}";
+    appEnv.FILES_TENANT_QUOTA_BYTES = "${FILES_TENANT_QUOTA_BYTES:-10737418240}";
+    envExample.push(
+      "",
+      "# Object storage (any S3-compatible provider: Hetzner S3, Scaleway, MinIO, AWS)",
+      "FILES_S3_REGION=eu-central",
+      `FILES_S3_BUCKET=${ctx.appName}-files`,
+      "FILES_S3_ACCESS_KEY_ID=replace-me",
+      "FILES_S3_SECRET_ACCESS_KEY=replace-me",
+      "FILES_S3_ENDPOINT=https://fsn1.your-objectstorage.com",
+      "FILES_TENANT_QUOTA_BYTES=10737418240",
+    );
+  }
+  if (needsOidc) {
+    appEnv.OIDC_ISSUER = "${OIDC_ISSUER:?set OIDC_ISSUER in .env}";
+    appEnv.OIDC_CLIENT_ID = "${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}";
+    appEnv.OIDC_CLIENT_SECRET = "${OIDC_CLIENT_SECRET:-}";
+    appEnv.OIDC_ANY_USER = "${OIDC_ANY_USER:-true}";
+    if (hosts.length > 0) appEnv.AUTH_HOSTS = hosts.join(",");
+    envExample.push(
+      "",
+      "# Team/Admin OIDC login (any standard OIDC provider: Google, Entra, Keycloak, Authentik, Zitadel)",
+      "OIDC_ISSUER=https://idp.example.com",
+      "OIDC_CLIENT_ID=replace-me",
+      "OIDC_CLIENT_SECRET=replace-me",
+      "OIDC_ANY_USER=true",
+    );
+  }
+  if (secretNames.length > 0) {
+    appEnv.APP_SECRETS_DIR = "/run/app-secrets";
+  }
+
+  const dependsOn: Record<string, { condition: string }> = {};
+  if (needsPostgres) dependsOn.postgres = { condition: "service_healthy" };
+  if (needsNats) dependsOn.nats = { condition: "service_started" };
+
+  const services: Record<string, unknown> = {};
+  if (!ctx.component && ctx.image !== undefined) {
+    services.app = {
+      image: ctx.image,
+      restart: "unless-stopped",
+      init: true,
+      read_only: true,
+      tmpfs: ["/tmp"],
+      cap_drop: ["ALL"],
+      security_opt: ["no-new-privileges:true"],
+      environment: appEnv,
+      ...(secretNames.length > 0 ? { volumes: ["./secrets:/run/app-secrets:ro"] } : {}),
+      ...(Object.keys(dependsOn).length > 0 ? { depends_on: dependsOn } : {}),
+      networks: ["internal"],
+    };
+  }
+
+  services.caddy = {
+    image: CADDY_IMAGE,
+    restart: "unless-stopped",
+    ports: ["80:80", "443:443", "443:443/udp"],
+    volumes: [
+      "./Caddyfile:/etc/caddy/Caddyfile:ro",
+      "caddy_data:/data",
+      "caddy_config:/config",
+    ],
+    ...(services.app !== undefined ? { depends_on: ["app"] } : {}),
+    networks: ["internal"],
+  };
+
+  if (needsPostgres) {
+    services.postgres = {
+      image: POSTGRES_IMAGE,
+      restart: "unless-stopped",
+      environment: {
+        POSTGRES_DB: `\${POSTGRES_DB:-${ctx.appName.replaceAll("-", "_")}}`,
+        POSTGRES_USER: "${POSTGRES_USER:-app}",
+        POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}",
+      },
+      volumes: [
+        "postgres_data:/var/lib/postgresql/data",
+        "./initdb:/docker-entrypoint-initdb.d:ro",
+      ],
+      healthcheck: {
+        test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-app} -d $${POSTGRES_DB:-app}"],
+        interval: "5s",
+        timeout: "3s",
+        retries: 10,
+      },
+      networks: ["internal"],
+    };
+  }
+
+  if (needsNats) {
+    services.nats = {
+      image: NATS_IMAGE,
+      command: ["-js", "-sd", "/data"],
+      restart: "unless-stopped",
+      volumes: ["nats_data:/data"],
+      networks: ["internal"],
+    };
+  }
+
+  const volumes: Record<string, Record<string, never>> = {
+    caddy_data: {},
+    caddy_config: {},
+    ...(needsPostgres ? { postgres_data: {} } : {}),
+    ...(needsNats ? { nats_data: {} } : {}),
+  };
+
+  const composeDoc = {
+    services,
+    volumes,
+    networks: {
+      internal: {},
+    },
+  };
+
+  const caddyfile = renderProxyCaddyfile(hosts, port);
+  const notes = composeNotes({
+    appName: ctx.appName,
+    hosts,
+    needsPostgres,
+    needsNats,
+    needsBlobstore,
+    needsOidc,
+    secretNames,
+    manifest,
+    warnings,
+  });
+
+  return {
+    files: {
+      "compose.yaml": toYaml(composeDoc),
+      Caddyfile: caddyfile,
+      ".env.example": `${envExample.join("\n")}\n`,
+      "NOTES.md": notes,
+    },
+    secrets: [],
+    warnings,
+  };
+}
+
+function staticComposeBundle(manifest: AppManifestV1, ctx: ComposeContext): StandaloneBundle {
+  const dir = manifest.static?.dir ?? DEFAULT_STATIC_DIR;
+  const spa = manifest.static?.spa ?? DEFAULT_STATIC_SPA;
+  const hosts = [...(manifest.network?.public ?? [])];
+  const caddyfile = renderCaddyfile({ dir, spa, hosts });
+  const composeDoc = {
+    services: {
+      caddy: {
+        image: CADDY_IMAGE,
+        restart: "unless-stopped",
+        ports: ["80:80", "443:443", "443:443/udp"],
+        volumes: [
+          "./Caddyfile:/etc/caddy/Caddyfile:ro",
+          `./${dir}:${STATIC_ROOT}:ro`,
+          "caddy_data:/data",
+          "caddy_config:/config",
+        ],
+      },
+    },
+    volumes: {
+      caddy_data: {},
+      caddy_config: {},
+    },
+  };
+  const notes = [
+    `# Running ${ctx.appName} with Docker Compose`,
+    "",
+    `Static site serving \`${dir}/\` (SPA fallback: ${spa ? "on" : "off"}).`,
+    "",
+    "```sh",
+    "docker compose up -d",
+    "```",
+    "",
+    hosts.length > 0
+      ? `Point DNS for ${hosts.map((h) => `\`${h}\``).join(", ")} to this server; Caddy fetches TLS certificates automatically.`
+      : "No public domain declared in `app.toml`; Caddy listens on `:80`.",
+    "",
+  ].join("\n");
+  return {
+    files: {
+      "compose.yaml": toYaml(composeDoc),
+      Caddyfile: caddyfile,
+      "NOTES.md": notes,
+    },
+    secrets: [],
+    warnings: [],
+  };
+}
+
+function renderProxyCaddyfile(hosts: readonly string[], port: number): string {
+  const siteAddress = hosts.length > 0 ? hosts.join(", ") : ":80";
+  return `${siteAddress} {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+	}
+	reverse_proxy app:${port}
+}
+`;
+}
+
+function composeNotes(info: {
+  appName: string;
+  hosts: readonly string[];
+  needsPostgres: boolean;
+  needsNats: boolean;
+  needsBlobstore: boolean;
+  needsOidc: boolean;
+  secretNames: readonly string[];
+  manifest: AppManifestV1;
+  warnings: readonly StandaloneWarning[];
+}): string {
+  const lines: string[] = [
+    `# Running ${info.appName} with Docker Compose`,
+    "",
+    "This bundle runs your app on any single Linux server (for example a Hetzner Cloud VPS) with zero platform lock-in.",
+    "",
+    "## Quick start (3 minutes)",
+    "",
+    "1. Copy `.env.example` to `.env` and fill in your passwords / credentials:",
+    "   ```sh",
+    "   cp .env.example .env",
+    "   chmod 600 .env",
+    "   ```",
+  ];
+  let step = 2;
+  if (info.needsPostgres) {
+    lines.push(
+      `${step++}. Optional: restore your exported Postgres dump by placing \`dump.sql\` (or a restore shell script for \`pg_restore\`) in \`./initdb/\` before the first start.`,
+    );
+  }
+  if (info.secretNames.length > 0) {
+    lines.push(
+      `${step++}. Create \`./secrets/\` with one file per app secret declared in \`app.toml\`:`,
+      ...info.secretNames.map((name) => `   - \`secrets/${name}\`: ${info.manifest.secrets?.[name] ?? ""}`),
+    );
+  }
+  if (info.hosts.length > 0) {
+    lines.push(
+      `${step++}. Point DNS A/AAAA records for ${info.hosts.map((h) => `\`${h}\``).join(", ")} to this server so Caddy can issue Let's Encrypt TLS certificates automatically.`,
+    );
+  }
+  lines.push(
+    `${step++}. Start the stack:`,
+    "   ```sh",
+    "   docker compose up -d",
+    "   ```",
+    "",
+    "## Included services",
+    "",
+    "- **app** (read-only root filesystem, all Linux capabilities dropped, internal network only)",
+    "- **caddy** (automatic HTTPS reverse proxy on ports 80/443)",
+  );
+  if (info.needsPostgres) {
+    lines.push(
+      "- **postgres** (`postgres:17-alpine`, persistent volume `postgres_data`, internal network only). End-user accounts stored via `@loopfactory/auth` (`own` Postgres auth) migrate automatically with your `pg_dump` — no external identity server required.",
+    );
+  }
+  if (info.needsNats) {
+    lines.push("- **nats** (`nats:2-alpine -js`, persistent JetStream volume `nats_data`, internal network only).");
+  }
+  if (info.needsBlobstore) {
+    lines.push(
+      "",
+      "## Object storage (S3)",
+      "",
+      "Sync your exported files to any S3-compatible bucket (Hetzner Object Storage, Scaleway, MinIO, AWS S3) and set `FILES_S3_*` in `.env`.",
+    );
+  }
+  if (info.needsOidc) {
+    lines.push(
+      "",
+      "## Team / admin login (OIDC)",
+      "",
+      "Point `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env` at any standard OpenID Connect provider (Google Workspace, Microsoft Entra, Keycloak, Authentik or self-hosted Zitadel). Register these callback URLs:",
+      ...(info.hosts.length > 0
+        ? info.hosts.map((h) => `- \`https://${h}/auth/callback\``)
+        : ["- `http://localhost/auth/callback`"]),
+    );
+  }
+  if (info.warnings.length > 0) {
+    lines.push(
+      "",
+      "## Notes",
+      "",
+      ...info.warnings.map((w) => `- \`${w.path}\`: ${w.message}`),
+    );
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function hasNats(manifest: AppManifestV1): boolean {
+  return Boolean(
+    manifest.capabilities?.keyvalue ||
+      manifest.capabilities?.messaging ||
+      manifest.call?.length,
+  );
+}
+
+function composeWarnings(manifest: AppManifestV1, ctx: ComposeContext): StandaloneWarning[] {
+  const warnings: StandaloneWarning[] = [];
+  (manifest.capabilities?.platform ?? []).forEach((capability, i) => {
+    warnings.push({
+      code: "platform-capability-not-available",
+      path: `capabilities.platform[${i}]`,
+      message: `the platform capability ${capability} exists only on the platform and is not rendered in Docker Compose`,
+    });
+  });
+  (manifest.service ?? []).forEach((service, i) => {
+    warnings.push({
+      code: "service-not-rendered",
+      path: `service[${i}]`,
+      message: `service ${service.name} is not rendered; run standalone --compose once per service`,
+    });
+  });
+  if (ctx.component) {
+    warnings.push({
+      code: "component-not-rendered",
+      path: "component",
+      message: "WebAssembly components need a container build before running in Docker Compose",
+    });
+  } else if (ctx.image !== undefined && !ctx.image.includes("@sha256:")) {
+    warnings.push({
+      code: "image-not-pinned",
+      path: "image",
+      message: `${ctx.image} names no digest; pin as <image>@sha256:<digest> for reproducible deployments`,
+    });
+  }
+  return warnings;
+}
+
+function validateComposeContext(manifest: AppManifestV1, ctx: ComposeContext): void {
+  if (!DNS_LABEL.test(ctx.appName)) {
+    throw new Error(`invalid appName ${JSON.stringify(ctx.appName)}: expected a lowercase DNS label`);
+  }
+  if (manifest.kind !== "static" && !ctx.component && (ctx.image === undefined || ctx.image.trim() === "")) {
+    throw new Error("invalid image: required for a service app");
+  }
+  if (ctx.port !== undefined && (!Number.isInteger(ctx.port) || ctx.port < 1 || ctx.port > 65535)) {
+    throw new Error(`invalid port ${JSON.stringify(ctx.port)}: expected a port from 1 to 65535`);
+  }
+  for (const key of Object.keys(ctx.env ?? {})) {
+    if (!ENV_NAME.test(key)) {
+      throw new Error(`invalid env ${JSON.stringify(key)}: expected an uppercase environment variable name`);
+    }
+  }
+}

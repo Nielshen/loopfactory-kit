@@ -1,0 +1,18 @@
+{
+  "name": "@loopfactory/mail",
+  "version": "0.0.0",
+  "description": "EU-native transactional email client for Loopfactory apps (Scaleway TEM Paris / zero US sub-processors, secret-file token reading, strict header/recipient validation and offline test fake).",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/mail"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ]
+}

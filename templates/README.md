@@ -6,6 +6,9 @@ customer's repository and adapts it; from then on the customer owns the
 copy and changes it freely. Templates are examples of good practice, never
 dependencies.
 
+Before you change one, read [Fast apps](../docs/fast-apps.md): ten short rules
+with measured figures.
+
 | Path | What |
 |---|---|
 | `bun-app/` | a CRUD app in TypeScript on Bun with one runtime package: Postgres with migrations, endpoints with one schema for server and typed client, outgoing HTTP to the hosts in `app.toml`, its built pages from its own pod with a strict content security policy, jobs on a schedule, tests on PGlite without Docker, open requests finished on `SIGTERM`, a non-root image for a read-only root file system |

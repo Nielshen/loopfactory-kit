@@ -7,6 +7,11 @@ the kit's code. Add no package without asking.
 read, change and delete. Say so to the user before real data goes in; the place
 for it is `createApp` in `src/server.ts`, see the README.
 
+**Keep it fast.** Read
+[Fast apps](https://github.com/Nielshen/loopfactory-kit/blob/main/docs/fast-apps.md)
+before you add a package, a list, a picture, a migration or work at the start: ten
+short rules with measured figures.
+
 ## Add a resource
 
 1. `migrations/0003_create_<name>.sql`: the next number, plain SQL. Never edit

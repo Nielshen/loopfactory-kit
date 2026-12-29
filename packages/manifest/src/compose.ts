@@ -11,6 +11,10 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 const POSTGRES_IMAGE = "postgres:17-alpine";
 const NATS_IMAGE = "nats:2-alpine";
 const CADDY_IMAGE = "caddy:2-alpine";
+/** The user and group the app runs as, as `standalone` gives it. */
+const USER_ID = 1000;
+/** Where the key that proves the app at the OIDC issuer is mounted. */
+const OIDC_DIR = "/run/app-oidc";
 
 export interface ComposeContext {
   /** DNS label for the app and default database/inbox names. */
@@ -43,31 +47,31 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
   const needsPostgres = manifest.capabilities?.postgres === true;
   const needsNats = hasNats(manifest);
   const needsBlobstore = manifest.capabilities?.blobstore === true;
-  const needsOidc = manifest.login !== undefined || ctx.oidc === true;
+  const hasLogin = manifest.login !== undefined;
+  const needsOidc = hasLogin || ctx.oidc === true;
   const secretNames = Object.keys(manifest.secrets ?? {}).toSorted();
   const warnings = composeWarnings(manifest, ctx);
+  const dbName = ctx.appName.replaceAll("-", "_");
 
-  const appEnv: Record<string, string> = {
-    PORT: String(port),
-    ...ctx.env,
-  };
+  const appEnv: Record<string, string> = { PORT: String(port) };
   const envExample: string[] = [
     `# Environment variables for ${ctx.appName} (copy to .env and fill in real values)`,
   ];
 
   if (needsPostgres) {
-    appEnv.DATABASE_URL = "postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-app}?sslmode=disable";
+    appEnv.DATABASE_URL = "postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-" + dbName + "}?sslmode=disable";
     envExample.push(
       "",
       "# Postgres (local container in compose.yaml)",
-      `POSTGRES_DB=${ctx.appName.replaceAll("-", "_")}`,
+      `POSTGRES_DB=${dbName}`,
       "POSTGRES_USER=app",
-      "POSTGRES_PASSWORD=change-me-to-a-long-random-password",
+      "# Letters and digits only, for it stands in a URL: openssl rand -hex 32",
+      "POSTGRES_PASSWORD=",
     );
   }
   if (needsNats) {
     appEnv.NATS_URL = "nats://nats:4222";
-    appEnv.NATS_INBOX_PREFIX = `_INBOX.${ctx.appName}`;
+    appEnv.NATS_INBOX_PREFIX = `_INBOX_${ctx.appName}`;
   }
   if (needsBlobstore) {
     appEnv.FILES_S3_REGION = "${FILES_S3_REGION:?set FILES_S3_REGION in .env}";
@@ -81,8 +85,8 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
       "# Object storage (any S3-compatible provider: Hetzner S3, Scaleway, MinIO, AWS)",
       "FILES_S3_REGION=eu-central",
       `FILES_S3_BUCKET=${ctx.appName}-files`,
-      "FILES_S3_ACCESS_KEY_ID=replace-me",
-      "FILES_S3_SECRET_ACCESS_KEY=replace-me",
+      "FILES_S3_ACCESS_KEY_ID=",
+      "FILES_S3_SECRET_ACCESS_KEY=",
       "FILES_S3_ENDPOINT=https://fsn1.your-objectstorage.com",
       "FILES_TENANT_QUOTA_BYTES=10737418240",
     );
@@ -90,21 +94,33 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
   if (needsOidc) {
     appEnv.OIDC_ISSUER = "${OIDC_ISSUER:?set OIDC_ISSUER in .env}";
     appEnv.OIDC_CLIENT_ID = "${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}";
-    appEnv.OIDC_CLIENT_SECRET = "${OIDC_CLIENT_SECRET:-}";
-    appEnv.OIDC_ANY_USER = "${OIDC_ANY_USER:-true}";
-    if (hosts.length > 0) appEnv.AUTH_HOSTS = hosts.join(",");
-    envExample.push(
-      "",
-      "# Team/Admin OIDC login (any standard OIDC provider: Google, Entra, Keycloak, Authentik, Zitadel)",
-      "OIDC_ISSUER=https://idp.example.com",
-      "OIDC_CLIENT_ID=replace-me",
-      "OIDC_CLIENT_SECRET=replace-me",
-      "OIDC_ANY_USER=true",
-    );
+    envExample.push("", "# Sign-in at your OIDC issuer, exactly as its tokens name it in `iss`", "OIDC_ISSUER=", "OIDC_CLIENT_ID=");
+    if (hasLogin) {
+      appEnv.OIDC_CLIENT_KEY_FILE = `${OIDC_DIR}/client-key`;
+      // Empty when unset: then the app does not start, instead of letting everybody in.
+      for (const name of ["OIDC_PROJECT", "OIDC_ORGANISATION", "OIDC_ANY_USER"]) appEnv[name] = `\${${name}:-}`;
+      if (hosts.length > 0) appEnv.AUTH_HOSTS = hosts.join(",");
+      envExample.push(
+        "# Whose users come in, for Zitadel: the ids of the organisation and of the app's project",
+        "OIDC_PROJECT=",
+        "OIDC_ORGANISATION=",
+        "# Instead of the two: true lets in every user of the issuer. With a public one, such as Google, that is anybody.",
+        "OIDC_ANY_USER=",
+      );
+    } else {
+      appEnv.OIDC_CLIENT_SECRET = "${OIDC_CLIENT_SECRET:-}";
+      envExample.push("# Empty for a public client", "OIDC_CLIENT_SECRET=");
+    }
   }
   if (secretNames.length > 0) {
     appEnv.APP_SECRETS_DIR = "/run/app-secrets";
   }
+  for (const [name, value] of Object.entries(ctx.env ?? {})) {
+    if (name in appEnv) throw new Error(`invalid env ${name}: the renderer sets it already`);
+    // Compose would put a variable in for a single `$`.
+    appEnv[name] = value.replaceAll("$", "$$$$");
+  }
+  const appVolumes = [...(secretNames.length > 0 ? ["./secrets:/run/app-secrets:ro"] : []), ...(hasLogin ? [`./oidc:${OIDC_DIR}:ro`] : [])];
 
   const dependsOn: Record<string, { condition: string }> = {};
   if (needsPostgres) dependsOn.postgres = { condition: "service_healthy" };
@@ -116,12 +132,13 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
       image: ctx.image,
       restart: "unless-stopped",
       init: true,
+      user: `${USER_ID}:${USER_ID}`,
       read_only: true,
       tmpfs: ["/tmp"],
       cap_drop: ["ALL"],
       security_opt: ["no-new-privileges:true"],
       environment: appEnv,
-      ...(secretNames.length > 0 ? { volumes: ["./secrets:/run/app-secrets:ro"] } : {}),
+      ...(appVolumes.length > 0 ? { volumes: appVolumes } : {}),
       ...(Object.keys(dependsOn).length > 0 ? { depends_on: dependsOn } : {}),
       networks: ["internal"],
     };
@@ -145,7 +162,7 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
       image: POSTGRES_IMAGE,
       restart: "unless-stopped",
       environment: {
-        POSTGRES_DB: `\${POSTGRES_DB:-${ctx.appName.replaceAll("-", "_")}}`,
+        POSTGRES_DB: `\${POSTGRES_DB:-${dbName}}`,
         POSTGRES_USER: "${POSTGRES_USER:-app}",
         POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}",
       },
@@ -154,7 +171,8 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
         "./initdb:/docker-entrypoint-initdb.d:ro",
       ],
       healthcheck: {
-        test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-app} -d $${POSTGRES_DB:-app}"],
+        // Over TCP: while it restores a dump the server listens on its socket alone, and is not ready.
+        test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'],
         interval: "5s",
         timeout: "3s",
         retries: 10,
@@ -311,6 +329,12 @@ function composeNotes(info: {
       ...info.secretNames.map((name) => `   - \`secrets/${name}\`: ${info.manifest.secrets?.[name] ?? ""}`),
     );
   }
+  if (info.manifest.login !== undefined) {
+    lines.push(`${step++}. Put the key that proves the app at your OIDC issuer (private_key_jwt) into \`oidc/client-key\`: \`{"keyId": "...", "key": "<RSA private key, PEM>"}\`.`);
+  }
+  if (info.secretNames.length > 0 || info.manifest.login !== undefined) {
+    lines.push(`${step++}. The app runs as user ${USER_ID}. Let it, and nobody else, read these files: \`chown -R ${USER_ID}:${USER_ID}\` and \`chmod -R go=\` on their folders.`);
+  }
   if (info.hosts.length > 0) {
     lines.push(
       `${step++}. Point DNS A/AAAA records for ${info.hosts.map((h) => `\`${h}\``).join(", ")} to this server so Caddy can issue Let's Encrypt TLS certificates automatically.`,
@@ -324,7 +348,7 @@ function composeNotes(info: {
     "",
     "## Included services",
     "",
-    "- **app** (read-only root filesystem, all Linux capabilities dropped, internal network only)",
+    "- **app** (not root, read-only root filesystem, all Linux capabilities dropped, no port of its own on the server). It may reach every address: Compose does not enforce `outbound` of `app.toml`.",
     "- **caddy** (automatic HTTPS reverse proxy on ports 80/443)",
   );
   if (info.needsPostgres) {
@@ -348,7 +372,7 @@ function composeNotes(info: {
       "",
       "## Team / admin login (OIDC)",
       "",
-      "Point `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env` at any standard OpenID Connect provider (Google Workspace, Microsoft Entra, Keycloak, Authentik or self-hosted Zitadel). Register these callback URLs:",
+      `Point the \`OIDC_*\` variables in \`.env\` at your OpenID Connect issuer.${info.manifest.login === undefined ? "" : " It must take a client that proves itself with a key (private_key_jwt). Say in `.env` whose users come in; until then the app does not start."} Register these callback URLs:`,
       ...(info.hosts.length > 0
         ? info.hosts.map((h) => `- \`https://${h}/auth/callback\``)
         : ["- `http://localhost/auth/callback`"]),
@@ -390,6 +414,11 @@ function composeWarnings(manifest: AppManifestV1, ctx: ComposeContext): Standalo
       message: `service ${service.name} is not rendered; run standalone --compose once per service`,
     });
   });
+  const { keyvalue, messaging } = manifest.capabilities ?? {};
+  for (const [capability, wanted, what] of [["keyvalue", keyvalue, "key-value buckets"], ["messaging", messaging, "JetStream streams and their consumers"]] as const) {
+    if (!wanted) continue;
+    warnings.push({ code: "nats-resources-not-created", path: `capabilities.${capability}`, message: `create the app's ${what} on the NATS server before the app's first start` });
+  }
   if (ctx.component) {
     warnings.push({
       code: "component-not-rendered",

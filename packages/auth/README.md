@@ -164,14 +164,29 @@ For a SaaS app's own end-users (where you do not want every customer's end-user
 stored in Zitadel), apply both `migrations/0001_auth.sql` and
 `migrations/0002_own_users.sql` and use `createOwnAuth({ config: { hosts }, sql })`:
 
-- **Argon2id passwords** via `Bun.password`, with timing-safe dummy hashing so
-  unknown emails cannot be enumerated.
+- **Argon2id passwords** via `Bun.password`, two at once at most (each takes
+  64 MiB). `authenticate` hashes for an unknown email too, so its time tells
+  little about who has an account.
 - **Same hardened sessions:** reuses `auth_sessions`, `__Host-session` cookies
   (`HttpOnly; Secure; SameSite=Lax`) and strict `Origin` / `Sec-Fetch-Site`
   CSRF checks on unsafe methods, isolated from OIDC team sessions via a
   distinct `admission` digest.
 - **Single-use hashed tokens:** `issueToken` / `consumeToken` / `resetPassword`
   / `verifyEmail` store only the SHA-256 hex digest with TTL; password reset
-  and `disableUser` atomically revoke all active sessions.
+  and `disableUser` atomically revoke all active sessions and tokens.
 - **Zero lock-in:** every end-user account, password hash and role lives in
   your app's Postgres and migrates 1:1 with a plain `pg_dump`.
+
+What your app must do itself, for the package does not:
+
+- **Limit the attempts.** Nothing here counts failed sign-ins, registrations or
+  mails sent. Without a limit per address and per account anybody can guess
+  passwords, and fill the queue of the two hashes for everyone.
+- **Give the same answer for known and unknown emails.** `register` says
+  `email_taken` and `issueToken` gives nothing for an unknown one: show neither,
+  and send the mail after the answer.
+- **Look at `emailVerified`.** `authenticate` lets in an account whose email
+  nobody confirmed. Somebody can so register another person's email first and
+  still know the password when its owner comes in with a magic link: let nobody
+  use an account before `verifyEmail`.
+- **Pass `register` its roles as the second argument,** never from the request.

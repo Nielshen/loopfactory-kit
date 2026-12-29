@@ -2,7 +2,7 @@
  * Portable end-user authentication backed solely by the app's own Postgres
  * (`migrations/0001_auth.sql` + `migrations/0002_own_users.sql`).
  *
- * Designed for SaaS end-users (`users = "own"`, TECH-05):
+ * For the users of an app's own, whom the platform does not know:
  * - Argon2id password hashing via `Bun.password`, with timing-safe dummy
  *   verification so unknown emails cannot be enumerated by response time.
  * - Single-use SHA-256-hashed tokens for password resets, magic links and
@@ -27,7 +27,9 @@ const DEFAULT_MIN_PASSWORD_LENGTH = 12;
 const MAX_PASSWORD_LENGTH = 1024;
 const MAX_EMAIL_LENGTH = 254;
 const MAX_NAME_LENGTH = 200;
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_SHAPE = /^[^\s\p{Cc}@]+@[^\s\p{Cc}@]+\.[^\s\p{Cc}@]+$/u;
+/** Each takes 64 MiB: with one for every sign-in under way anybody could use up the app's memory. */
+const HASHES_AT_ONCE = 2;
 
 export type OwnTokenPurpose = "reset" | "magic" | "verify";
 
@@ -71,21 +73,24 @@ export type ResetPasswordResult =
   | { readonly ok: false; readonly reason: "invalid_token" | "weak_password" };
 
 export interface OwnAuth {
-  /** Registers a new end-user with an Argon2id password hash. */
-  register(input: { readonly email: string; readonly password: string; readonly name: string; readonly roles?: readonly string[] }): Promise<RegisterResult>;
+  /**
+   * Registers a new end-user with an Argon2id password hash. The roles stand
+   * apart from `input`, which may be a request's body: nobody gives themselves one.
+   */
+  register(input: { readonly email: string; readonly password: string; readonly name: string }, roles?: readonly string[]): Promise<RegisterResult>;
   /** Verifies email + password with constant-time dummy hashing for unknown/disabled accounts. */
   authenticate(email: string, password: string): Promise<OwnUser | undefined>;
   /** Opens a Postgres-backed session and returns the `__Host-session` Set-Cookie header. */
   createSession(user: OwnUser, request?: Request): Promise<{ readonly session: Session; readonly setCookie: string }>;
   /** Resolves the caller's session with strict Origin/CSRF checks on unsafe requests. */
   session(request: Request): Promise<Session | undefined>;
-  /** Ends the current session and returns a Set-Cookie header that clears `__Host-session`. */
-  signOut(request: Request): Promise<{ readonly cleared: boolean; readonly setCookie: string }>;
+  /** Ends the current session. Only for a page of the app, whatever the method: else there is no `setCookie`, and nothing happens. */
+  signOut(request: Request): Promise<{ readonly cleared: boolean; readonly setCookie?: string }>;
   /** Issues a single-use token (stored as SHA-256 only) for an active user by email. */
   issueToken(email: string, purpose: OwnTokenPurpose): Promise<{ readonly token: string; readonly user: OwnUser; readonly expiresAt: Date } | undefined>;
   /** Atomically consumes a single-use token if valid and unexpired. */
   consumeToken(token: string, purpose: OwnTokenPurpose): Promise<OwnUser | undefined>;
-  /** Consumes a `reset` token, updates the password hash and revokes all active sessions. */
+  /** Consumes a `reset` token, updates the password hash and revokes all active sessions and all other tokens. */
   resetPassword(token: string, newPassword: string): Promise<ResetPasswordResult>;
   /** Marks a user's email as verified by consuming a `verify` token. */
   verifyEmail(token: string): Promise<OwnUser | undefined>;
@@ -120,8 +125,9 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
   }
 
   const now = options.now ?? Date.now;
-  const hashPassword = options.hashPassword ?? defaultHash;
-  const verifyPassword = options.verifyPassword ?? defaultVerify;
+  const inTurn = queue(HASHES_AT_ONCE);
+  const hashPassword = (password: string) => inTurn(() => (options.hashPassword ?? defaultHash)(password));
+  const verifyPassword = (password: string, hash: string) => inTurn(() => (options.verifyPassword ?? defaultVerify)(password, hash));
   const admission = digest(`own-users:v1:${hosts.toSorted().join(",")}`);
   const store = new Store(options.sql, { admission, idleMs, absoluteMs });
 
@@ -136,14 +142,14 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
   const validPassword = (password: string): boolean => password.length >= minPasswordLength && password.length <= MAX_PASSWORD_LENGTH;
 
   return {
-    async register(input) {
+    async register(input, givenRoles = ["user"]) {
       const email = normalizeEmail(input.email);
       if (email === undefined) return { ok: false, reason: "invalid_email" };
       const name = input.name.trim();
-      if (name === "" || name.length > MAX_NAME_LENGTH) return { ok: false, reason: "invalid_name" };
+      if (name === "" || name.length > MAX_NAME_LENGTH || /\p{Cc}/u.test(name)) return { ok: false, reason: "invalid_name" };
       if (!validPassword(input.password)) return { ok: false, reason: "weak_password" };
 
-      const roles = [...new Set((input.roles ?? ["user"]).map((r) => r.trim()).filter(Boolean))];
+      const roles = [...new Set(givenRoles.map((r) => r.trim()).filter(Boolean))];
       const id = randomUUID();
       const passwordHash = await hashPassword(input.password);
       const stamp = new Date(now());
@@ -162,8 +168,10 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
 
     async authenticate(emailInput, password) {
       const email = normalizeEmail(emailInput);
+      // Before anything is known: made only for an unknown email, the first one would take twice as long.
+      const dummyHash = await getDummyHash();
       if (email === undefined || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
-        await verifyPassword("invalid", await getDummyHash()).catch(() => false);
+        await verifyPassword("invalid", dummyHash).catch(() => false);
         return undefined;
       }
       const { rows } = await options.sql.query<UserRow & { password_hash: string; disabled_at: Date | string | null }>(
@@ -172,7 +180,7 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       );
       const row = rows[0];
       if (row === undefined || row.disabled_at !== null) {
-        await verifyPassword(password, await getDummyHash()).catch(() => false);
+        await verifyPassword(password, dummyHash).catch(() => false);
         return undefined;
       }
       const ok = await verifyPassword(password, row.password_hash);
@@ -224,9 +232,8 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
 
     async signOut(request) {
       const host = hostOf(request, hosts);
-      if (host === undefined || (isUnsafe(request) && !isFromOwnPage(request, host))) {
-        return { cleared: false, setCookie: setCookie(SESSION_COOKIE, "", 0) };
-      }
+      // For a GET too: a link or an image on another page must not sign anybody out.
+      if (host === undefined || !isFromOwnPage(request, host)) return { cleared: false };
       const raw = cookie(request, SESSION_COOKIE);
       const closed = raw === undefined ? undefined : await store.close(digest(raw));
       return { cleared: closed !== undefined, setCookie: setCookie(SESSION_COOKIE, "", 0) };
@@ -289,6 +296,8 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
         );
         if (updated.rows[0] === undefined) return undefined;
         await tx.query("DELETE FROM auth_sessions WHERE user_id = $1", [taken.user_id]);
+        // Whoever read the mailbox before may hold another one.
+        await tx.query("DELETE FROM auth_tokens WHERE user_id = $1", [taken.user_id]);
         return taken.user_id;
       });
       return userId === undefined ? { ok: false, reason: "invalid_token" } : { ok: true, userId };
@@ -332,6 +341,23 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
     revokeSessions(userId) {
       return store.closeAllOf(userId);
     },
+  };
+}
+
+/** Runs at most `size` at once; the others wait for their turn. */
+function queue(size: number): <T>(run: () => Promise<T>) => Promise<T> {
+  let free = size;
+  const waiting: (() => void)[] = [];
+  return async (run) => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next === undefined) free += 1;
+      else next();
+    }
   };
 }
 

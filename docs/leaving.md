@@ -25,7 +25,9 @@ bun packages/manifest/src/cli.ts standalone path/to/your/app \
   --name shop \
   --image registry.example.com/shop@sha256:<digest> \
   --out leaving/
-cd leaving && cp .env.example .env && docker compose up -d
+cd leaving && cp .env.example .env
+# fill in .env, then:
+docker compose up -d
 ```
 
 `standalone --help` lists every option. Without `--out` the YAML goes to

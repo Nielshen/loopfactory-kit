@@ -162,4 +162,104 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
     expect(await auth.session(new Request(`${ORIGIN}/me`, { headers: { cookie: cookiePair(s3.setCookie) } }))).toBeUndefined();
     expect(await auth.authenticate("carol@example.com", "new-strong-password")).toBeUndefined();
   });
+
+  describe("with a fast hash", () => {
+    const fast = {
+      hashPassword: (p: string) => Promise.resolve(`hash:${p}`),
+      verifyPassword: (p: string, h: string) => Promise.resolve(h === `hash:${p}`),
+    };
+    const auth = createOwnAuth({ config: { hosts: [HOST] }, sql: db, ...fast });
+    const dora = async () => {
+      const made = await auth.register({ email: "dora@example.com", password: "a-long-password", name: "Dora" });
+      if (!made.ok) throw new Error(made.reason);
+      return made.user;
+    };
+
+    test("a request's body gives nobody a role; the second argument does", async () => {
+      const body = { email: "eve@example.com", password: "a-long-password", name: "Eve", roles: ["admin"] };
+      expect(await auth.register(body)).toMatchObject({ ok: true, user: { roles: ["user"] } });
+      expect(await auth.register({ ...body, email: "root@example.com" }, ["admin"])).toMatchObject({ ok: true, user: { roles: ["admin"] } });
+    });
+
+    test("control characters never reach the database", async () => {
+      expect(await auth.register({ email: "a\0@example.com", password: "a-long-password", name: "A" })).toEqual({ ok: false, reason: "invalid_email" });
+      expect(await auth.register({ email: "a@example.com", password: "a-long-password", name: "A\r\nBcc: b" })).toEqual({ ok: false, reason: "invalid_name" });
+    });
+
+    test("only a page of the app signs out, with a GET too", async () => {
+      const { setCookie } = await auth.createSession(await dora());
+      const headers = { cookie: cookiePair(setCookie) };
+      const elsewhere = { ...headers, origin: "https://evil.example.com", "sec-fetch-site": "cross-site" };
+      expect(await auth.signOut(new Request(`${ORIGIN}/out`, { headers }))).toEqual({ cleared: false });
+      expect(await auth.signOut(new Request(`${ORIGIN}/out`, { method: "POST", headers: elsewhere }))).toEqual({ cleared: false });
+      expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeDefined();
+      const out = await auth.signOut(new Request(`${ORIGIN}/out`, { method: "POST", headers: { ...headers, origin: ORIGIN } }));
+      expect(out.cleared).toBe(true);
+      expect(out.setCookie).toContain("Max-Age=0");
+      expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeUndefined();
+    });
+
+    test("a token works once, for its purpose, and a reset ends all the others", async () => {
+      await dora();
+      const token = async (purpose: "reset" | "magic" | "verify") => (await auth.issueToken("dora@example.com", purpose))?.token ?? "";
+      const magic = await token("magic");
+      expect(await auth.resetPassword(magic, "another-password")).toEqual({ ok: false, reason: "invalid_token" });
+      expect(await auth.verifyEmail(magic)).toBeUndefined();
+      expect(await auth.consumeToken(magic, "reset")).toBeUndefined();
+      const twice = await Promise.all([auth.consumeToken(magic, "magic"), auth.consumeToken(magic, "magic")]);
+      expect(twice.filter((user) => user !== undefined)).toHaveLength(1);
+      const [reset, secondReset, secondMagic] = [await token("reset"), await token("reset"), await token("magic")];
+      expect(await auth.resetPassword(reset, "another-password")).toMatchObject({ ok: true });
+      expect(await auth.resetPassword(secondReset, "a-third-password")).toMatchObject({ ok: false });
+      expect(await auth.consumeToken(secondMagic, "magic")).toBeUndefined();
+    });
+
+    test("a reset token that is too old changes nothing", async () => {
+      let time = Date.UTC(2026, 11, 26);
+      const timed = createOwnAuth({ config: { hosts: [HOST] }, sql: db, now: () => time, ...fast });
+      await dora();
+      const issued = await timed.issueToken("dora@example.com", "reset");
+      time += 15 * MINUTE;
+      expect(await timed.resetPassword(issued?.token ?? "", "another-password")).toEqual({ ok: false, reason: "invalid_token" });
+      expect(await timed.authenticate("dora@example.com", "a-long-password")).toBeDefined();
+    });
+
+    test("a session opened while the account was being disabled is worth nothing", async () => {
+      const user = await dora();
+      await auth.disableUser(user.id);
+      const headers = { cookie: cookiePair((await auth.createSession(user)).setCookie) };
+      expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeUndefined();
+    });
+
+    test("a new sign-in ends the browser's old session", async () => {
+      const user = await dora();
+      const headers = { cookie: cookiePair((await auth.createSession(user)).setCookie) };
+      await auth.createSession(user, new Request(`${ORIGIN}/in`, { method: "POST", headers }));
+      expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeUndefined();
+    });
+
+    test("an unknown email costs one check as a known one does, and two hashes run at once at most", async () => {
+      let [running, most, checks] = [0, 0, 0];
+      const slowly = async <T>(value: T) => {
+        most = Math.max(most, (running += 1));
+        await Bun.sleep(2);
+        running -= 1;
+        return value;
+      };
+      const counted = createOwnAuth({
+        config: { hosts: [HOST] },
+        sql: db,
+        hashPassword: (p) => slowly(`hash:${p}`),
+        verifyPassword: (p, h) => ((checks += 1), slowly(h === `hash:${p}`)),
+      });
+      await dora();
+      for (const email of ["dora@example.com", "nobody@example.com", "no address"]) {
+        checks = 0;
+        expect(await counted.authenticate(email, "wrong-password")).toBeUndefined();
+        expect(checks).toBe(1);
+      }
+      await Promise.all(Array.from({ length: 10 }, () => counted.authenticate("nobody@example.com", "wrong-password")));
+      expect(most).toBe(2);
+    });
+  });
 });

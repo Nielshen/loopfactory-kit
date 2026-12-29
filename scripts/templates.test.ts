@@ -120,8 +120,8 @@ test('the portal image is a static binary alone, not root, on pinned bases', asy
   expect(bases[1]).toMatch(new RegExp(`^rust:${RegExp.escape(channel)}-alpine@sha256:[0-9a-f]{64}$`));
   expect(file).toContain(`RUSTUP_TOOLCHAIN=${channel} `);
   expect(bases[2]).toBe('scratch');
-  // The UI is built with the Bun the kit pins, as the bun-app template runs on.
-  expect(await read('bun-app', 'Containerfile')).toContain(`FROM ${bases[0]}\n`);
+  // The UI is built with the Bun the kit pins, as the bun-app template's pages are.
+  expect(await read('bun-app', 'Containerfile')).toContain(`FROM ${bases[0]} AS pages\n`);
   // What ships: one file, one user, the console's port and the probes'.
   expect(file.slice(file.indexOf('FROM scratch')).trim().split('\n')).toEqual([
     'FROM scratch',
@@ -200,7 +200,13 @@ test('the bun-app template is a Bun service with Postgres as its one package and
   expect(pkg.scripts?.['check']).toBe('bun run migrate check && bun run typecheck && bun test');
 
   const containerfile = await read('bun-app', 'Containerfile');
-  expect(containerfile).toMatch(/^FROM oven\/bun:[0-9]+\.[0-9]+\.[0-9]+-slim@sha256:[0-9a-f]{64}$/m);
+  // Built where there is a shell, shipped without one, both with the same Bun.
+  const [packages, pages, shipped] = [...containerfile.matchAll(/^FROM (\S+)/gm)].map((match) => match[1] ?? '');
+  expect(packages).toMatch(/^oven\/bun:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/);
+  expect(pages).toBe(packages ?? '(missing)');
+  expect(shipped).toMatch(/^oven\/bun:\d+\.\d+\.\d+-distroless@sha256:[0-9a-f]{64}$/);
+  expect(shipped?.split('-')[0]).toBe(packages?.split('-')[0]);
+  expect(containerfile).toEndWith('ENTRYPOINT ["/usr/local/bin/bun"]\nCMD ["src/server.ts"]\n');
   expect(containerfile).not.toContain(':latest');
   const copies = containerfile.split('\n').filter((line) => line.startsWith('COPY '));
   expect(copies).toEqual([
@@ -325,6 +331,7 @@ test('the landing-page template is a Bun service without a package, on the base 
   const containerfile = await read('landing-page', 'Containerfile');
   const bases = (file: string) => [...file.matchAll(/^FROM (\S+)/gm)].map((match) => match[1]);
   expect(new Set(bases(containerfile))).toEqual(new Set(bases(await read('bun-app', 'Containerfile'))));
+  expect(containerfile).toEndWith('ENTRYPOINT ["/usr/local/bin/bun"]\nCMD ["src/server.ts"]\n');
   expect(containerfile.slice(containerfile.lastIndexOf('FROM ')).split('\n').filter((line) => line.startsWith('COPY '))).toEqual([
     'COPY --chown=0:0 --chmod=0444 package.json ./',
     'COPY --chown=0:0 src ./src',

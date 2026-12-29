@@ -274,10 +274,15 @@ jobs:
         run: |
           test "$(docker inspect -f '{{.Config.User}}' bun-app:ci)" = 1000:1000
           run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 0.5 bun-app:ci "$@"; }
-          run test -s app.toml
-          run test -s migrations/0001_create_items.sql
-          run test -s dist/index.html
-          run bun src/kit/migrate.ts check
+          # The image has no shell to ask, so its files are read from outside.
+          held="$(docker create bun-app:ci)"
+          for file in app.toml migrations/0001_create_items.sql dist/index.html; do
+            docker cp "$held:/app/$file" held-file
+            test -s held-file
+            rm -f held-file
+          done
+          docker rm "$held"
+          run src/kit/migrate.ts check
           code=0
           said="$(run 2>&1)" || code=$?
           echo "$said"

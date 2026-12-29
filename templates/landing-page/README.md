@@ -73,7 +73,7 @@ processor and 256 MB:
 
 | | |
 |---|---|
-| Image, compressed | 72.8 MB, all but 0.05 MB of it Bun's base image, which every app on Bun shares |
+| Image, compressed | 43.4 MB, all but 0.05 MB of it Bun's base image, which every app on Bun shares |
 | Memory after 200 requests | 34 MB, of which 4 MB are the server's own and the rest is Bun's program file |
 | From the start of the process to the first answer | about 0.02 s |
 

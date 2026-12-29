@@ -5,7 +5,8 @@ WORKDIR /app
 COPY . .
 RUN bun run build
 
-FROM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61
+# No shell and no package manager: less to patch, and nothing for an intruder to use.
+FROM oven/bun:1.4.2-distroless@sha256:1a0c31c7c5f9d193aedf60fe1cebdeb76ac8f6e29f24be8dd8cbd6df72df26ec
 
 WORKDIR /app
 
@@ -24,4 +25,5 @@ USER 1000:1000
 
 EXPOSE 8080
 
-CMD ["bun", "src/server.ts"]
+ENTRYPOINT ["/usr/local/bin/bun"]
+CMD ["src/server.ts"]

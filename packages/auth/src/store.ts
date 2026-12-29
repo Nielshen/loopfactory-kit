@@ -64,12 +64,39 @@ export class Store {
   /** A new session. The one this browser had ends with it, and those that ran out are dropped. */
   async open(idDigest: string, identity: Identity, before: string | undefined, now: number): Promise<void> {
     await this.sql.transaction(async (tx) => {
-      await tx.query("DELETE FROM auth_sessions WHERE id_digest = $1 OR seen_at <= $2 OR signed_in_at <= $3", [before ?? "", ...this.edges(now)]);
+      await this.drop(tx, before, now);
       await tx.query(
         // Through text: a client that knows the column's type may encode the JSON a second time.
         "INSERT INTO auth_sessions (id_digest, user_id, name, organisation, roles, signed_in_at, seen_at, admission) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $6, $7)",
         [idDigest, identity.userId, identity.name, identity.organisation ?? null, JSON.stringify(identity.roles), new Date(now), this.limits.admission],
       );
+    });
+  }
+
+  /**
+   * A new session for a user of `auth_users`, with the name and roles of now;
+   * undefined if the account was disabled or its password changed since
+   * `version` was read. The lock on the row makes a reset that runs at the same
+   * time come before, and count here, or after, and end this session too.
+   */
+  async openOwn(idDigest: string, userId: string, version: number, before: string | undefined, now: number): Promise<{ name: string; roles: string[] } | undefined> {
+    return this.sql.transaction(async (tx) => {
+      // First the user, then the sessions, as a reset does: else the two could wait for each other.
+      const { rows } = await tx.query<{ name: string; roles: string }>(
+        `WITH allowed AS (
+           SELECT id, name, roles FROM auth_users
+           WHERE id = $2 AND credential_version = $3 AND disabled_at IS NULL
+           FOR SHARE
+         )
+         INSERT INTO auth_sessions (id_digest, user_id, name, roles, signed_in_at, seen_at, admission)
+         SELECT $1::text, id, name, roles, $4::timestamptz, $4::timestamptz, $5::text FROM allowed
+         RETURNING name, roles::text AS roles`,
+        [idDigest, userId, version, new Date(now), this.limits.admission],
+      );
+      const row = rows[0];
+      if (row === undefined) return undefined;
+      await this.drop(tx, before, now);
+      return { name: row.name, roles: JSON.parse(row.roles) as string[] };
     });
   }
 
@@ -101,6 +128,11 @@ export class Store {
   async closeAllOf(userId: string): Promise<number> {
     const { rows } = await this.sql.query("DELETE FROM auth_sessions WHERE user_id = $1 RETURNING id_digest", [userId]);
     return rows.length;
+  }
+
+  /** Ends the session this browser had, and drops those that ran out. */
+  private async drop(tx: SqlQueryable, before: string | undefined, now: number): Promise<void> {
+    await tx.query("DELETE FROM auth_sessions WHERE id_digest = $1 OR seen_at <= $2 OR signed_in_at <= $3", [before ?? "", ...this.edges(now)]);
   }
 
   /** What a session must be younger than: last seen, and signed in. */

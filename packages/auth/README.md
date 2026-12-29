@@ -157,3 +157,49 @@ with it every algorithm and form this package must refuse. That part is
 process: pass its `fetch` to `createAuth`, its `newClientKey()` as the key file,
 and let a user in with `signIn(authorizeUrl, { sub: "alice" })`, which answers
 the address the browser goes to next.
+
+## End-user accounts in Postgres (`createOwnAuth`)
+
+For a SaaS app's own end-users (where you do not want every customer's end-user
+stored in Zitadel), apply both `migrations/0001_auth.sql` and
+`migrations/0002_own_users.sql` and use `createOwnAuth({ config: { hosts }, sql })`:
+
+- **Argon2id passwords** via `Bun.password`, two at once at most (each takes
+  64 MiB), with 32 more waiting. Beyond that `register`, `authenticate` and
+  `resetPassword` throw an `AuthError` with `status` 503 and code `busy`: answer
+  with its `response()`. `authenticate` hashes for an unknown email too, so its
+  time tells little about who has an account.
+- **Same hardened sessions:** reuses `auth_sessions`, `__Host-session` cookies
+  (`HttpOnly; Secure; SameSite=Lax`) and strict `Origin` / `Sec-Fetch-Site`
+  CSRF checks on unsafe methods, isolated from OIDC team sessions via a
+  distinct `admission` digest.
+- **Single-use hashed tokens:** `issueToken` / `consumeToken` / `resetPassword`
+  / `verifyEmail` store only the SHA-256 hex digest with TTL; password reset
+  and `disableUser` atomically revoke all active sessions and tokens.
+- **A reset beats a sign-in under way.** `createSession` gives nothing if the
+  password was changed or the account disabled since `authenticate` or
+  `consumeToken` gave the user: answer as to a wrong password.
+- **Roles count as they are now.** `session` reads them from `auth_users` at
+  each request.
+- **A password only for a verified email.** `authenticate` gives nothing before
+  `verifyEmail`, or a reset by mail, which verifies too. So does a `magic` token,
+  and it drops the password and the sessions of an account that was unverified
+  until then: somebody else may have made it. An app that sends no mail sets
+  `sendsMail: false` in the config.
+- **Zero lock-in:** every end-user account, password hash and role lives in
+  your app's Postgres and migrates 1:1 with a plain `pg_dump`.
+
+What your app must do itself, for the package does not:
+
+- **Limit the attempts.** Nothing here counts failed sign-ins, registrations or
+  mails sent. Without a limit per address and per account anybody can guess
+  passwords, and keep the places for a hash taken, so that nobody else signs in.
+- **Give the same answer for known and unknown emails.** `register` says
+  `email_taken` and `issueToken` gives nothing for an unknown one: show neither,
+  and send the mail after the answer.
+- **Open no session for a user fresh from `register`,** whose email nobody has
+  verified. Somebody may have registered another person's address.
+- **For an address that is registered already, mail a `reset` token,** not a
+  `verify` one: verifying makes the password good that somebody else may have
+  set.
+- **Pass `register` its roles as the second argument,** never from the request.

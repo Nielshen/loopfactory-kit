@@ -8,5 +8,6 @@
 export { type Auth, type AuthEvent, type AuthOptions, CALLBACK_PATH, createAuth, type Failure, LOGIN_PATH, LOGOUT_PATH, type Session } from "./auth.ts";
 export { type AuthConfig, authConfigFromEnv, type Lifetimes, MAX_ABSOLUTE_MINUTES, MAX_IDLE_MINUTES, type Members } from "./config.ts";
 export { AuthError } from "./errors.ts";
+export { createOwnAuth, type OwnAuth, type OwnAuthConfig, type OwnAuthOptions, type OwnTokenPurpose, type OwnUser, type RegisterResult, type ResetPasswordResult } from "./own.ts";
 export type { Fetch } from "./provider.ts";
 export type { SqlClient, SqlQueryable } from "./store.ts";

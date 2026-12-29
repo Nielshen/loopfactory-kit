@@ -13,12 +13,12 @@ export class OidcError extends Error {
   }
 }
 
-const STATUS = { unauthenticated: 401, forbidden: 403, cross_site: 403 } as const;
+const STATUS = { unauthenticated: 401, forbidden: 403, cross_site: 403, busy: 503 } as const;
 
-/** The request is refused. `response()` is an answer for programs; an app with errors of its own takes `status` and `code`. */
+/** The request is refused; `busy`: for now, since too many sign-ins with a password wait already. `response()` is an answer for programs; an app with errors of its own takes `status` and `code`. */
 export class AuthError extends Error {
   override readonly name = "AuthError";
-  readonly status: 401 | 403;
+  readonly status: 401 | 403 | 503;
   constructor(readonly code: keyof typeof STATUS) {
     super(code);
     this.status = STATUS[code];

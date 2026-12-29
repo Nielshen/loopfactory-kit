@@ -31,6 +31,7 @@ customer can do.
 | `packages/tokens` | design tokens (Loop-Teal) as CSS, JSON and TS |
 | `packages/auth` | sign-in at any OpenID Connect issuer: the code flow with PKCE and a client key, sessions in the app's Postgres, an exact origin check, sign-out |
 | `packages/files` | customer files on any S3-compatible store: presigned uploads and downloads, tenant-scoped keys, quotas, metadata in Postgres |
+| `packages/mail` | transactional mail from an app's server through Scaleway in Paris: checked addresses and headers, a key file read anew for each message, a fake for tests |
 | `packages/manifest` | schema, parser and `lf-manifest check` for an app's `app.toml`: what it asks the platform for, denied by default; `lf-manifest standalone` renders it for any Kubernetes ([Leaving: run your app anywhere](docs/leaving.md)) |
 | `packages/migrate` | an app's database migrations: SQL files with checksums, `lf-migrate check`, and one transaction for all that is missing, with the caller's database client |
 | `packages/console-protocol` | the console's capability protocol v1: wire types, subjects, error codes, the op list, the permission table, guards and the scenario catalogue |

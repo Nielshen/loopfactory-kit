@@ -40,6 +40,9 @@ customer can do.
 | `codemods/` | one codemod per breaking change |
 | `site/` | the landing page: static `index.html`, a favicon and a copy of the tokens' CSS, no build step |
 
+**Writing an app?** [Fast apps](docs/fast-apps.md): ten short rules with measured
+figures, for people and coding agents.
+
 ## Develop
 
 ```sh

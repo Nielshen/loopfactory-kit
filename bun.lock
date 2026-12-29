@@ -44,6 +44,10 @@
         "lf-kit": "./src/cli.ts",
       },
     },
+    "packages/mail": {
+      "name": "@loopfactory/mail",
+      "version": "0.0.0",
+    },
     "packages/manifest": {
       "name": "@loopfactory/manifest",
       "version": "0.0.0",
@@ -250,6 +254,8 @@
     "@loopfactory/files": ["@loopfactory/files@workspace:packages/files"],
 
     "@loopfactory/kit-update": ["@loopfactory/kit-update@workspace:packages/kit-update"],
+
+    "@loopfactory/mail": ["@loopfactory/mail@workspace:packages/mail"],
 
     "@loopfactory/manifest": ["@loopfactory/manifest@workspace:packages/manifest"],
 

@@ -33,7 +33,7 @@ image.
 3. **Without a database,** take all of it out. `postgres = true` alone is not
    enough: the server does not start without `DATABASE_URL`, and the platform
    refuses migrations of an app that asks for no database.
-   - `app.toml`: `postgres = true`
+   - `app.toml`: `postgres = true` and `[postgres]`
    - `migrations/`, its `COPY` in the `Containerfile`, and in `package.json` the
      script `migrate` and `bun run migrate check` in `check`
    - `src/items.ts` and `src/items.test.ts`, and its line in `src/routes.ts`
@@ -104,6 +104,10 @@ image.
   empty or cut short for a moment: the app waits until it stays the same. Mount
   it as a `projected` volume rather than a `secret` one, which the VM sees
   swapped whole (`src/kit/mounted-file.ts` says why).
+  `[postgres] password_file = 2` in `app.toml` tells the platform that the app
+  reads such a file. It goes with `src/kit/password-file.ts`: an app copied before
+  the field was there takes over
+  [both](https://github.com/Nielshen/loopfactory-kit/blob/main/packages/manifest/README.md#apptoml-version-1).
 - **Secrets of the app's own,** such as a mail provider's key: name each in
   `[secrets]` in `app.toml` with what it is for, never the value, and call
   `await secret("mail-key")` (`src/kit/secret.ts`) each time you need it. So a

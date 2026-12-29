@@ -20,7 +20,7 @@
     },
     "packages/console-protocol": {
       "name": "@loopfactory/console-protocol",
-      "version": "0.2.0",
+      "version": "0.3.0",
     },
     "packages/constructs": {
       "name": "@loopfactory/constructs",
@@ -43,6 +43,10 @@
       "bin": {
         "lf-kit": "./src/cli.ts",
       },
+    },
+    "packages/mail": {
+      "name": "@loopfactory/mail",
+      "version": "0.0.0",
     },
     "packages/manifest": {
       "name": "@loopfactory/manifest",
@@ -250,6 +254,8 @@
     "@loopfactory/files": ["@loopfactory/files@workspace:packages/files"],
 
     "@loopfactory/kit-update": ["@loopfactory/kit-update@workspace:packages/kit-update"],
+
+    "@loopfactory/mail": ["@loopfactory/mail@workspace:packages/mail"],
 
     "@loopfactory/manifest": ["@loopfactory/manifest@workspace:packages/manifest"],
 

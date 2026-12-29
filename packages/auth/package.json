@@ -13,7 +13,8 @@
     ".": "./src/index.ts",
     "./browser": "./src/browser.ts",
     "./testing": "./src/testing/index.ts",
-    "./migrations/0001_auth.sql": "./migrations/0001_auth.sql"
+    "./migrations/0001_auth.sql": "./migrations/0001_auth.sql",
+    "./migrations/0002_own_users.sql": "./migrations/0002_own_users.sql"
   },
   "files": [
     "src",

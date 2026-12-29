@@ -165,7 +165,7 @@ describe("consistency with the permission table", () => {
   test("a reply is forbidden exactly where the table refuses the account's roles", () => {
     for (const [name, scenario] of scenarios) {
       for (const { handle, session } of accounts(scenario)) {
-        for (const spec of STABLE_OPS.filter((s) => s.kind === "read")) {
+        for (const spec of STABLE_OPS.filter((s) => s.kind === "read" || s.kind === "write")) {
           const fixture = scenario.ops.get(spec.id)?.fixture;
           if (fixture === undefined || fixture.fault !== undefined) continue;
           const requests = [{}, ...fixture.exchanges.flatMap((e) => (e.request === undefined ? [] : [e.request]))];

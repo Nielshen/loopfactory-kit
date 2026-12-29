@@ -1,11 +1,11 @@
-//! The platform capabilities `identity`, `delivery` and `insight`, as
-//! clients on the kit's [`Bus`].
+//! The platform capabilities `identity`, `delivery`, `insight` and
+//! `secrets`, as clients on the kit's [`Bus`].
 //!
 //! A handler builds one [`Platform`] per request from the host, the
 //! [`Caller`] and a [`Budget`], and calls it through the traits
-//! [`Identity`], [`Delivery`] and [`Insight`]; tests and later handlers
-//! can put fakes behind the same traits. Handlers never build a subject or
-//! parse a reply themselves.
+//! [`Identity`], [`Delivery`], [`Insight`] and [`Secrets`]; tests and
+//! later handlers can put fakes behind the same traits. Handlers never
+//! build a subject or parse a reply themselves.
 //!
 //! **Timeouts nest.** Each call waits at most [`REPLY_WITHIN`] (2.5 s, the
 //! protocol's `replyWithinMs`) and never past the handler's [`Budget`]
@@ -39,6 +39,7 @@
 pub mod delivery;
 pub mod identity;
 pub mod insight;
+pub mod secrets;
 #[expect(
     missing_docs,
     reason = "the capability protocol's wire types and op specs: packages/console-protocol (ops.v1.json, the scenario fixtures) documents each field, variant and op; a comment here says what the protocol does not"
@@ -55,6 +56,7 @@ use serde::de::DeserializeOwned;
 pub use self::delivery::Delivery;
 pub use self::identity::Identity;
 pub use self::insight::Insight;
+pub use self::secrets::Secrets;
 use self::wire::{
     Capability, Check, ErrorCode, HEADER_REQUEST_ID, HEADER_SESSION, HEADER_USER_INITIATED, OpSpec,
     Read, Reply, is_handle, parse_reply,
@@ -63,7 +65,13 @@ use crate::kit::{Bus, Host, KitError};
 
 /// The capabilities this server calls, in the order `app.toml` names
 /// them under `[capabilities] platform`; a test holds the two equal.
-pub const CAPABILITIES: [Capability; 3] = Capability::ALL;
+/// `secrets` joins with the first route that calls it: until then the
+/// portal does not ask for it.
+pub const CAPABILITIES: [Capability; 3] = [
+    Capability::Identity,
+    Capability::Delivery,
+    Capability::Insight,
+];
 
 /// How long one call waits for its reply.
 pub const REPLY_WITHIN: Duration = Duration::from_millis(wire::REPLY_WITHIN_MS);

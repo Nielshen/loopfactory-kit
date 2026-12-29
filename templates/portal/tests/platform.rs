@@ -27,13 +27,14 @@ use portal::kit::{Bus, Host, KitError};
 use portal::platform::delivery::{DeploymentsRequest, ProjectRequest};
 use portal::platform::identity::{LoginBeginRequest, LoginCompleteRequest};
 use portal::platform::insight::{AlertsRequest, HealthRequest, MonitoringRequest};
+use portal::platform::secrets::{SetSecret, SetSecretRequest};
 use portal::platform::wire::{
     self, Capability, Check, Empty, Envelope, ErrorCode, OPS, OpKind, OpSpec, OpStatus, Read,
     ReadRequest, parse_reply,
 };
 use portal::platform::{
     Budget, CAPABILITIES, Caller, Clock, Delivery, HANDLER_BUDGET, Identity, Insight, MIN_CALL,
-    Platform, PlatformError, REPLY_WITHIN,
+    Platform, PlatformError, REPLY_WITHIN, Secrets,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -182,6 +183,7 @@ fn round_trip_op(spec: &OpSpec, request: Option<&Value>, reply: &Value) -> Resul
         "insight.alerts" => round_trip::<AlertsRequest, Alerts>(spec, request, reply),
         "insight.tasks" => round_trip::<ReadRequest, Tasks>(spec, request, reply),
         "insight.health" => round_trip::<HealthRequest, HealthReport>(spec, request, reply),
+        "secrets.set" => round_trip::<SetSecretRequest, SetSecret>(spec, request, reply),
         other => Err(format!("no Rust types for {other}")),
     }
 }
@@ -580,6 +582,7 @@ fn call_op<H: Host + Clock>(
         "insight.alerts" => read_value(block_on(p.alerts(&typed(request)))?),
         "insight.tasks" => read_value(block_on(p.tasks(&typed(request)))?),
         "insight.health" => read_value(block_on(p.health(&typed(request)))?),
+        "secrets.set" => value_of(&block_on(p.set_secret(&typed(request)))?),
         other => panic!("no client for {other}"),
     })
 }
@@ -596,8 +599,16 @@ fn any_request(spec: &OpSpec) -> Value {
         "insight.monitoring" => {
             json!({ "project": "fx-walk-unknown", "env": "prod", "range": "1h" })
         }
+        "secrets.set" => secret_request("example value of the walk"),
         _ => json!({}),
     }
+}
+
+/// A request that sets `value` as an app's first `walk-key`.
+fn secret_request(value: &str) -> Value {
+    json!({
+        "project": "fx-walk-unknown", "env": "prod", "name": "walk-key", "version": 0, "value": value
+    })
 }
 
 /// What the client must make of an exchange's reply.
@@ -719,6 +730,7 @@ fn refusal(spec: &OpSpec, bytes: &[u8]) -> Option<String> {
         "insight.alerts" => problem::<Alerts>(spec, bytes),
         "insight.tasks" => problem::<Tasks>(spec, bytes),
         "insight.health" => problem::<HealthReport>(spec, bytes),
+        "secrets.set" => problem::<SetSecret>(spec, bytes),
         other => panic!("no Rust types for {other}"),
     }
 }
@@ -1082,6 +1094,78 @@ fn a_capability_error_maps_to_its_code_and_status_with_the_portals_message() {
 }
 
 // ---------------------------------------------------------------------------
+// A secret's value is passed on and kept nowhere
+
+const SECRET: &str = "example-value-4242";
+
+/// Sets [`SECRET`] on a bus that answers `reply`; what comes back, and the
+/// bodies the bus saw.
+fn set_with(reply: Result<Value, KitError>) -> (Result<SetSecret, PlatformError>, Vec<Value>) {
+    let subject = wire::SECRETS_SET.subject();
+    let bus = match reply {
+        Ok(reply) => FakeBus::default().on(&subject, move |_| Ok(reply.to_string().into_bytes())),
+        Err(error) => FakeBus::default().fail(&subject, error),
+    };
+    let host = test_host(bus);
+    let platform = Platform::new(Arc::clone(&host), caller(Some(ANYONE)), Budget::handler(0));
+    let result = block_on(platform.set_secret(&typed(&secret_request(SECRET))));
+    let bodies = host.bus().calls();
+    let bodies = bodies
+        .iter()
+        .map(|call| serde_json::from_slice(&call.body).unwrap())
+        .collect();
+    (result, bodies)
+}
+
+#[test]
+fn a_secret_goes_out_once_as_it_is_and_only_its_version_comes_back() {
+    let (result, bodies) = set_with(Ok(json!({ "value": { "version": 1, "value": SECRET } })));
+    let set = result.unwrap();
+    assert_eq!(set, SetSecret { version: 1 });
+    assert!(!value_of(&set).to_string().contains(SECRET));
+    assert_eq!(bodies, [secret_request(SECRET)]);
+
+    let shown = format!("{:?}", typed::<SetSecretRequest>(&secret_request(SECRET)));
+    assert!(
+        shown.contains("walk-key") && !shown.contains(SECRET),
+        "{shown}"
+    );
+}
+
+/// Whatever the capability writes, a failure repeats none of it, and the
+/// call is not sent a second time: the value may be set.
+#[test]
+fn a_failed_set_is_not_repeated_and_says_nothing_of_the_value() {
+    let refusal = |code: &str| json!({ "error": { "code": code, "message": SECRET, "fields": { "value": SECRET }, "retryAfterMs": 1000 } });
+    let mut replies = vec![
+        (Ok(json!({ "value": SECRET })), ErrorCode::Unavailable),
+        (
+            Ok(json!({ "value": { "version": SECRET } })),
+            ErrorCode::Unavailable,
+        ),
+        (
+            Ok(json!({ "value": { "version": 0 } })),
+            ErrorCode::Unavailable,
+        ),
+        (Ok(json!(SECRET)), ErrorCode::Unavailable),
+        (Err(KitError::Timeout), ErrorCode::Timeout),
+        (Err(KitError::NoResponders), ErrorCode::Unavailable),
+    ];
+    replies.extend(ErrorCode::ALL.map(|code| (Ok(refusal(code.as_str())), code)));
+    for (reply, code) in replies {
+        let (result, bodies) = set_with(reply);
+        let error = result.unwrap_err();
+        assert_eq!(error.code(), code);
+        let shown = format!("{error} {error:?}");
+        assert!(!shown.contains(SECRET), "{shown}");
+        assert_eq!(bodies.len(), 1, "{shown}");
+        if let PlatformError::Refused { retry_after_ms, .. } = error {
+            assert_eq!(retry_after_ms, Some(1000));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Layering
 
 /// `src/platform/` names only the kit, serde and `std`: never `axum`, the
@@ -1130,6 +1214,6 @@ fn the_platform_module_stays_within_its_layer() {
         }
         files += 1;
     }
-    assert_eq!(files, 6);
+    assert_eq!(files, 7);
     assert_eq!(offenders, BTreeMap::new());
 }

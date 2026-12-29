@@ -110,9 +110,12 @@ spa = false                              # index.html for unknown paths (default
 - **`[[call]]`:** one NATS subject, no `*` or `>`.
 - **`platform`:** services the platform itself offers the app, from a
   closed list: `identity` (sign-in and sessions), `delivery` (projects,
-  environments and versions) and `insight` (metrics panels and alerts).
-  Another name or a name listed twice is refused. The platform grants
-  each one only if the tenant's allowance names it for the app.
+  environments and versions), `insight` (metrics panels and alerts) and
+  `secrets` (sets a value of an app's own secret). Another name or a name
+  listed twice is refused. The platform grants each one only if the tenant's
+  allowance names it for the app. `platform = ["secrets"]` is for a console in
+  which people set values; an app that needs a secret itself names it in the
+  table `[secrets]` and does not ask for this.
 - **`[login]`:** the app's users sign in at the platform's OpenID Connect
   issuer, with a client of the app's own; the kit's
   [`auth`](../auth/README.md) package is the other half. It needs
@@ -239,6 +242,13 @@ its address to `allowEgress`. S3 and OIDC are HTTPS, usually outside, so
 they need a rule for 443 in `allowEgress`, or `openOutbound`. A warning
 stays until such a rule is there, since the address stands in a Secret: a
 store on another port or at a private address needs a rule of its own.
+
+`standalone --compose` (`renderComposeBundle`) writes a Docker Compose file for
+one server instead. Nobody has started it with Docker yet:
+[`docs/leaving.md`](../../docs/leaving.md) says what to try first. The app reaches its
+Postgres with `sslmode=verify-full`; `postgres-tls.sh` makes the certificate at
+the first start, and `initdb/zz-app.sh` restores `initdb/app.dump`, if there is
+one, and points the database at the app's schema.
 
 Assumptions about the cluster:
 

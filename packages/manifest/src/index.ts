@@ -20,6 +20,8 @@ export {
   parseAppManifest,
 } from "./parse.ts";
 export { renderCaddyfile } from "./caddyfile.ts";
+export { renderComposeBundle } from "./compose.ts";
+export type { ComposeContext } from "./compose.ts";
 export { DEFAULT_APP_PORT, renderStandalone } from "./standalone.ts";
 export { standaloneBundle } from "./standalone-bundle.ts";
 export type { NeededSecret, StandaloneBundle } from "./standalone-bundle.ts";

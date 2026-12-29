@@ -3,7 +3,8 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
-import { buildSite, originOf } from "./build.ts";
+import { buildSite } from "./build.ts";
+import { copyApp, HOST, opened } from "./testing.ts";
 
 const APP = join(import.meta.dir, "..");
 let root = "";
@@ -12,13 +13,13 @@ afterAll(() => rm(root, { recursive: true, force: true }));
 
 // Holds for any site made from this template: what a page may leave out or say itself is not asked for.
 describe("this site", () => {
-  let origin = "";
+  // As it is once it is public: what search engines read is there only then.
+  const origin = `https://${HOST}`;
   /** The pages for search engines, by address. */
   const pages = new Map<string, string>();
   const read = (path: string) => Bun.file(join(root, "dist", path)).text();
   beforeAll(async () => {
-    origin = originOf(await Bun.file(join(APP, "app.toml")).text());
-    const { files } = await buildSite(APP, join(root, "dist"));
+    const { files } = await buildSite(await copyApp(join(root, "open"), opened), join(root, "dist"), opened);
     for (const path of files.filter((each) => each.endsWith(".html"))) {
       const html = await read(path);
       if (html.includes('rel="canonical"')) pages.set(`${origin}/${path.replace(/(^|\/)index\.html$/, "$1")}`, html);
@@ -56,11 +57,11 @@ describe("a site with one page", () => {
   const PAGE = '<!doctype html><html lang="en"><head><title>A "b" &amp; c</title><meta name="description" content="d"></head><body><h1>x</h1></body></html>';
   let count = 0;
   /** Builds one page and the files beside it; answers with the page. */
-  async function build(page: string, more: Record<string, string> = {}, host = "www.example.com"): Promise<string> {
+  async function build(page: string, more: Record<string, string> = {}, who = opened): Promise<string> {
     const dir = join(root, String(count++));
-    const files = { "app.toml": `[network]\npublic = ["${host}", "other.example.com"]`, "static/ok.png": "png", "site/index.html": page, ...more };
+    const files = { "app.toml": who.open ? '[network]\npublic = ["www.shop.example", "other.shop.example"]' : "schema = 1", "static/ok.png": "png", "site/index.html": page, ...more };
     for (const [path, content] of Object.entries(files)) await Bun.write(join(dir, path), content);
-    await buildSite(dir);
+    await buildSite(dir, undefined, who);
     return Bun.file(join(dir, "dist/index.html")).text();
   }
   const built = (path: string) => Bun.file(join(root, String(count - 1), "dist", path)).text();
@@ -69,17 +70,17 @@ describe("a site with one page", () => {
 
   test("gets the address of the first host, and its title and picture for a preview", async () => {
     const html = await build(inHead('<meta property="og:image" content="/ok.png">'));
-    expect(html).toContain('<link rel="canonical" href="https://www.example.com/">');
+    expect(html).toContain('<link rel="canonical" href="https://www.shop.example/">');
     expect(html).toContain('<meta property="og:title" content="A &quot;b&quot; &amp; c">');
-    expect(html).toContain('<meta property="og:image" content="https://www.example.com/ok.png">');
+    expect(html).toContain('<meta property="og:image" content="https://www.shop.example/ok.png">');
     expect(html).toContain('content="summary_large_image"');
     expect(html).not.toContain("<script");
     expect(await Array.fromAsync(new Bun.Glob("**/*.js").scan(join(root, String(count - 1), "dist")))).toEqual([]);
-    expect(await built("robots.txt")).toContain("Sitemap: https://www.example.com/sitemap.xml");
+    expect(await built("robots.txt")).toContain("Sitemap: https://www.shop.example/sitemap.xml");
   });
 
   test("keeps the data for previews it has itself", async () => {
-    const html = await build(inHead('<meta property="og:title" content="own"><link rel="canonical" href="https://other.example.com/">'));
+    const html = await build(inHead('<meta property="og:title" content="own"><link rel="canonical" href="https://other.shop.example/">'));
     expect([html.match(/og:title/g), html.match(/rel="canonical"/g)].map((found) => found?.length)).toEqual([1, 1]);
     expect(html).toContain('content="own"');
   });
@@ -88,7 +89,7 @@ describe("a site with one page", () => {
     const hidden = inHead('<meta name="robots" content="none">');
     await build(inBody('<a href="/sitemap.xml">All</a><a href="/a%26b.html">b</a>'), { "site/copy.html": inHead('<link rel="canonical" href="/">'), "site/a&b.html": PAGE, "site/x.html": hidden, "site/y.html": hidden.replace("none", "noindex") });
     const listed = [...(await built("sitemap.xml")).matchAll(/<loc>(.*)<\/loc>/g)].map(([, url]) => url);
-    expect(listed).toEqual(["https://www.example.com/a%26b.html", "https://www.example.com/"]);
+    expect(listed).toEqual(["https://www.shop.example/a%26b.html", "https://www.shop.example/"]);
     expect(await built("x.html")).not.toContain("canonical");
   });
 
@@ -123,17 +124,17 @@ describe("a site with one page", () => {
   test("may name other hosts where nothing is loaded from them", async () => {
     const page = inBody('<a href="https://o.example.net/100%">x</a><img alt="" src="/ok.png" srcset="data:image/png;base64,AAAA 1x, /ok.png 2x">');
     const more = { "static/a.css": "/* url(https://o.example.net/a) */", "static/a.json": "[[1,2]]" };
-    expect(await build(page.replace("</head>", '<link rel="privacy-policy" href="https://o.example.net/p"></head>'), more, "www.example.org")).toContain("100%");
+    expect(await build(page.replace("</head>", '<link rel="privacy-policy" href="https://o.example.net/p"></head>'), more)).toContain("100%");
   });
 
-  test("with a placeholder is built for example.com alone", async () => {
+  test("with a placeholder is built only while it is closed", async () => {
     const page = inBody("<p>[[full name]]</p>");
-    expect(await build(page)).toContain("[[full name]]");
-    await expect(build(page, {}, "www.example.org")).rejects.toThrow("site/index.html: [[full name]] is not filled in");
+    expect(await build(page, {}, { ...opened, open: false })).toContain("[[full name]]");
+    await expect(build(page)).rejects.toThrow("site/index.html: [[full name]] is not filled in");
   });
 
   test("with a placeholder in static/ too", async () => {
-    await expect(build(PAGE, { "static/legal.html": "[[name]]" }, "www.example.org")).rejects.toThrow("static/legal.html: [[name]] is not filled in");
+    await expect(build(PAGE, { "static/legal.html": "[[name]]" })).rejects.toThrow("static/legal.html: [[name]] is not filled in");
   });
 
   test.each(['@import url("https://fonts.example.net/a.css");', "body{background:url(//cdn.example.net/a.png)}"])("is refused with styles from another host: %s", async (css) => {

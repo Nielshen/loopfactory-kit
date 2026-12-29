@@ -1,6 +1,6 @@
 {
   "protocol": "v1",
-  "revision": 2,
+  "revision": 3,
   "subjects": {
     "local": "lf.cap.<cap>.v1.<op>",
     "export": "lf.cap.<cap>.v1.<ns>.<app>.<op>",
@@ -19,7 +19,8 @@
   "capabilities": [
     "identity",
     "delivery",
-    "insight"
+    "insight",
+    "secrets"
   ],
   "errors": [
     {
@@ -221,6 +222,19 @@
       "summary": "Health per project and environment."
     },
     {
+      "id": "secrets.set",
+      "cap": "secrets",
+      "op": "set",
+      "kind": "write",
+      "status": "stable",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "SetSecretRequest",
+      "value": "SetSecret",
+      "summary": "Set a value of an app's own secret; nothing reads it back."
+    },
+    {
       "id": "identity.intent.create",
       "cap": "identity",
       "op": "intent.create",
@@ -288,6 +302,32 @@
     {
       "id": "insight.intent.status",
       "cap": "insight",
+      "op": "intent.status",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentStatusRequest",
+      "value": "IntentStatus",
+      "summary": "Reserved: the state of an intent."
+    },
+    {
+      "id": "secrets.intent.create",
+      "cap": "secrets",
+      "op": "intent.create",
+      "kind": "intent",
+      "status": "reserved",
+      "session": true,
+      "ifRev": false,
+      "paged": false,
+      "request": "IntentCreateRequest",
+      "value": "IntentCreate",
+      "summary": "Reserved: records a write for the platform's confirm page."
+    },
+    {
+      "id": "secrets.intent.status",
+      "cap": "secrets",
       "op": "intent.status",
       "kind": "intent",
       "status": "reserved",

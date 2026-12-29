@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { type Brand, brand, robotsHeader } from "./brand.ts";
 import { loadWeb, type Web } from "./kit/web.ts";
 
 /** Below the platform's own patience, so the open answers end before the pod is killed. */
@@ -8,16 +9,17 @@ const DRAIN_MS = 10_000;
  * The built pages, as the server reads them at its start. The build does the
  * same at its end, so it finds first what the server would refuse.
  */
-export async function loadPages(folder: string | URL): Promise<Web> {
+export async function loadPages(folder: string | URL, who: Brand = brand): Promise<Web> {
   const dir = folder instanceof URL ? fileURLToPath(folder) : folder;
   // Of the dot names only these are public. Without the folder, loadWeb says why the start ends.
   const known = await Array.fromAsync(new Bun.Glob(".well-known/**/*").scan({ cwd: dir, dot: true })).catch(() => []);
   const include = known.filter((path) => !/\.(?:br|gz)$/.test(path)).map((path) => `/${path}`);
-  return loadWeb({ dir, immutable: ["/assets/"], include });
+  return loadWeb({ dir, immutable: ["/assets/"], include, headers: robotsHeader(who) });
 }
 
 /** The pages, and `/healthz` for the platform's probes. */
-export function createApp(web: Web): (request: Request) => Response {
+export function createApp(web: Web, who: Brand = brand): (request: Request) => Response {
+  const text = (body: string, status: number, headers: Record<string, string> = {}) => plain(body, status, { ...robotsHeader(who), ...headers });
   return (request) => {
     const isRead = request.method === "GET" || request.method === "HEAD";
     if (!isRead) return text("method not allowed", 405, { allow: "GET, HEAD" });
@@ -27,7 +29,7 @@ export function createApp(web: Web): (request: Request) => Response {
   };
 }
 
-function text(body: string, status: number, headers: Record<string, string> = {}): Response {
+function plain(body: string, status: number, headers: Record<string, string>): Response {
   return new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
 }
 

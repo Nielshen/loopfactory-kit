@@ -12,13 +12,14 @@
   </head>
   <body>
     <header>
-      <a href="/">Product</a>
+      <a href="/">{{name}}</a>
       <a href="/de/datenschutz/" hreflang="de" lang="de">Deutsch</a>
     </header>
     <main>
+      <p class="draft" data-draft>A draft: not public yet, and not checked by a lawyer.</p>
       <h1>Privacy</h1>
       <h2>Who is responsible</h2>
-      <p>[[name, address and email, as in the imprint]]</p>
+      <p>{{imprint.company}}, {{imprint.street}}, {{imprint.town}}, {{contact.email}}</p>
       <h2>When you open this site</h2>
       <p>The site sets no cookies, counts no visitors and loads nothing from other companies.</p>
       <p>To send you a page, the server processes your IP address and what your browser asks for.

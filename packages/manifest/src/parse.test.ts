@@ -245,10 +245,13 @@ describe("capabilities, call and service", () => {
   });
 
   test("platform capabilities: every known name passes", () => {
-    expect(parseAppManifest('schema = 1\n[capabilities]\nplatform = ["identity", "delivery", "insight"]\n')).toEqual({
-      manifest: { schema: 1, capabilities: { platform: ["identity", "delivery", "insight"] } },
+    expect(parseAppManifest('schema = 1\n[capabilities]\nplatform = ["identity", "delivery", "insight", "secrets"]\n')).toEqual({
+      manifest: { schema: 1, capabilities: { platform: ["identity", "delivery", "insight", "secrets"] } },
       warnings: [],
     });
+    // The capability sets values, the table reads them: neither asks for the other.
+    expect(parseAppManifest('schema = 1\n[capabilities]\nplatform = ["secrets"]\n')).toEqual({ manifest: { schema: 1, capabilities: { platform: ["secrets"] } }, warnings: [] });
+    expect(parseAppManifest('schema = 1\n[secrets]\nmail-key = "send mail"\n')).toEqual({ manifest: { schema: 1, secrets: { "mail-key": "send mail" } }, warnings: [] });
     expect(parseAppManifest("schema = 1\n[capabilities]\nplatform = []\n")).toEqual({
       manifest: { schema: 1, capabilities: { platform: [] } },
       warnings: [],
@@ -265,7 +268,7 @@ describe("capabilities, call and service", () => {
       ["duplicate", "capabilities.platform[3]"],
       ["type", "capabilities.platform[4]"],
     ]);
-    expect(list[0]!.message).toContain("identity, delivery, insight");
+    expect(list[0]!.message).toContain("identity, delivery, insight, secrets");
     expect(only('schema = 1\n[capabilities]\nplatform = "identity"\n')).toMatchObject({
       code: "type",
       path: "capabilities.platform",

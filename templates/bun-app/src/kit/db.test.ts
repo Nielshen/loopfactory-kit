@@ -50,7 +50,6 @@ describe("the environment", () => {
       database: "shop",
       prepare: false,
     });
-    expect(options(url, { PGSSLROOTCERT: import.meta.path }).ssl).toMatchObject({ rejectUnauthorized: true, ca: expect.stringContaining("import") });
     expect(() => options(url, { PGSSLROOTCERT: "/none/ca.crt" })).toThrow("/none/ca.crt");
     for (const mode of ["disable", "prefer", "require", "verify-ca", "no-verify"]) {
       expect(() => options(`${url}?sslmode=${mode}`)).toThrow("sslmode=verify-full");
@@ -368,14 +367,91 @@ describe.skipIf(Bun.which("openssl") === null)("TLS", () => {
     }
   };
 
+  // Both lines are there, and some of what is between them is not.
+  const broken = (text: string) => text.slice(0, 100) + text.slice(200);
+  test("a file without a whole certificate is an error at the start, not a turn to the public CAs", async () => {
+    const ca = await Bun.file(file("ca.crt")).text();
+    const trusted = ca.replaceAll(" CERTIFICATE", " TRUSTED CERTIFICATE");
+    for (const text of ["", "no certificate\n", ca.slice(0, 200), broken(ca), trusted]) {
+      await Bun.write(file("start.crt"), text);
+      await expect(query("localhost", "start.crt")).rejects.toThrow("start.crt has no certificate, or a broken one");
+    }
+  });
   test("the platform's CA file verifies the server", async () => {
     expect(await query("localhost", "ca.crt")).toEqual([{ a: 1 }]);
+  });
+  test("the client gets the certificates of the file, however they are joined or labelled", async () => {
+    const [ca, other, key] = await Promise.all(["ca.crt", "other.crt", "other.key"].map(async (name) => (await Bun.file(file(name)).text()).trim())) as [string, string, string];
+    for (const [what, text] of Object.entries({
+      joined: other + ca,
+      "a key in front": `${key}\n${ca}`,
+      "a BOM": `\uFEFF${ca}`,
+      "text around": `the CA: ${ca}\nand another: ${other}\nthe end`,
+      CRLF: `${other}\n${ca}\n`.replaceAll("\n", "\r\n"),
+      "the old label": `${other}\n${ca}`.replaceAll(" CERTIFICATE", " X509 CERTIFICATE"),
+    })) {
+      await Bun.write(file("form.crt"), text);
+      expect([what, await query("localhost", "form.crt")]).toEqual([what, [{ a: 1 }]]);
+    }
   });
   test("another CA, another name and a missing file are refused", async () => {
     await expect(query("localhost", "other.crt")).rejects.toThrow("certificate");
     await expect(query("127.0.0.1", "ca.crt")).rejects.toThrow("does not match");
     await expect(query("localhost", "none.crt")).rejects.toThrow("none.crt");
   });
+  test("a CA file that changes while the app runs counts from the next connection on", async () => {
+    const [ca, other] = await Promise.all(["ca.crt", "other.crt"].map((name) => Bun.file(file(name)).text())) as [string, string];
+    await Bun.write(file("bundle.crt"), other);
+    const log: unknown[] = [];
+    const [bad, good] = [
+      { level: "error", event: "database-ca", file: file("bundle.crt"), error: "no certificate, or a broken one; the CA stays as it was last read" },
+      { level: "info", event: "database-ca", file: file("bundle.crt"), outcome: "good again" },
+    ];
+    const db = connect({ DATABASE_URL: `postgres://app@localhost:${postgres.port}/app?sslmode=verify-full`, PGSSLROOTCERT: file("bundle.crt") }, { log: (entry) => log.push(entry) });
+    // A connection of its own each time.
+    const signIn = () => db.transaction(({ sql }) => sql`select 1 as a`, { limitMs: 5_000 });
+    try {
+      await expect(signIn()).rejects.toThrow("certificate");
+      // Both, as while the server's certificate changes from one to the other.
+      await Bun.write(file("bundle.crt"), other + ca);
+      expect(await signIn()).toEqual([{ a: 1 }]);
+      await Bun.write(file("bundle.crt"), other.trim() + ca.trim());
+      expect(await signIn()).toEqual([{ a: 1 }]);
+      expect(log).toEqual([]);
+      // While the file is being replaced, what it held last goes on.
+      for (const cut of ["", ca.slice(0, 200), other + ca.slice(0, 200), broken(ca), other + broken(ca)]) {
+        await Bun.write(file("bundle.crt"), cut);
+        expect([cut.length, await signIn()]).toEqual([cut.length, [{ a: 1 }]]);
+      }
+      await rm(file("bundle.crt"));
+      expect(await signIn()).toEqual([{ a: 1 }]);
+      // Bad for many connections, told once.
+      expect(log).toEqual([bad]);
+      await Bun.write(file("bundle.crt"), ca);
+      for (let i = 0; i < 2; i += 1) expect(await signIn()).toEqual([{ a: 1 }]);
+      expect(log.splice(0)).toEqual([bad, good]);
+      await rm(file("bundle.crt"));
+      expect(await signIn()).toEqual([{ a: 1 }]);
+      expect(log.splice(0)).toEqual([{ ...bad, error: "not readable (ENOENT); the CA stays as it was last read" }]);
+      // A CA that is taken out is not trusted any more, also by the pool that has worked with it.
+      expect(await db.sql`select 1 as a`).toEqual([{ a: 1 }]);
+      await Bun.write(file("bundle.crt"), other);
+      await expect(signIn()).rejects.toThrow("certificate");
+      postgres.cut();
+      await Bun.sleep(100);
+      await expect(db.sql`select 1`).rejects.toThrow("certificate");
+      // The new one is broken at first: the database is away, and the app tries again until the file is whole.
+      await Bun.write(file("bundle.crt"), broken(ca));
+      await expect(signIn()).rejects.toThrow(DatabaseUnavailable);
+      const ready = db.ready(10_000);
+      await Bun.sleep(300);
+      await Bun.write(file("bundle.crt"), ca);
+      await ready;
+      expect(log).toEqual([good, bad, good]);
+    } finally {
+      await db.close();
+    }
+  }, 30_000);
   test("a server without TLS is refused", async () => {
     const plain = await startPostgres();
     const db = connect({ DATABASE_URL: `${plain.url}?sslmode=verify-full`, PGSSLROOTCERT: file("ca.crt") });

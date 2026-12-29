@@ -10,6 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { guardReply } from "./guards.ts";
+import { ROLES, permissionsFor } from "./ops.ts";
 import { SCENARIOS, answer, loadScenario } from "./scenarios.ts";
 import type { Environment, Project } from "./types.ts";
 
@@ -18,6 +19,7 @@ const RevisionOne = {
   projectKind: ["app", "platform"],
   environmentKind: ["sandbox", "dev", "prod"],
   reason: /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/,
+  permission: /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/,
   digest: /^sha256:[0-9a-f]{64}$/,
 };
 
@@ -54,6 +56,12 @@ describe("a reader of revision 1", () => {
   test("accepts every project of every scenario", () => {
     expect(projects.length).toBeGreaterThan(60);
     expect(projects.flatMap(({ name, project }) => refusals(project).map((r) => `${name}/${project.id} ${r}`))).toEqual([]);
+  });
+
+  test("accepts every permission a session lists, also of a capability it does not know", () => {
+    const permissions = permissionsFor(ROLES);
+    expect(permissions).toContain("secrets.set");
+    expect(permissions.filter((id) => !RevisionOne.permission.test(id))).toEqual([]);
   });
 
   test("reads a sleeping app as a healthy one that is ready", () => {

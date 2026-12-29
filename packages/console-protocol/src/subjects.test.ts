@@ -34,6 +34,7 @@ describe("parseExportSubject", () => {
       app: "portal",
       op: "session.get",
     });
+    expect(parseExportSubject("lf.cap.secrets.v1.acme-dev.portal.set")).toEqual({ id: "secrets.set", cap: "secrets", ns: "acme-dev", app: "portal", op: "set" });
     expect(parseExportSubject("lf.cap.delivery.v1.beta-dev.portal.intent.create")?.id).toBe("delivery.intent.create");
   });
 
@@ -48,8 +49,10 @@ describe("parseExportSubject", () => {
     ["an empty token", "lf.cap.identity.v1.acme-dev..session.get"],
     ["a trailing dot", "lf.cap.identity.v1.acme-dev.portal.session.get."],
     ["another major", "lf.cap.identity.v2.acme-dev.portal.session.get"],
-    ["an unknown capability", "lf.cap.secrets.v1.acme-dev.portal.session.get"],
+    ["an unknown capability", "lf.cap.billing.v1.acme-dev.portal.session.get"],
     ["another capability's op", "lf.cap.identity.v1.acme-dev.portal.projects"],
+    ["a secret read back", "lf.cap.secrets.v1.acme-dev.portal.get"],
+    ["a secret's name in the subject", "lf.cap.secrets.v1.acme-dev.portal.set.mail-key"],
     ["an unknown op", "lf.cap.delivery.v1.acme-dev.portal.secrets"],
     ["another prefix", "lf.caps.identity.v1.acme-dev.portal.session.get"],
     ["upper case", "lf.cap.identity.v1.ACME-dev.portal.session.get"],

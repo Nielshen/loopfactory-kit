@@ -22,12 +22,15 @@ export const OP_IDS = [
   "insight.alerts",
   "insight.tasks",
   "insight.health",
+  "secrets.set",
   "identity.intent.create",
   "identity.intent.status",
   "delivery.intent.create",
   "delivery.intent.status",
   "insight.intent.create",
   "insight.intent.status",
+  "secrets.intent.create",
+  "secrets.intent.status",
 ] as const satisfies readonly OpId[];
 
 // Fails to compile when `OpMap` has an op that `OP_IDS` lacks.

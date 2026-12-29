@@ -33,6 +33,7 @@
             "insight.alerts",
             "insight.tasks",
             "insight.health",
+            "secrets.set",
             "console.chat.read",
             "console.chat.send",
             "console.chat.export",

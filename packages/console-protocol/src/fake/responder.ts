@@ -1,7 +1,7 @@
 /**
  * The fake capabilities: one NATS responder on `lf.cap.<cap>.v1.>` for
- * `identity`, `delivery` and `insight` that answers from the scenario
- * catalogue, with a fake login page in place of Zitadel. For a local run
+ * `identity`, `delivery`, `insight` and `secrets` that answers from the
+ * scenario catalogue, with a fake login page in place of Zitadel. For a local run
  * of a console (`bun run dev`, the smoke test, the browser journeys); never
  * in a product build.
  *

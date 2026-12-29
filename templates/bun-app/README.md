@@ -56,7 +56,7 @@ image.
 | Variable | What |
 |---|---|
 | `DATABASE_URL` | with `postgres = true`; any host but this machine is verified (`sslmode=verify-full`) |
-| `PGSSLROOTCERT` | the file of the CA that signs for the database, read once: a new CA needs a restart; without it, the public CAs |
+| `PGSSLROOTCERT` | the file of the CA that signs for the database, or of several, read again for each connection (one that is open keeps a CA that was taken out for an hour at most); a file that turns bad is one log line, `"event":"database-ca"`, and the last good CA stays; without it, the public CAs |
 | `DATABASE_PASSWORD_FILE` | optional: a file with the password, which then need not be in the URL; read again for each connection, see below |
 | `LF_APP` | the app's name; separates the migrations of apps that share a database |
 

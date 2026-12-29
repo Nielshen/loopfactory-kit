@@ -14,7 +14,7 @@ import { OP_IDS } from "./ops.ts";
 
 export const SUBJECT_PREFIX = "lf.cap";
 export const PROTOCOL_MAJOR = "v1";
-export const CAPABILITIES: readonly CapabilityName[] = ["identity", "delivery", "insight"];
+export const CAPABILITIES: readonly CapabilityName[] = ["identity", "delivery", "insight", "secrets"];
 
 /** NATS headers the component sets on every call. */
 export const HEADERS = {

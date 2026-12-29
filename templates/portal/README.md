@@ -27,7 +27,7 @@ capabilities it calls are in `src/platform/`.
 | `src/settings.rs` | the typed settings, parsed at the top of every request |
 | `src/log.rs` | the log lines: a JSON line per request, and one per event of the server itself |
 | `src/ambient.rs` | clocks, secure randomness and the log sink, as a trait, with a test host |
-| `src/platform/` | the clients of the platform capabilities `identity`, `delivery` and `insight` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
+| `src/platform/` | the clients of the platform capabilities `identity`, `delivery`, `insight` and `secrets` on `kit::Bus`: the protocol's wire types, nested timeouts, one error mapping (see below) |
 | `src/chat/` | the interim chat store on `kit::Stream` and `kit::Kv`: messages in the stream `chat`, pages of the newest 200, read cursors, the send count and the pulse record in the bucket `chat-state`, every write by compare-and-set; no stream call on a polled path (see its module doc); and the Offen store (`offen.rs`): each user's actions under `offen.<org>.<user>`, the organisation's mentions under `mentions.<org>`, and the Offen revision in the pulse record (`pulse.rs`, everything the pulse reads), and the owner's export (`export.rs`) |
 | `src/kit/` | the kit traits (`Config`, `Bus`, `Kv`, `Stream`, `Host`, `Send` shape) and their fakes, a copy of `templates/wasm-app/src/kit/` (see its README); the portal does not use its `kit::http` |
 | `src/assets.rs`, `build.rs` | `web/dist` embedded at build time, each file once: a compressed text file as its gzip only, never a source map; `build.rs` uses the standard library only |
@@ -137,8 +137,8 @@ in `templates/wasm-app/README.md`.
 ### The fake capabilities
 
 `@loopfactory/console-protocol/fake` is a NATS responder on
-`lf.cap.<cap>.v1.>` that answers `identity`, `delivery` and `insight` from
-the protocol's scenario catalogue, with a login page in place of Zitadel.
+`lf.cap.<cap>.v1.>` that answers `identity`, `delivery`, `insight` and
+`secrets` from the protocol's scenario catalogue, with a login page in place of Zitadel.
 It sets nothing the real kernel would not: requests are checked by the
 protocol's guards, a session op without a handle it issued, or past the
 session's 12 h or idle 60 min, is `unauthenticated`, errors carry the call's request id, `ifRev` answers
@@ -602,6 +602,23 @@ change: `ROUTES_GEN=write cargo test --test routes_read`).
   `permission`) and `op`.
 - **Answers** are types of `crates/api` only; `tests/routes_read.rs`
   refuses `serde_json::Value` and `json!` in `src/http/`.
+
+## Setting an app's secret (no route yet)
+
+`src/platform/secrets.rs` has the call `secrets.set`: it sets a value of an
+app's own secret and gets back its version, never the value. No route uses it,
+and `app.toml` does not ask for the capability, so nothing changes for a portal
+that runs today. The route, the page and the word in `app.toml` come together,
+once the platform grants `secrets`. What the route has to keep:
+
+- The value stands in the body alone, never in a path or a query, and goes
+  into no log line, error text, cache or the chat. The client does its part: it
+  shows no value through `{:?}` and drops the text of every failure. **Not so
+  when the route reads the body:** a parser's error quotes what it could not read
+  (`invalid type: string "…"`), so that text is dropped, and the answer is
+  `400 invalid` alone.
+- It is sent once. After `504`, `503`, `502` or `500` the page says that the
+  value may be set, and does not send it again by itself.
 
 ## The chat and the pulse
 

@@ -142,6 +142,7 @@ describe('the responder', () => {
   let client: NatsConnection;
   let tlsDir: string;
   const errors: string[] = [];
+  const logged: string[] = [];
 
   beforeAll(async () => {
     stub = stubNats();
@@ -154,6 +155,7 @@ describe('the responder', () => {
       clock: 'fixture',
       lifetimes: { idleMs: 1500 },
       onError: (l) => errors.push(l),
+      log: (l) => logged.push(l),
     });
     await fake.ready();
     client = await connectNats(stub.address, 'test', (l) => errors.push(l));
@@ -231,6 +233,21 @@ describe('the responder', () => {
     const bad = await call('delivery.projects', { surprise: 1 }, { 'Lf-Session': owner });
     expect(bad.json?.error.code).toBe('invalid');
     expect(bad.json?.error.requestId).toBe('req-1');
+  });
+
+  test('a value of a secret is in no reply, no log line and no recorded call', async () => {
+    const value = 'the-value-nobody-may-see';
+    const request = { project: 'shop', env: 'prod', name: 'mail-key', version: 3, value };
+    const requests = [request, { ...request, version: value }, { ...request, [value]: 1 }, { ...request, value: { value } }, value];
+    const sessions: string[] = [];
+    for (const fault of [undefined, 'secrets:malformed', 'secrets:none', 'secrets:slow']) sessions.push(await signIn('default', fault));
+    const sent = fake.calls.length;
+    const answers = await Promise.all(sessions.flatMap((handle) => requests.map((body) => call('secrets.set', body, { 'Lf-Session': handle }, 4000))));
+    expect(answers[0]?.json).toEqual({ value: { version: expect.any(Number) } });
+    expect(answers.slice(1, requests.length).map(({ json }) => json?.error.code)).toEqual(['invalid', 'invalid', 'invalid', 'invalid']);
+    expect(fake.calls.length).toBe(sent + answers.length);
+    expect(logged.filter((line) => line.includes('secrets.set')).length).toBeGreaterThanOrEqual(answers.length);
+    expect(JSON.stringify([answers, fake.calls, logged, errors])).not.toContain(value);
   });
 
   test('injected faults: timeout, no responders, malformed, slow; per session', async () => {

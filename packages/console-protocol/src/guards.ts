@@ -209,6 +209,18 @@ function object(shape: Shape, strict: boolean): Check {
   };
 }
 
+/**
+ * A request that holds a secret: strict, but an unknown field is refused
+ * without its name, which may be the value in the wrong place.
+ */
+function sealed(required: Record<string, Check>): Check {
+  const known = object({ required }, false);
+  return (value, path, out) => {
+    known(value, path, out);
+    if (isObject(value) && Object.keys(value).some((key) => !has(required, key) && !FORBIDDEN_KEYS.has(key))) out.push({ path, message: "unknown field" });
+  };
+}
+
 const reply = (shape: Shape) => object(shape, false);
 const request = (shape: Shape) => object(shape, true);
 
@@ -229,6 +241,23 @@ const returnTo = pattern(/^\/(?![/\\])[\x21-\x7e]*$/, "a relative path starting 
 const digest = pattern(/^sha256:[0-9a-f]{64}$/, "a sha256 digest", 71);
 const commit = pattern(/^[0-9a-f]{7,64}$/, "a commit sha", 64);
 const permissionId = pattern(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/, "an op or action id", 128);
+
+/** An app or a secret, as `app.toml` allows their names. */
+const appName = pattern(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/, "a name as in app.toml", 32);
+
+/** More than any key or key file. */
+const MAX_SECRET_BYTES = 32 * 1024;
+
+/** A secret's value. A problem names the rule and never what was sent. */
+const secretValue: Check = (value, path, out) => {
+  const refuse = (message: string) => void out.push({ path, message });
+  if (typeof value !== "string") return refuse(`expected a string, got ${kind(value)}`);
+  // No UTF-8 is shorter than its UTF-16 units, so a huge text is not encoded.
+  if (value.length > MAX_SECRET_BYTES || new TextEncoder().encode(value).length > MAX_SECRET_BYTES) return refuse("expected at most 32 KiB");
+  if (value.trim() === "") return refuse("expected a string that is not blank");
+  if (/\p{Cs}/u.test(value)) return refuse("expected well-formed text");
+  if (/[^\P{Cc}\t\r\n]/u.test(value)) return refuse("expected no control character but tabs and line ends");
+};
 
 const health = oneOf(["ok", "warn", "bad", "off", "unknown"]);
 const role = oneOf(ROLES);
@@ -340,12 +369,15 @@ const REQUESTS: Record<OpId, Check> = {
   "insight.alerts": request({ optional: { ...readRequest, project: projectId } }),
   "insight.tasks": request({ optional: readRequest }),
   "insight.health": request({ optional: { ...readRequest, projects: unique(projectId, 1000) } }),
+  "secrets.set": sealed({ project: appName, env: envName, name: appName, version: uint(), value: secretValue }),
   "identity.intent.create": intentCreate(),
   "identity.intent.status": request({ required: { id } }),
   "delivery.intent.create": intentCreate(),
   "delivery.intent.status": request({ required: { id } }),
   "insight.intent.create": intentCreate(),
   "insight.intent.status": request({ required: { id } }),
+  "secrets.intent.create": intentCreate(),
+  "secrets.intent.status": request({ required: { id } }),
 };
 
 function intentCreate(): Check {
@@ -387,12 +419,15 @@ const VALUES: Record<OpId, Check> = {
       items: array(reply({ required: { project: projectId, env: envName, health }, optional: { since: timestamp } })),
     },
   }),
+  "secrets.set": reply({ required: { version: uint(1) } }),
   "identity.intent.create": intentCreated,
   "identity.intent.status": intentStatus,
   "delivery.intent.create": intentCreated,
   "delivery.intent.status": intentStatus,
   "insight.intent.create": intentCreated,
   "insight.intent.status": intentStatus,
+  "secrets.intent.create": intentCreated,
+  "secrets.intent.status": intentStatus,
 };
 
 const errorBody = reply({

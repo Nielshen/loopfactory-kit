@@ -122,9 +122,10 @@ export interface CapabilitiesV1 {
 
 /**
  * `identity`: sign-in and sessions. `delivery`: projects, environments and
- * versions. `insight`: metrics panels and alerts.
+ * versions. `insight`: metrics panels and alerts. `secrets`: sets a value of an
+ * app's own secret, for a console; an app reads its own through `[secrets]`.
  */
-export type PlatformCapabilityV1 = "identity" | "delivery" | "insight";
+export type PlatformCapabilityV1 = "identity" | "delivery" | "insight" | "secrets";
 
 export interface KeyValueOptionsV1 {
   /** Bucket names the app owns. */

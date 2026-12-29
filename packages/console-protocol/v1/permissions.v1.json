@@ -143,6 +143,17 @@
       "summary": "Every role reads health."
     },
     {
+      "id": "secrets.set",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "scope": "org",
+      "summary": "Who administers the organisation sets its apps' secrets; platform-admin does not."
+    },
+    {
       "id": "identity.intent.create",
       "kind": "op",
       "access": "nobody",
@@ -179,6 +190,20 @@
     },
     {
       "id": "insight.intent.status",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "secrets.intent.create",
+      "kind": "op",
+      "access": "nobody",
+      "scope": "org",
+      "summary": "Reserved for writes through the confirm page; refused until its row names roles."
+    },
+    {
+      "id": "secrets.intent.status",
       "kind": "op",
       "access": "nobody",
       "scope": "org",

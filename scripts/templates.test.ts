@@ -315,7 +315,8 @@ test('the static-site template declares kind = static, asks for no SPA fallback 
 
 test('the landing-page template is a Bun service without a package, on the base and the web files of bun-app', async () => {
   const { manifest: app } = await manifest('landing-page');
-  expect(app).toEqual({ schema: 1, kind: 'service', network: { public: ['site.example.com'] } });
+  // Closed until its owner opens it (src/brand.ts), so without a host.
+  expect(app).toEqual({ schema: 1, kind: 'service' });
   const pkg = JSON.parse(await read('landing-page', 'package.json')) as Record<string, unknown>;
   expect(pkg['dependencies']).toBeUndefined();
   // A copy until the kit ships it as a package; its tests are bun-app's.

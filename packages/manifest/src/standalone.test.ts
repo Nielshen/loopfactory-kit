@@ -189,7 +189,7 @@ describe("renderStandalone", () => {
   test("platform capabilities render nothing and each is a warning", () => {
     const plain = renderStandalone({ schema: 1 }, CTX);
     const result = renderStandalone(
-      manifest('schema = 1\n[capabilities]\nplatform = ["identity", "delivery", "insight"]\n'),
+      manifest('schema = 1\n[capabilities]\nplatform = ["identity", "delivery", "insight", "secrets"]\n'),
       { ...CTX, natsUrl: "nats://nats.nats:4222" },
     );
     expect(result.objects).toEqual(plain.objects);
@@ -198,6 +198,7 @@ describe("renderStandalone", () => {
       ["platform-capability-not-available", "capabilities.platform[0]"],
       ["platform-capability-not-available", "capabilities.platform[1]"],
       ["platform-capability-not-available", "capabilities.platform[2]"],
+      ["platform-capability-not-available", "capabilities.platform[3]"],
     ]);
     expect(result.warnings[0]!.message).toContain("identity");
   });

@@ -37,3 +37,21 @@ await mailer.send({
   text: "Dein Reset-Link: https://app.example.eu/reset/...",
 });
 ```
+
+In an app from the bun-app template read the key with the template's own
+`secret()`, which waits for a file that is only half written:
+
+```ts
+const mailer = createScalewayTemMailer({
+  projectId, from, readToken: () => secret("mail-api-key"),
+});
+```
+
+## What to know
+
+- **Several recipients see each other's addresses,** for all stand in one `To`.
+  Send people who do not know each other one message each.
+- **It sends once and never again by itself.** A `MailError` with
+  `outcomeUnknown: true` (a time limit, a lost connection, an answer of 5xx)
+  means the message may be on its way: sending again may send it twice.
+- No error holds an address, the key or the provider's answer.

@@ -8,7 +8,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type MailAddress, type Mailer, normalizeAddress, validateMessage } from "./mail.ts";
+import { headerAddress, type MailAddress, MailError, type Mailer, normalizeAddress, validateMessage } from "./mail.ts";
 
 /** Scaleway EU regions supporting Transactional Email. */
 export const SCALEWAY_EU_REGIONS = ["fr-par"] as const;
@@ -16,6 +16,8 @@ export type ScalewayEuRegion = (typeof SCALEWAY_EU_REGIONS)[number];
 
 const DEFAULT_BASE_URL = "https://api.scaleway.com";
 const DEFAULT_TIMEOUT_MS = 10_000;
+/** What a header may hold: the runtime's own error for anything else would repeat the key. */
+const TOKEN = /^[\x21-\x7e]+$/;
 const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type MailFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
@@ -27,8 +29,8 @@ export interface ScalewayTemConfig {
   readonly from: string | MailAddress;
   /** Path to the mounted file holding the Scaleway `X-Auth-Token` secret key. */
   readonly secretFile?: string;
-  /** Direct token reader (for tests or custom secret loaders; takes precedence over `secretFile`). */
-  readonly readToken?: () => string;
+  /** Reads the key for each message, instead of `secretFile`: in the bun-app template `() => secret("mail-api-key")`. */
+  readonly readToken?: () => string | Promise<string>;
   /** EU region (defaults to `"fr-par"`). */
   readonly region?: ScalewayEuRegion;
   /** API origin override (must be HTTPS; defaults to `https://api.scaleway.com`). */
@@ -61,8 +63,8 @@ export function createScalewayTemMailer(config: ScalewayTemConfig): Mailer {
   return {
     async send(message, signal) {
       const normalized = validateMessage(message);
-      const token = tokenReader().trim();
-      if (token === "" || /[\r\n]/.test(token)) {
+      const token = (await tokenReader()).trim();
+      if (!TOKEN.test(token)) {
         throw new Error("Scaleway TEM secret token is empty or malformed");
       }
       const payload: Record<string, unknown> = {
@@ -78,9 +80,7 @@ export function createScalewayTemMailer(config: ScalewayTemConfig): Mailer {
               additional_headers: [
                 {
                   key: "Reply-To",
-                  value: normalized.replyTo.name
-                    ? `${normalized.replyTo.name} <${normalized.replyTo.email}>`
-                    : normalized.replyTo.email,
+                  value: headerAddress(normalized.replyTo),
                 },
               ],
             }),
@@ -88,7 +88,7 @@ export function createScalewayTemMailer(config: ScalewayTemConfig): Mailer {
 
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const combinedSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal]);
-      const response = await sendFetch(endpoint, {
+      const request: RequestInit = {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -98,15 +98,21 @@ export function createScalewayTemMailer(config: ScalewayTemConfig): Mailer {
         body: JSON.stringify(payload),
         redirect: "error",
         signal: combinedSignal,
+      };
+      // Never sent again from here: Scaleway has no key that would make a second request harmless.
+      const response = await sendFetch(endpoint, request).catch((cause: unknown) => {
+        throw new MailError("no answer from Scaleway TEM", { outcomeUnknown: true, cause });
       });
+      const { status } = response;
       if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
         // Never echo token or raw provider payload that might carry credentials.
-        throw new Error(`Scaleway TEM rejected request with HTTP ${response.status}`);
+        throw new MailError(`Scaleway TEM rejected request with HTTP ${status}`, { outcomeUnknown: status >= 500, status });
       }
-      const body = (await response.json()) as { emails?: readonly { id?: unknown }[] };
-      const id = typeof body.emails?.[0]?.id === "string" ? body.emails[0].id : "";
-      if (id === "") {
-        throw new Error("Scaleway TEM returned a response without an email id");
+      const body = (await response.json().catch(() => undefined)) as { emails?: readonly { id?: unknown }[] } | null | undefined;
+      const id = body?.emails?.[0]?.id;
+      if (typeof id !== "string" || id === "") {
+        throw new MailError("Scaleway TEM accepted the request but named no email id", { outcomeUnknown: true, status });
       }
       return { id, provider: `scaleway-tem:${region}` };
     },
@@ -152,7 +158,18 @@ function fileTokenReader(secretFile: string | undefined): () => string {
     throw new Error("Scaleway TEM requires either secretFile or readToken");
   }
   const path = secretFile.trim();
-  return () => readFileSync(path, "utf8");
+  let last: string | undefined;
+  return () => {
+    let found = "";
+    try {
+      found = readFileSync(path, "utf8").trim();
+    } catch (error) {
+      if (last === undefined) throw error;
+    }
+    // Missing or empty, as for a moment while it is replaced: the last key goes on.
+    if (found !== "") last = found;
+    return last ?? "";
+  };
 }
 
 function normalizeBaseUrl(raw: string): string {

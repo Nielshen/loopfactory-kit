@@ -7,6 +7,7 @@ export {
   createFakeMailer,
   type FakeMailer,
   type MailAddress,
+  MailError,
   type Mailer,
   type MailMessage,
   type MailResult,

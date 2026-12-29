@@ -7,7 +7,10 @@ CREATE TABLE auth_users (
   id             text        PRIMARY KEY,
   email          text        NOT NULL UNIQUE,
   name           text        NOT NULL,
-  password_hash  text        NOT NULL,
+  -- None after a sign-in by mail dropped one that was set before the email was verified.
+  password_hash  text,
+  -- Counts the changes of the password: a sign-in from before one opens no session after it.
+  credential_version integer NOT NULL DEFAULT 0,
   roles          jsonb       NOT NULL DEFAULT '["user"]'::jsonb,
   email_verified boolean     NOT NULL DEFAULT false,
   disabled_at    timestamptz,

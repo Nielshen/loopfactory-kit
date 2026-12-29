@@ -1,7 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
 import { START_MS } from "../../../templates/bun-app/src/kit/testing.ts";
-import { createOwnAuth } from "./own.ts";
+import { AuthError } from "./errors.ts";
+import { createOwnAuth, type OwnAuth, type OwnUser } from "./own.ts";
 
 const HOST = "shop.example.com";
 const ORIGIN = `https://${HOST}`;
@@ -19,6 +20,13 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.exec("TRUNCATE auth_tokens, auth_users, auth_sessions, auth_sign_ins");
 });
+
+/** Opens a session, which these tests expect to work. */
+async function open(auth: OwnAuth, user: OwnUser, request?: Request) {
+  const opened = await auth.createSession(user, request);
+  if (opened === undefined) throw new Error("no session");
+  return opened;
+}
 
 function cookiePair(setCookieHeader: string): string {
   return setCookieHeader.split(";")[0] ?? "";
@@ -75,7 +83,7 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
     expect(authed?.id).toBe(reg.user.id);
 
     // Session cookie has __Host- prefix + Secure + HttpOnly + SameSite=Lax.
-    const opened = await auth.createSession(reg.user);
+    const opened = await open(auth, reg.user);
     expect(opened.setCookie).toContain("__Host-session=");
     expect(opened.setCookie).toContain("HttpOnly");
     expect(opened.setCookie).toContain("Secure");
@@ -122,8 +130,8 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
     const reg = await auth.register({ email: "carol@example.com", password: "old-strong-password", name: "Carol" });
     if (!reg.ok) throw new Error("register failed");
 
-    const s1 = await auth.createSession(reg.user);
-    const s2 = await auth.createSession(reg.user);
+    const s1 = await open(auth, reg.user);
+    const s2 = await open(auth, reg.user);
 
     const issued = await auth.issueToken("carol@example.com", "reset");
     expect(issued).toBeDefined();
@@ -148,7 +156,8 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
 
     // Old password fails, new password works.
     expect(await auth.authenticate("carol@example.com", "old-strong-password")).toBeUndefined();
-    expect((await auth.authenticate("carol@example.com", "new-strong-password"))?.id).toBe(reg.user.id);
+    const again = await auth.authenticate("carol@example.com", "new-strong-password");
+    if (again?.id !== reg.user.id) throw new Error("the new password does not work");
 
     // Email verification + magic link + expiry.
     const verify = await auth.issueToken("carol@example.com", "verify");
@@ -159,7 +168,7 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
     expect(await auth.consumeToken(magic!.token, "magic")).toBeUndefined();
 
     // Disabling user kills active sessions and blocks login.
-    const s3 = await auth.createSession(reg.user);
+    const s3 = await open(auth, again);
     expect(await auth.disableUser(reg.user.id)).toBe(true);
     expect(await auth.session(new Request(`${ORIGIN}/me`, { headers: { cookie: cookiePair(s3.setCookie) } }))).toBeUndefined();
     expect(await auth.authenticate("carol@example.com", "new-strong-password")).toBeUndefined();
@@ -189,7 +198,7 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
     });
 
     test("only a page of the app signs out, with a GET too", async () => {
-      const { setCookie } = await auth.createSession(await dora());
+      const { setCookie } = await open(auth, await dora());
       const headers = { cookie: cookiePair(setCookie) };
       const elsewhere = { ...headers, origin: "https://evil.example.com", "sec-fetch-site": "cross-site" };
       expect(await auth.signOut(new Request(`${ORIGIN}/out`, { headers }))).toEqual({ cleared: false });
@@ -206,13 +215,25 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
       expect(await auth.authenticate("dora@example.com", "a-long-password")).toBeUndefined();
       const noMail = createOwnAuth({ config: { hosts: [HOST], sendsMail: false }, sql: db, ...fast });
       expect(await noMail.authenticate("dora@example.com", "a-long-password")).toMatchObject({ emailVerified: false });
-      // Another person may have set the password: a sign-in by mail does not make it good.
-      const magic = await auth.issueToken("dora@example.com", "magic");
-      expect(await auth.consumeToken(magic?.token ?? "", "magic")).toMatchObject({ emailVerified: false });
-      expect(await auth.authenticate("dora@example.com", "a-long-password")).toBeUndefined();
       const verify = await auth.issueToken("dora@example.com", "verify");
       await auth.verifyEmail(verify?.token ?? "");
       expect(await auth.authenticate("dora@example.com", "a-long-password")).toMatchObject({ emailVerified: true });
+    });
+
+    test("a sign-in by mail verifies the email, and drops a password and a session from before", async () => {
+      const early = { cookie: cookiePair((await open(auth, await dora())).setCookie) };
+      const link = async () => auth.consumeToken((await auth.issueToken("dora@example.com", "magic"))?.token ?? "", "magic");
+      const user = await link();
+      expect(user).toMatchObject({ emailVerified: true });
+      // Another person may have set it.
+      expect(await auth.authenticate("dora@example.com", "a-long-password")).toBeUndefined();
+      expect(await auth.session(new Request(`${ORIGIN}/me`, { headers: early }))).toBeUndefined();
+      expect(await auth.createSession(user!)).toBeDefined();
+      // The owner's own password stays at every later one.
+      const reset = await auth.issueToken("dora@example.com", "reset");
+      await auth.resetPassword(reset?.token ?? "", "the-owners-password");
+      expect(await link()).toBeDefined();
+      expect(await auth.authenticate("dora@example.com", "the-owners-password")).toBeDefined();
     });
 
     test("a reset by mail verifies the email, with the new password alone", async () => {
@@ -248,16 +269,33 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
       expect(await timed.authenticate("dora@example.com", "a-long-password")).toBeDefined();
     });
 
-    test("a session opened while the account was being disabled is worth nothing", async () => {
-      const user = await dora();
-      await auth.disableUser(user.id);
-      const headers = { cookie: cookiePair((await auth.createSession(user)).setCookie) };
-      expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeUndefined();
+    test("a sign-in under way opens no session once the password was reset or the account disabled", async () => {
+      await dora();
+      const reset = async (password: string) => auth.resetPassword((await auth.issueToken("dora@example.com", "reset"))?.token ?? "", password);
+      await reset("the-first-password");
+      const user = await auth.authenticate("dora@example.com", "the-first-password");
+      await reset("the-second-password");
+      expect(await auth.createSession(user!)).toBeUndefined();
+      const again = await auth.authenticate("dora@example.com", "the-second-password");
+      expect(await auth.createSession(again!)).toBeDefined();
+      await auth.disableUser(again!.id);
+      expect(await auth.createSession(again!)).toBeUndefined();
+      expect((await db.query("SELECT 1 FROM auth_sessions")).rows).toEqual([]);
+    });
+
+    test("a role that was taken away is gone from an open session", async () => {
+      const made = await auth.register({ email: "root@example.com", password: "a-long-password", name: "Root" }, ["admin"]);
+      if (!made.ok) throw new Error(made.reason);
+      const headers = { cookie: cookiePair((await open(auth, made.user)).setCookie) };
+      const roles = async () => (await auth.session(new Request(`${ORIGIN}/me`, { headers })))?.roles;
+      expect(await roles()).toEqual(["admin"]);
+      await db.query(`UPDATE auth_users SET roles = '["user"]' WHERE id = $1`, [made.user.id]);
+      expect(await roles()).toEqual(["user"]);
     });
 
     test("a new sign-in ends the browser's old session", async () => {
       const user = await dora();
-      const headers = { cookie: cookiePair((await auth.createSession(user)).setCookie) };
+      const headers = { cookie: cookiePair((await open(auth, user)).setCookie) };
       await auth.createSession(user, new Request(`${ORIGIN}/in`, { method: "POST", headers }));
       expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeUndefined();
     });
@@ -284,6 +322,40 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
       }
       await Promise.all(Array.from({ length: 10 }, () => counted.authenticate("nobody@example.com", "wrong-password")));
       expect(most).toBe(2);
+    });
+
+    test("too many sign-ins at once are refused at once, for a known email as for an unknown one", async () => {
+      await dora();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const full = createOwnAuth({ config: { hosts: [HOST] }, sql: db, hashPassword: fast.hashPassword, verifyPassword: () => held.then(() => false) });
+      const all = Array.from({ length: 40 }, () => full.authenticate("nobody@example.com", "wrong-password"));
+      const settled = Promise.allSettled(all);
+      // The queue is full from the first refusal on, for none of the others ends.
+      await expect(Promise.race(all)).rejects.toThrow("busy");
+      for (const email of ["dora@example.com", "nobody@example.com", "no address"]) {
+        const refused = await full.authenticate(email, "wrong-password").catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(AuthError);
+        expect(refused).toMatchObject({ status: 503, code: "busy" });
+      }
+      release();
+      // Two at work and 32 waiting.
+      expect((await settled).filter(({ status }) => status === "fulfilled")).toHaveLength(34);
+      expect(await full.authenticate("nobody@example.com", "wrong-password")).toBeUndefined();
+    });
+
+    test("one failed hash for unknown emails does not end every later sign-in", async () => {
+      let fails = true;
+      const once = createOwnAuth({
+        config: { hosts: [HOST], sendsMail: false },
+        sql: db,
+        hashPassword: (p) => (fails ? Promise.reject(new Error("out of memory")) : fast.hashPassword(p)),
+        verifyPassword: fast.verifyPassword,
+      });
+      await dora();
+      await expect(once.authenticate("dora@example.com", "a-long-password")).rejects.toThrow("out of memory");
+      fails = false;
+      expect(await once.authenticate("dora@example.com", "a-long-password")).toBeDefined();
     });
   });
 });

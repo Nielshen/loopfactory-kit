@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { type AddressInfo, connect as dial } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connect, createServer } from "node:tls";
-import { clientOptions } from "../../../templates/bun-app/src/kit/db.ts";
+import { clientOptions, type Database } from "../../../templates/bun-app/src/kit/db.ts";
+import { migrate } from "../../../templates/bun-app/src/kit/migrate.ts";
+import { START_MS, startPostgres, type TestPostgres } from "../../../templates/bun-app/src/kit/testing.ts";
 import { standaloneCommand } from "./cli-standalone.ts";
 import { renderComposeBundle } from "./compose.ts";
 import { parseAppManifest } from "./parse.ts";
@@ -25,7 +27,7 @@ postgres = true
     }
 
     const bundle = renderComposeBundle(parsed.manifest, { appName: "shop", image: IMAGE });
-    expect(Object.keys(bundle.files).toSorted()).toEqual([".env.example", "Caddyfile", "NOTES.md", "compose.yaml", "postgres-tls.sh"]);
+    expect(Object.keys(bundle.files).toSorted()).toEqual([".env.example", "Caddyfile", "NOTES.md", "compose.yaml", "initdb/zz-app.sh", "postgres-tls.sh"]);
     expect(bundle.warnings).toEqual([]);
 
     const compose = Bun.YAML.parse(bundle.files["compose.yaml"] ?? "") as {
@@ -125,7 +127,7 @@ postgres = true
     const cmd = standaloneCommand(["--compose", "--name", "shop", "--image", IMAGE]);
     expect(cmd.unused(parsed.manifest, false)).toEqual([]);
     const bundle = cmd.render(parsed.manifest, false);
-    expect(bundle.files["compose.yaml"]).toContain("postgres:17-trixie");
+    expect(bundle.files["compose.yaml"]).toContain("postgres:18-trixie");
   });
 
   describe("fails closed", () => {
@@ -185,6 +187,130 @@ users = "team"
       expect(render(FULL, { env: { PRICE: "5$HOME" } }).env.PRICE).toBe("5$$HOME");
       expect(() => render(FULL, { env: { DATABASE_URL: "postgres://elsewhere" } })).toThrow("DATABASE_URL");
     });
+  });
+});
+
+describe("the database of an app that left the platform", () => {
+  const parsed = parseAppManifest("schema = 1\n[capabilities]\npostgres = true\n");
+  if (!("manifest" in parsed) || parsed.manifest === undefined) throw new Error(JSON.stringify(parsed));
+  const { files } = renderComposeBundle(parsed.manifest, { appName: "my-shop", image: IMAGE });
+  const { services } = Bun.YAML.parse(files["compose.yaml"] ?? "") as {
+    services: Record<string, { environment?: Record<string, string>; volumes?: string[]; healthcheck?: Record<string, unknown> }>;
+  };
+  type Db = TestPostgres["pglite"];
+  let dir: string;
+  const at = (...path: string[]) => join(dir, ...path);
+  /**
+   * Runs `make` on an empty database, then `look` with the settings stored for
+   * that database, as every new connection gets them. PGlite has a single one,
+   * whose search_path is fixed when it starts, so they are set here.
+   */
+  const inTwo = async (make: (db: Db) => Promise<unknown>, look: (db: Db) => Promise<unknown>) => {
+    const postgres = await startPostgres();
+    try {
+      const db = postgres.pglite;
+      await make(db);
+      const { rows } = await db.query<{ setting: string }>("SELECT unnest(setconfig) AS setting FROM pg_db_role_setting WHERE setrole = 0");
+      for (const { setting } of rows) await db.exec(`SET ${setting}`);
+      await look(db);
+    } finally {
+      await postgres.close();
+    }
+  };
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "compose-db-"));
+  });
+  afterAll(() => rm(dir, { recursive: true }));
+
+  /** The script as Postgres's image runs it, with stand-ins that note what they are asked. */
+  const init = async (name: string, options: { dump?: boolean; failing?: "psql" | "pg_restore" } = {}) => {
+    await Promise.all([mkdir(at(name, "bin"), { recursive: true }), mkdir(at(name, "data"), { recursive: true })]);
+    await Bun.write(at(name, "initdb/zz-app.sh"), files["initdb/zz-app.sh"] ?? "exit 9");
+    if (options.dump) await Bun.write(at(name, "initdb/app.dump"), "a dump");
+    for (const tool of ["psql", "pg_restore"]) {
+      const input = tool === "psql" ? `cat >> "${at(name, "sql")}"\n` : "";
+      await Bun.write(at(name, "bin", tool), `#!/bin/sh\necho ${tool} "$@" >> "${at(name, "calls")}"\n${input}exit ${options.failing === tool ? 1 : 0}\n`);
+      await chmod(at(name, "bin", tool), 0o755);
+    }
+    // The image sources a script that is not executable, with these settings.
+    const done = Bun.spawn(["bash", "-c", 'set -Eeo pipefail; . "$1"; echo the image goes on', "bash", at(name, "initdb/zz-app.sh")], {
+      env: { PATH: `${at(name, "bin")}:/usr/bin:/bin`, PGDATA: at(name, "data"), POSTGRES_USER: "app", POSTGRES_DB: "my_shop" },
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const [said, code] = [await new Response(done.stdout).text(), await done.exited];
+    const text = async (file: string) => ((await Bun.file(at(name, file)).exists()) ? await Bun.file(at(name, file)).text() : "");
+    return { ok: code === 0 && said.includes("the image goes on"), ready: await Bun.file(at(name, "data/app-ready")).exists(), calls: await text("calls"), sql: await text("sql") };
+  };
+  /** What the script tells `psql`, for PGlite: that fills in the database's name. */
+  const run = (db: Db, sql: string) => db.exec(sql.replaceAll(':"DBNAME"', "postgres"));
+  const start = (db: Db) => migrate(db as unknown as Database, { app: services.app?.environment?.LF_APP ?? "app" });
+
+  test(
+    "the app finds the tables of its dump, and runs no migration again",
+    async () => {
+      const { ok, calls, sql } = await init("restored", { dump: true });
+      expect(ok).toBe(true);
+      expect(calls).toMatch(/^pg_restore .*--dbname my_shop .*--no-owner --no-privileges --single-transaction \S+\/app\.dump\n/);
+      await inTwo(
+        async (db) => {
+          // Instead of `pg_restore`: the app's schema, as the platform makes it.
+          await db.exec('CREATE SCHEMA "my-shop"; SET search_path = "my-shop"');
+          expect(await migrate(db as unknown as Database, { app: "my-shop" })).not.toEqual([]);
+          await db.exec("INSERT INTO items (id, name) VALUES ('00000000-0000-4000-8000-000000000001', 'kept'); RESET search_path");
+          await run(db, sql);
+        },
+        async (db) => {
+          expect(await start(db)).toEqual([]);
+          expect((await db.query("SELECT name FROM items")).rows).toEqual([{ name: "kept" }]);
+        },
+      );
+    },
+    START_MS,
+  );
+
+  test(
+    "without a dump the app starts with a schema of its own",
+    async () => {
+      const { ok, ready, calls, sql } = await init("empty");
+      expect({ ok, ready }).toEqual({ ok: true, ready: true });
+      expect(calls).not.toContain("pg_restore");
+      await inTwo(
+        (db) => run(db, sql),
+        async (db) => {
+          expect(await start(db)).not.toEqual([]);
+          expect((await db.query(`SELECT to_regclass('"my-shop".items') IS NOT NULL AS there`)).rows).toEqual([{ there: true }]);
+        },
+      );
+    },
+    START_MS,
+  );
+
+  test(
+    "a dump of another app is refused, instead of an empty app",
+    async () => {
+      const { sql } = await init("other", { dump: true });
+      const postgres = await startPostgres();
+      try {
+        await postgres.pglite.exec("CREATE SCHEMA blog");
+        await expect(run(postgres.pglite, sql)).rejects.toThrow('schema "my-shop" does not exist');
+      } finally {
+        await postgres.close();
+      }
+    },
+    START_MS,
+  );
+
+  test("a restore that failed never counts as ready", async () => {
+    expect(await init("broken", { dump: true, failing: "pg_restore" })).toMatchObject({ ok: false, ready: false, sql: "" });
+    expect(await init("other-app", { dump: true, failing: "psql" })).toMatchObject({ ok: false, ready: false });
+    const { healthcheck, volumes } = services.postgres ?? {};
+    expect(JSON.stringify(healthcheck)).toContain('test -f \\"$$PGDATA/app-ready\\" && pg_isready -h 127.0.0.1');
+    // Time for a long restore.
+    expect(healthcheck?.start_period).toBe("30m");
+    // Where Postgres 18 keeps its data, below a folder of its own version.
+    expect(volumes).toContain("postgres_data:/var/lib/postgresql");
   });
 });
 

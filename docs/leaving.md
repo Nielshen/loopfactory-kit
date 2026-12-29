@@ -19,9 +19,10 @@ Linux server: your app behind Caddy, with Postgres and NATS only if `app.toml`
 asks for them. S3 and the OIDC issuer stay outside; you name them in `.env`.
 
 **Nobody has started this bundle with Docker yet.** Tests cover what is
-written, the script for the certificate of Postgres, and that the `bun-app`
-template takes the variables and trusts that certificate. Try it on a spare
-server first.
+written, the script for the certificate of Postgres, that the `bun-app`
+template takes the variables and trusts that certificate, and that it finds its
+tables again in the schema a dump brings. The restore itself, `pg_restore` in the
+container, is not tested. Try it on a spare server first.
 
 ```sh
 bun packages/manifest/src/cli.ts standalone path/to/your/app \
@@ -30,7 +31,8 @@ bun packages/manifest/src/cli.ts standalone path/to/your/app \
   --image registry.example.com/shop@sha256:<digest> \
   --out leaving/
 cd leaving && cp .env.example .env
-# fill in .env, then:
+# fill in .env; with data to take along:
+#   pg_dump --format=custom --file initdb/app.dump <your platform database>
 docker compose up -d
 docker compose ps -a
 ```
@@ -40,12 +42,15 @@ Look at these first, in this order (`docker compose logs <name>`):
 1. `postgres-tls` ended with 0. It makes the key and the certificate of Postgres
    at the first start, with the `openssl` of the Postgres image, and keeps them
    afterwards.
-2. `postgres` is healthy. If not, see whether it can read its key.
+2. `postgres` is healthy. If not, see whether it can read its key, and whether
+   the restore failed. A failed one is not repeated: `NOTES.md` says how to begin
+   anew.
 3. `app` runs, and your domain answers through Caddy.
 
 `standalone --help` lists every option. Without `--out` the YAML goes to
-stdout. Read `leaving/NOTES.md` next: it lists the steps, the Secrets to
-make and what needs your attention.
+stdout. `--name` is the app's name on the platform: a dump has its tables in a
+schema of that name. Read `leaving/NOTES.md` next: it lists the steps, the
+Secrets to make and what needs your attention.
 
 ## The likeliest first failure: the NetworkPolicy
 
@@ -147,6 +152,7 @@ Good to know:
 - **Your data.** The command reads `app.toml` and nothing else. The
   database, the files, the users, the repositories with their issues, the
   secrets and the DNS zone move separately, and the kit has no tool for it.
+  The Compose bundle alone restores a dump of the database.
 - **Your other apps and services.** Run the command once per app. A
   `[[service]]` of an app is named in the notes, not rendered.
 - **The platform's own services.** `platform = ["identity", …]` has no

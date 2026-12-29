@@ -15,8 +15,9 @@
 import { randomUUID } from "node:crypto";
 import type { Session } from "./auth.ts";
 import { MAX_ABSOLUTE_MINUTES, MAX_IDLE_MINUTES } from "./config.ts";
+import { AuthError } from "./errors.ts";
 import { cookie, hostOf, isFromOwnPage, isUnsafe, SESSION_COOKIE, setCookie } from "./http.ts";
-import { type SqlClient, Store } from "./store.ts";
+import { type SqlClient, type SqlQueryable, Store } from "./store.ts";
 import { digest, isToken, randomToken } from "./token.ts";
 
 const MINUTE = 60_000;
@@ -30,6 +31,8 @@ const MAX_NAME_LENGTH = 200;
 const EMAIL_SHAPE = /^[^\s\p{Cc}@]+@[^\s\p{Cc}@]+\.[^\s\p{Cc}@]+$/u;
 /** Each takes 64 MiB: with one for every sign-in under way anybody could use up the app's memory. */
 const HASHES_AT_ONCE = 2;
+/** The last of them waits a few seconds; whoever comes after is refused at once. */
+const HASHES_WAITING = 32;
 
 export type OwnTokenPurpose = "reset" | "magic" | "verify";
 
@@ -39,6 +42,8 @@ export interface OwnUser {
   readonly name: string;
   readonly roles: readonly string[];
   readonly emailVerified: boolean;
+  /** Counts the changes of the password: `createSession` takes no user from before one. */
+  readonly credentialVersion: number;
 }
 
 export interface OwnAuthConfig {
@@ -78,6 +83,7 @@ export type ResetPasswordResult =
   | { readonly ok: true; readonly userId: string }
   | { readonly ok: false; readonly reason: "invalid_token" | "weak_password" };
 
+/** What checks or sets a password throws `AuthError` with `busy` (503) when too many wait for that already. */
 export interface OwnAuth {
   /**
    * Registers a new end-user with an Argon2id password hash. The roles stand
@@ -86,15 +92,19 @@ export interface OwnAuth {
   register(input: { readonly email: string; readonly password: string; readonly name: string }, roles?: readonly string[]): Promise<RegisterResult>;
   /** Verifies email + password with constant-time dummy hashing for unknown/disabled accounts. Nobody with an unverified email, unless `sendsMail` is false. */
   authenticate(email: string, password: string): Promise<OwnUser | undefined>;
-  /** Opens a session for a user `authenticate` or `consumeToken` gave, not one fresh from `register`, whose email is unverified. Stores it in Postgres and returns the `__Host-session` Set-Cookie header. */
-  createSession(user: OwnUser, request?: Request): Promise<{ readonly session: Session; readonly setCookie: string }>;
-  /** Resolves the caller's session with strict Origin/CSRF checks on unsafe requests. */
+  /** Opens a session for a user `authenticate` or `consumeToken` gave, not one fresh from `register`, whose email is unverified. Stores it in Postgres and returns the `__Host-session` Set-Cookie header; undefined if the password was changed or the account disabled since: the sign-in failed. */
+  createSession(user: OwnUser, request?: Request): Promise<{ readonly session: Session; readonly setCookie: string } | undefined>;
+  /** Resolves the caller's session, with the account's roles of now. Strict Origin/CSRF checks on unsafe requests. */
   session(request: Request): Promise<Session | undefined>;
   /** Ends the current session. Only for a page of the app, whatever the method: else there is no `setCookie`, and nothing happens. */
   signOut(request: Request): Promise<{ readonly cleared: boolean; readonly setCookie?: string }>;
   /** Issues a single-use token (stored as SHA-256 only) for an active user by email. */
   issueToken(email: string, purpose: OwnTokenPurpose): Promise<{ readonly token: string; readonly user: OwnUser; readonly expiresAt: Date } | undefined>;
-  /** Atomically consumes a single-use token if valid and unexpired. */
+  /**
+   * Atomically consumes a single-use token if valid and unexpired. A `magic` one
+   * verifies the email, unless `sendsMail` is false. If it was unverified, a
+   * password and sessions from before end: somebody else may have registered the address.
+   */
   consumeToken(token: string, purpose: OwnTokenPurpose): Promise<OwnUser | undefined>;
   /** Consumes a `reset` token, updates the password hash and revokes all active sessions and all other tokens. Verifies the email too, for the token came by mail, unless `sendsMail` is false. */
   resetPassword(token: string, newPassword: string): Promise<ResetPasswordResult>;
@@ -132,7 +142,7 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
   }
 
   const now = options.now ?? Date.now;
-  const inTurn = queue(HASHES_AT_ONCE);
+  const inTurn = queue(HASHES_AT_ONCE, HASHES_WAITING);
   const hashPassword = (password: string) => inTurn(() => (options.hashPassword ?? defaultHash)(password));
   const verifyPassword = (password: string, hash: string) => inTurn(() => (options.verifyPassword ?? defaultVerify)(password, hash));
   const admission = digest(`own-users:v1:${hosts.toSorted().join(",")}`);
@@ -142,9 +152,18 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
   // the exact same cryptographic work as a real password check.
   let dummyHashPromise: Promise<string> | undefined;
   const getDummyHash = (): Promise<string> => {
-    dummyHashPromise ??= hashPassword(`dummy-${randomToken()}`);
+    dummyHashPromise ??= hashPassword(`dummy-${randomToken()}`).catch((error: unknown) => {
+      // The next one tries again.
+      dummyHashPromise = undefined;
+      throw error;
+    });
     return dummyHashPromise;
   };
+  /** The work of a check, for nothing. Refused as a real one when too many wait, or that would tell who has an account. */
+  const verifyNothing = (password: string, dummyHash: string): Promise<unknown> =>
+    verifyPassword(password, dummyHash).catch((error: unknown) => {
+      if (error instanceof AuthError) throw error;
+    });
 
   const validPassword = (password: string): boolean => password.length >= minPasswordLength && password.length <= MAX_PASSWORD_LENGTH;
 
@@ -165,7 +184,7 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
         `INSERT INTO auth_users (id, email, name, password_hash, roles, email_verified, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5::text::jsonb, false, $6, $6)
          ON CONFLICT (email) DO NOTHING
-         RETURNING id, email, name, roles::text AS roles, email_verified`,
+         RETURNING ${USER_COLUMNS}`,
         [id, email, name, passwordHash, JSON.stringify(roles), stamp],
       );
       const row = rows[0];
@@ -178,16 +197,16 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       // Before anything is known: made only for an unknown email, the first one would take twice as long.
       const dummyHash = await getDummyHash();
       if (email === undefined || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
-        await verifyPassword("invalid", dummyHash).catch(() => false);
+        await verifyNothing("invalid", dummyHash);
         return undefined;
       }
-      const { rows } = await options.sql.query<UserRow & { password_hash: string; disabled_at: Date | string | null }>(
-        "SELECT id, email, name, password_hash, roles::text AS roles, email_verified, disabled_at FROM auth_users WHERE email = $1",
+      const { rows } = await options.sql.query<UserRow & { password_hash: string | null; disabled_at: Date | string | null }>(
+        `SELECT ${USER_COLUMNS}, password_hash, disabled_at FROM auth_users WHERE email = $1`,
         [email],
       );
       const row = rows[0];
-      if (row === undefined || row.disabled_at !== null) {
-        await verifyPassword(password, dummyHash).catch(() => false);
+      if (row === undefined || row.disabled_at !== null || row.password_hash === null) {
+        await verifyNothing(password, dummyHash);
         return undefined;
       }
       const ok = await verifyPassword(password, row.password_hash);
@@ -198,16 +217,12 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       const raw = randomToken();
       const before = request === undefined ? undefined : cookie(request, SESSION_COOKIE);
       const stamp = now();
-      await store.open(
-        digest(raw),
-        { userId: user.id, name: user.name, roles: [...user.roles] },
-        before === undefined ? undefined : digest(before),
-        stamp,
-      );
+      const opened = await store.openOwn(digest(raw), user.id, user.credentialVersion, before === undefined ? undefined : digest(before), stamp);
+      if (opened === undefined) return undefined;
       return {
         session: {
-          user: { id: user.id, name: user.name },
-          roles: [...user.roles],
+          user: { id: user.id, name: opened.name },
+          roles: opened.roles,
           how: "cookie",
           signedInAt: new Date(stamp),
         },
@@ -223,15 +238,16 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       if (raw === undefined) return undefined;
       const found = await store.find(digest(raw), now());
       if (found === undefined) return undefined;
-      // Ensure disabled users lose access immediately even if a session row exists.
-      const { rows } = await options.sql.query<{ disabled_at: Date | string | null }>(
-        "SELECT disabled_at FROM auth_users WHERE id = $1",
+      // As of now, not of the sign-in: a disabled user, or a role taken away, counts at once.
+      const { rows } = await options.sql.query<{ roles: string }>(
+        "SELECT roles::text AS roles FROM auth_users WHERE id = $1 AND disabled_at IS NULL",
         [found.userId],
       );
-      if (rows[0] === undefined || rows[0].disabled_at !== null) return undefined;
+      const row = rows[0];
+      if (row === undefined) return undefined;
       return {
         user: { id: found.userId, name: found.name },
-        roles: found.roles,
+        roles: JSON.parse(row.roles) as string[],
         how: "cookie",
         signedInAt: found.signedInAt,
       };
@@ -250,7 +266,7 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       const email = normalizeEmail(emailInput);
       if (email === undefined) return undefined;
       const { rows } = await options.sql.query<UserRow & { disabled_at: Date | string | null }>(
-        "SELECT id, email, name, roles::text AS roles, email_verified, disabled_at FROM auth_users WHERE email = $1",
+        `SELECT ${USER_COLUMNS}, disabled_at FROM auth_users WHERE email = $1`,
         [email],
       );
       const row = rows[0];
@@ -269,20 +285,22 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
     async consumeToken(raw, purpose) {
       if (!isToken(raw)) return undefined;
       const stamp = new Date(now());
-      const { rows } = await options.sql.query<UserRow & { live: boolean; disabled_at: Date | string | null }>(
-        `WITH taken AS (
-           DELETE FROM auth_tokens
-           WHERE token_digest = $1 AND purpose = $2
-           RETURNING user_id, expires_at > $3 AS live
-         )
-         SELECT u.id, u.email, u.name, u.roles::text AS roles, u.email_verified, u.disabled_at, taken.live
-         FROM taken
-         JOIN auth_users u ON u.id = taken.user_id`,
-        [digest(raw), purpose, stamp],
-      );
-      const row = rows[0];
-      if (row === undefined || !row.live || row.disabled_at !== null) return undefined;
-      return toOwnUser(row);
+      return options.sql.transaction(async (tx) => {
+        const userId = await takeToken(tx, raw, purpose, stamp);
+        if (userId === undefined) return undefined;
+        if (purpose === "magic" && sendsMail) {
+          const claimed = await tx.query(
+            `UPDATE auth_users
+             SET email_verified = true, password_hash = NULL, credential_version = credential_version + 1, updated_at = $2
+             WHERE id = $1 AND NOT email_verified AND disabled_at IS NULL
+             RETURNING id`,
+            [userId, stamp],
+          );
+          if (claimed.rows.length > 0) await tx.query("DELETE FROM auth_sessions WHERE user_id = $1", [userId]);
+        }
+        const { rows } = await tx.query<UserRow>(`SELECT ${USER_COLUMNS} FROM auth_users WHERE id = $1 AND disabled_at IS NULL`, [userId]);
+        return rows[0] === undefined ? undefined : toOwnUser(rows[0]);
+      });
     },
 
     async resetPassword(raw, newPassword) {
@@ -291,21 +309,17 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       const stamp = new Date(now());
       const newHash = await hashPassword(newPassword);
       const userId = await options.sql.transaction(async (tx) => {
-        const { rows } = await tx.query<{ user_id: string; live: boolean }>(
-          "DELETE FROM auth_tokens WHERE token_digest = $1 AND purpose = 'reset' RETURNING user_id, expires_at > $2 AS live",
-          [digest(raw), stamp],
-        );
-        const taken = rows[0];
-        if (taken === undefined || !taken.live) return undefined;
+        const taken = await takeToken(tx, raw, "reset", stamp);
+        if (taken === undefined) return undefined;
         const updated = await tx.query<{ id: string }>(
-          "UPDATE auth_users SET password_hash = $2, updated_at = $3, email_verified = email_verified OR $4 WHERE id = $1 AND disabled_at IS NULL RETURNING id",
-          [taken.user_id, newHash, stamp, sendsMail],
+          "UPDATE auth_users SET password_hash = $2, credential_version = credential_version + 1, updated_at = $3, email_verified = email_verified OR $4 WHERE id = $1 AND disabled_at IS NULL RETURNING id",
+          [taken, newHash, stamp, sendsMail],
         );
         if (updated.rows[0] === undefined) return undefined;
-        await tx.query("DELETE FROM auth_sessions WHERE user_id = $1", [taken.user_id]);
+        await tx.query("DELETE FROM auth_sessions WHERE user_id = $1", [taken]);
         // Whoever read the mailbox before may hold another one.
-        await tx.query("DELETE FROM auth_tokens WHERE user_id = $1", [taken.user_id]);
-        return taken.user_id;
+        await tx.query("DELETE FROM auth_tokens WHERE user_id = $1", [taken]);
+        return taken;
       });
       return userId === undefined ? { ok: false, reason: "invalid_token" } : { ok: true, userId };
     },
@@ -314,18 +328,14 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
       if (!isToken(raw)) return undefined;
       const stamp = new Date(now());
       return options.sql.transaction(async (tx) => {
-        const { rows } = await tx.query<{ user_id: string; live: boolean }>(
-          "DELETE FROM auth_tokens WHERE token_digest = $1 AND purpose = 'verify' RETURNING user_id, expires_at > $2 AS live",
-          [digest(raw), stamp],
-        );
-        const taken = rows[0];
-        if (taken === undefined || !taken.live) return undefined;
+        const taken = await takeToken(tx, raw, "verify", stamp);
+        if (taken === undefined) return undefined;
         const updated = await tx.query<UserRow>(
           `UPDATE auth_users
            SET email_verified = true, updated_at = $2
            WHERE id = $1 AND disabled_at IS NULL
-           RETURNING id, email, name, roles::text AS roles, email_verified`,
-          [taken.user_id, stamp],
+           RETURNING ${USER_COLUMNS}`,
+          [taken, stamp],
         );
         const row = updated.rows[0];
         return row === undefined ? undefined : toOwnUser(row);
@@ -351,12 +361,22 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
   };
 }
 
-/** Runs at most `size` at once; the others wait for their turn. */
-function queue(size: number): <T>(run: () => Promise<T>) => Promise<T> {
+/** Takes a token, once; answers whose it is, if it is for this and not too old. */
+async function takeToken(tx: SqlQueryable, raw: string, purpose: OwnTokenPurpose, stamp: Date): Promise<string | undefined> {
+  const { rows } = await tx.query<{ user_id: string; live: boolean }>(
+    "DELETE FROM auth_tokens WHERE token_digest = $1 AND purpose = $2 RETURNING user_id, expires_at > $3 AS live",
+    [digest(raw), purpose, stamp],
+  );
+  return rows[0]?.live ? rows[0].user_id : undefined;
+}
+
+/** Runs at most `size` at once; as many as `most` wait for their turn, and the next one fails with `busy`. */
+function queue(size: number, most: number): <T>(run: () => Promise<T>) => Promise<T> {
   let free = size;
   const waiting: (() => void)[] = [];
   return async (run) => {
     if (free > 0) free -= 1;
+    else if (waiting.length >= most) throw new AuthError("busy");
     else await new Promise<void>((resolve) => waiting.push(resolve));
     try {
       return await run();
@@ -368,12 +388,15 @@ function queue(size: number): <T>(run: () => Promise<T>) => Promise<T> {
   };
 }
 
+const USER_COLUMNS = "id, email, name, roles::text AS roles, email_verified, credential_version";
+
 interface UserRow {
   readonly id: string;
   readonly email: string;
   readonly name: string;
   readonly roles: string;
   readonly email_verified: boolean;
+  readonly credential_version: number;
 }
 
 function toOwnUser(row: UserRow): OwnUser {
@@ -383,6 +406,7 @@ function toOwnUser(row: UserRow): OwnUser {
     name: row.name,
     roles: JSON.parse(row.roles) as string[],
     emailVerified: row.email_verified,
+    credentialVersion: row.credential_version,
   };
 }
 

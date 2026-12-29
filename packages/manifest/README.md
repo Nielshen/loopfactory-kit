@@ -237,7 +237,8 @@ store on another port or at a private address needs a rule of its own.
 one server instead. Nobody has started it with Docker yet:
 [`docs/leaving.md`](../../docs/leaving.md) says what to try first. The app reaches its
 Postgres with `sslmode=verify-full`; `postgres-tls.sh` makes the certificate at
-the first start.
+the first start, and `initdb/zz-app.sh` restores `initdb/app.dump`, if there is
+one, and points the database at the app's schema.
 
 Assumptions about the cluster:
 

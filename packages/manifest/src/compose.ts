@@ -1,5 +1,5 @@
 import { renderCaddyfile, STATIC_ROOT } from "./caddyfile.ts";
-import { POSTGRES_AT, POSTGRES_CA_ENV, POSTGRES_CA_MOUNT, POSTGRES_IMAGE, POSTGRES_TLS_FILES, POSTGRES_VOLUMES, postgresServices } from "./compose-postgres.ts";
+import { POSTGRES_AT, POSTGRES_CA_ENV, POSTGRES_CA_MOUNT, POSTGRES_DUMP, POSTGRES_IMAGE, POSTGRES_VOLUMES, postgresFiles, postgresServices } from "./compose-postgres.ts";
 import { DEFAULT_STATIC_DIR, DEFAULT_STATIC_SPA } from "./parse.ts";
 import { DEFAULT_APP_PORT } from "./standalone.ts";
 import type { StandaloneBundle } from "./standalone-bundle.ts";
@@ -53,7 +53,8 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
   const warnings = composeWarnings(manifest, ctx);
   const dbName = ctx.appName.replaceAll("-", "_");
 
-  const appEnv: Record<string, string> = { PORT: String(port) };
+  // The name as on the platform: under it the app finds which migrations ran.
+  const appEnv: Record<string, string> = { PORT: String(port), LF_APP: ctx.appName };
   const envExample: string[] = [
     `# Environment variables for ${ctx.appName} (copy to .env and fill in real values)`,
   ];
@@ -203,7 +204,7 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
       "compose.yaml": toYaml(composeDoc),
       Caddyfile: caddyfile,
       ".env.example": `${envExample.join("\n")}\n`,
-      ...(needsPostgres ? POSTGRES_TLS_FILES : {}),
+      ...(needsPostgres ? postgresFiles(ctx.appName) : {}),
       "NOTES.md": notes,
     },
     secrets: [],
@@ -302,7 +303,7 @@ function composeNotes(info: {
   let step = 2;
   if (info.needsPostgres) {
     lines.push(
-      `${step++}. Optional: restore your exported Postgres dump by placing \`dump.sql\` (or a restore shell script for \`pg_restore\`) in \`./initdb/\` before the first start.`,
+      `${step++}. To take your data along, put the dump of your platform database (\`pg_dump --format=custom\`) at \`${POSTGRES_DUMP}\` before the first start; later ones do not look at it. Postgres runs as user 999 and must read it: \`chown 999\` and \`chmod 600\` the file. The app's name must be the one on the platform, \`${info.appName}\` here.`,
     );
   }
   if (info.secretNames.length > 0) {
@@ -331,6 +332,16 @@ function composeNotes(info: {
     info.needsPostgres
       ? "   `postgres-tls` must have ended with 0, `postgres` be healthy and `app` run. If not, look at the first of the three that failed: `docker compose logs <name>`."
       : "   `app` must run. If not: `docker compose logs app`.",
+    ...(info.needsPostgres
+      ? [
+          "",
+          "   **If the restore failed,** `up -d` waits up to half an hour for `postgres`, and the app does not start. So with a dump look into `docker compose logs postgres` from a second terminal. Starting again does not repeat the restore. Remove the cause, then begin anew. This deletes all volumes, so only do it while nothing but the failed restore is in them:",
+          "   ```sh",
+          "   docker compose down --volumes",
+          "   docker compose up -d",
+          "   ```",
+        ]
+      : []),
     "",
     "## Included services",
     "",

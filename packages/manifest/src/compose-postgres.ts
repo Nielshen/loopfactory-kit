@@ -2,10 +2,17 @@
  * Debian, for the certificate is made with the image's own `openssl`: there it
  * comes with the server's package, and the Alpine image has only the library.
  * The Debian release stands in the tag, since another one sorts text otherwise
- * and the indexes of an existing database would no longer fit.
+ * and the indexes of an existing database would no longer fit. The version is
+ * the platform's: an older `pg_restore` may not read a newer one's dump.
  */
-export const POSTGRES_IMAGE = "postgres:17-trixie";
+export const POSTGRES_IMAGE = "postgres:18-trixie";
 export const POSTGRES_TLS_SCRIPT = "postgres-tls.sh";
+/** Where a dump of the platform goes before the first start. */
+export const POSTGRES_DUMP = "initdb/app.dump";
+/** The last of its folder, so after whatever else somebody puts there. */
+const INIT_SCRIPT = "initdb/zz-app.sh";
+/** In `PGDATA`: the first start got to its end. */
+const READY_FILE = "app-ready";
 
 const TLS_DIR = "/run/postgres-tls";
 const CA_DIR = "/run/postgres-ca";
@@ -62,7 +69,36 @@ chmod 644 "$ca/.ca.crt"
 mv "$ca/.ca.crt" "$ca/ca.crt"
 `;
 
-export const POSTGRES_TLS_FILES = { [POSTGRES_TLS_SCRIPT]: SCRIPT };
+/**
+ * On the platform an app's tables are in a schema of its name, which its role
+ * finds through a stored `search_path`. A dump holds the schema and not the
+ * setting: without it the app would make its tables anew, and come up empty.
+ */
+const initScript = (appName: string) => `#!/bin/bash
+# Postgres's image runs this once, while it makes the database.
+set -eo pipefail
+
+dump="\${BASH_SOURCE[0]%/*}/app.dump"
+if [ -e "$dump" ]; then
+  echo "restoring app.dump"
+  pg_restore --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --no-owner --no-privileges --single-transaction "$dump"
+else
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'END'
+CREATE SCHEMA IF NOT EXISTS "${appName}";
+END
+fi
+
+# The first line fails if the dump is another app's.
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'END'
+SELECT '"${appName}"'::regnamespace;
+ALTER DATABASE :"DBNAME" SET search_path = "${appName}";
+END
+
+# Last: without this file Postgres never counts as healthy, and the app does not start.
+touch "$PGDATA/${READY_FILE}"
+`;
+
+export const postgresFiles = (appName: string): Record<string, string> => ({ [POSTGRES_TLS_SCRIPT]: SCRIPT, [INIT_SCRIPT]: initScript(appName) });
 export const POSTGRES_VOLUMES = { postgres_data: {}, postgres_tls: {}, postgres_ca: {} };
 
 /** Postgres, and the service that makes its certificate and ends. */
@@ -87,14 +123,17 @@ export function postgresServices(dbName: string): Record<string, unknown> {
         POSTGRES_USER: "${POSTGRES_USER:-app}",
         POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}",
       },
-      volumes: ["postgres_data:/var/lib/postgresql/data", "./initdb:/docker-entrypoint-initdb.d:ro", `postgres_tls:${TLS_DIR}:ro`],
+      volumes: ["postgres_data:/var/lib/postgresql", "./initdb:/docker-entrypoint-initdb.d:ro", `postgres_tls:${TLS_DIR}:ro`],
       depends_on: { "postgres-tls": { condition: "service_completed_successfully" } },
       healthcheck: {
         // Over TCP: while it restores a dump the server listens on its socket alone, and is not ready.
-        test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'],
+        // The file: after a restore that failed Postgres starts all the same, with what is there.
+        test: ["CMD-SHELL", 'test -f "$$PGDATA/' + READY_FILE + '" && pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'],
         interval: "5s",
         timeout: "3s",
         retries: 10,
+        // For a long restore: until then `up -d` waits instead of giving up. It goes on at once when Postgres is ready.
+        start_period: "30m",
       },
       networks: ["internal"],
     },

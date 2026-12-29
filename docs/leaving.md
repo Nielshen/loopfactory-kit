@@ -14,10 +14,14 @@ bun packages/manifest/src/cli.ts standalone path/to/your/app \
   --out leaving/
 ```
 
-No Kubernetes cluster? Pass `--compose` to generate a minimal Docker Compose +
-Caddy stack for any single Linux VPS (for example a €5 Hetzner server) — only
-the services your `app.toml` actually uses (Postgres, optional NATS, S3, OIDC)
-are included:
+No Kubernetes cluster? `--compose` writes a Docker Compose file instead, for one
+Linux server: your app behind Caddy, with Postgres and NATS only if `app.toml`
+asks for them. S3 and the OIDC issuer stay outside; you name them in `.env`.
+
+**Nobody has started this bundle with Docker yet.** Tests cover what is
+written, the script for the certificate of Postgres, and that the `bun-app`
+template takes the variables and trusts that certificate. Try it on a spare
+server first.
 
 ```sh
 bun packages/manifest/src/cli.ts standalone path/to/your/app \
@@ -28,7 +32,16 @@ bun packages/manifest/src/cli.ts standalone path/to/your/app \
 cd leaving && cp .env.example .env
 # fill in .env, then:
 docker compose up -d
+docker compose ps -a
 ```
+
+Look at these first, in this order (`docker compose logs <name>`):
+
+1. `postgres-tls` ended with 0. It makes the key and the certificate of Postgres
+   at the first start, with the `openssl` of the Postgres image, and keeps them
+   afterwards.
+2. `postgres` is healthy. If not, see whether it can read its key.
+3. `app` runs, and your domain answers through Caddy.
 
 `standalone --help` lists every option. Without `--out` the YAML goes to
 stdout. Read `leaving/NOTES.md` next: it lists the steps, the Secrets to

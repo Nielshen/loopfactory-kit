@@ -1,4 +1,5 @@
 import { renderCaddyfile, STATIC_ROOT } from "./caddyfile.ts";
+import { POSTGRES_AT, POSTGRES_CA_ENV, POSTGRES_CA_MOUNT, POSTGRES_IMAGE, POSTGRES_TLS_FILES, POSTGRES_VOLUMES, postgresServices } from "./compose-postgres.ts";
 import { DEFAULT_STATIC_DIR, DEFAULT_STATIC_SPA } from "./parse.ts";
 import { DEFAULT_APP_PORT } from "./standalone.ts";
 import type { StandaloneBundle } from "./standalone-bundle.ts";
@@ -8,7 +9,6 @@ import { toYaml } from "./yaml.ts";
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
-const POSTGRES_IMAGE = "postgres:17-alpine";
 const NATS_IMAGE = "nats:2-alpine";
 const CADDY_IMAGE = "caddy:2-alpine";
 /** The user and group the app runs as, as `standalone` gives it. */
@@ -59,7 +59,8 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
   ];
 
   if (needsPostgres) {
-    appEnv.DATABASE_URL = "postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-" + dbName + "}?sslmode=disable";
+    appEnv.DATABASE_URL = "postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@" + POSTGRES_AT + "/${POSTGRES_DB:-" + dbName + "}?sslmode=verify-full";
+    Object.assign(appEnv, POSTGRES_CA_ENV);
     envExample.push(
       "",
       "# Postgres (local container in compose.yaml)",
@@ -120,7 +121,7 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
     // Compose would put a variable in for a single `$`.
     appEnv[name] = value.replaceAll("$", "$$$$");
   }
-  const appVolumes = [...(secretNames.length > 0 ? ["./secrets:/run/app-secrets:ro"] : []), ...(hasLogin ? [`./oidc:${OIDC_DIR}:ro`] : [])];
+  const appVolumes = [...(secretNames.length > 0 ? ["./secrets:/run/app-secrets:ro"] : []), ...(hasLogin ? [`./oidc:${OIDC_DIR}:ro`] : []), ...(needsPostgres ? [POSTGRES_CA_MOUNT] : [])];
 
   const dependsOn: Record<string, { condition: string }> = {};
   if (needsPostgres) dependsOn.postgres = { condition: "service_healthy" };
@@ -157,29 +158,7 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
     networks: ["internal"],
   };
 
-  if (needsPostgres) {
-    services.postgres = {
-      image: POSTGRES_IMAGE,
-      restart: "unless-stopped",
-      environment: {
-        POSTGRES_DB: `\${POSTGRES_DB:-${dbName}}`,
-        POSTGRES_USER: "${POSTGRES_USER:-app}",
-        POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}",
-      },
-      volumes: [
-        "postgres_data:/var/lib/postgresql/data",
-        "./initdb:/docker-entrypoint-initdb.d:ro",
-      ],
-      healthcheck: {
-        // Over TCP: while it restores a dump the server listens on its socket alone, and is not ready.
-        test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'],
-        interval: "5s",
-        timeout: "3s",
-        retries: 10,
-      },
-      networks: ["internal"],
-    };
-  }
+  if (needsPostgres) Object.assign(services, postgresServices(dbName));
 
   if (needsNats) {
     services.nats = {
@@ -194,7 +173,7 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
   const volumes: Record<string, Record<string, never>> = {
     caddy_data: {},
     caddy_config: {},
-    ...(needsPostgres ? { postgres_data: {} } : {}),
+    ...(needsPostgres ? POSTGRES_VOLUMES : {}),
     ...(needsNats ? { nats_data: {} } : {}),
   };
 
@@ -224,6 +203,7 @@ export function renderComposeBundle(manifest: AppManifestV1, ctx: ComposeContext
       "compose.yaml": toYaml(composeDoc),
       Caddyfile: caddyfile,
       ".env.example": `${envExample.join("\n")}\n`,
+      ...(needsPostgres ? POSTGRES_TLS_FILES : {}),
       "NOTES.md": notes,
     },
     secrets: [],
@@ -307,9 +287,11 @@ function composeNotes(info: {
   const lines: string[] = [
     `# Running ${info.appName} with Docker Compose`,
     "",
-    "This bundle runs your app on any single Linux server (for example a Hetzner Cloud VPS) with zero platform lock-in.",
+    "This bundle is made to run your app on a single Linux server.",
     "",
-    "## Quick start (3 minutes)",
+    "**Nobody has started such a bundle with Docker yet.** Its parts are tested one by one. Try it on a spare server before you rely on it.",
+    "",
+    "## Quick start",
     "",
     "1. Copy `.env.example` to `.env` and fill in your passwords / credentials:",
     "   ```sh",
@@ -344,7 +326,11 @@ function composeNotes(info: {
     `${step++}. Start the stack:`,
     "   ```sh",
     "   docker compose up -d",
+    "   docker compose ps -a",
     "   ```",
+    info.needsPostgres
+      ? "   `postgres-tls` must have ended with 0, `postgres` be healthy and `app` run. If not, look at the first of the three that failed: `docker compose logs <name>`."
+      : "   `app` must run. If not: `docker compose logs app`.",
     "",
     "## Included services",
     "",
@@ -353,7 +339,8 @@ function composeNotes(info: {
   );
   if (info.needsPostgres) {
     lines.push(
-      "- **postgres** (`postgres:17-alpine`, persistent volume `postgres_data`, internal network only). End-user accounts stored via `@loopfactory/auth` (`own` Postgres auth) migrate automatically with your `pg_dump` — no external identity server required.",
+      `- **postgres** (\`${POSTGRES_IMAGE}\`, persistent volume \`postgres_data\`, internal network only). End-user accounts stored with \`createOwnAuth\` of \`@loopfactory/auth\` are in your \`pg_dump\`.`,
+      "- **postgres-tls** makes the key and certificate of Postgres at the first start, then ends. The app checks the certificate (`sslmode=verify-full`). It lasts ten years. For a new one: `docker compose down`, remove the volume whose name ends in `postgres_tls` (never `postgres_data`), `docker compose up -d`.",
     );
   }
   if (info.needsNats) {

@@ -1,4 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { type AddressInfo, connect as dial } from "node:net";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { connect, createServer } from "node:tls";
+import { clientOptions } from "../../../templates/bun-app/src/kit/db.ts";
 import { standaloneCommand } from "./cli-standalone.ts";
 import { renderComposeBundle } from "./compose.ts";
 import { parseAppManifest } from "./parse.ts";
@@ -19,14 +25,14 @@ postgres = true
     }
 
     const bundle = renderComposeBundle(parsed.manifest, { appName: "shop", image: IMAGE });
-    expect(Object.keys(bundle.files).toSorted()).toEqual([".env.example", "Caddyfile", "NOTES.md", "compose.yaml"]);
+    expect(Object.keys(bundle.files).toSorted()).toEqual([".env.example", "Caddyfile", "NOTES.md", "compose.yaml", "postgres-tls.sh"]);
     expect(bundle.warnings).toEqual([]);
 
     const compose = Bun.YAML.parse(bundle.files["compose.yaml"] ?? "") as {
       services: Record<string, Record<string, unknown>>;
       volumes: Record<string, unknown>;
     };
-    expect(Object.keys(compose.services).toSorted()).toEqual(["app", "caddy", "postgres"]);
+    expect(Object.keys(compose.services).toSorted()).toEqual(["app", "caddy", "postgres", "postgres-tls"]);
     expect(compose.services.nats).toBeUndefined();
     expect(compose.services.app?.read_only).toBe(true);
     expect(compose.services.app?.cap_drop).toEqual(["ALL"]);
@@ -37,6 +43,7 @@ postgres = true
     expect(bundle.files[".env.example"]).not.toContain("FILES_S3_");
     expect(bundle.files[".env.example"]).not.toContain("OIDC_ISSUER");
     expect(bundle.files["NOTES.md"]).toContain("@loopfactory/auth");
+    expect(bundle.files["NOTES.md"]).toContain("Nobody has started such a bundle with Docker yet");
   });
 
   test("full app with NATS, blobstore, OIDC login and [secrets] wires every requested capability", () => {
@@ -65,9 +72,9 @@ mail-key = "SMTP API key"
     const compose = Bun.YAML.parse(bundle.files["compose.yaml"] ?? "") as {
       services: Record<string, Record<string, unknown>>;
     };
-    expect(Object.keys(compose.services).toSorted()).toEqual(["app", "caddy", "nats", "postgres"]);
+    expect(Object.keys(compose.services).toSorted()).toEqual(["app", "caddy", "nats", "postgres", "postgres-tls"]);
     expect(compose.services.nats?.command).toEqual(["-js", "-sd", "/data"]);
-    expect(compose.services.app?.volumes).toEqual(["./secrets:/run/app-secrets:ro", "./oidc:/run/app-oidc:ro"]);
+    expect(compose.services.app?.volumes).toEqual(["./secrets:/run/app-secrets:ro", "./oidc:/run/app-oidc:ro", "postgres_ca:/run/postgres-ca:ro"]);
     const env = compose.services.app?.environment as Record<string, string>;
     expect(env.PORT).toBe("3000");
     expect(env.NATS_URL).toBe("nats://nats:4222");
@@ -118,7 +125,7 @@ postgres = true
     const cmd = standaloneCommand(["--compose", "--name", "shop", "--image", IMAGE]);
     expect(cmd.unused(parsed.manifest, false)).toEqual([]);
     const bundle = cmd.render(parsed.manifest, false);
-    expect(bundle.files["compose.yaml"]).toContain("postgres:17-alpine");
+    expect(bundle.files["compose.yaml"]).toContain("postgres:17-trixie");
   });
 
   describe("fails closed", () => {
@@ -177,6 +184,118 @@ users = "team"
     test("a variable of --env stays as it is and replaces none of the bundle's", () => {
       expect(render(FULL, { env: { PRICE: "5$HOME" } }).env.PRICE).toBe("5$$HOME");
       expect(() => render(FULL, { env: { DATABASE_URL: "postgres://elsewhere" } })).toThrow("DATABASE_URL");
+    });
+  });
+});
+
+describe("Postgres in the bundle speaks TLS", () => {
+  const parsed = parseAppManifest("schema = 1\n[capabilities]\npostgres = true\n");
+  if (!("manifest" in parsed) || parsed.manifest === undefined) throw new Error(JSON.stringify(parsed));
+  const { files } = renderComposeBundle(parsed.manifest, { appName: "my-shop", image: IMAGE });
+  interface Service {
+    image?: string;
+    entrypoint?: string[];
+    command?: string[];
+    environment?: Record<string, string>;
+    volumes?: string[];
+    depends_on?: Record<string, { condition: string }>;
+  }
+  const { services, volumes } = Bun.YAML.parse(files["compose.yaml"] ?? "") as { services: Record<string, Service>; volumes: Record<string, unknown> };
+
+  /** The app's variables as Compose fills them in, from the example with a password. */
+  const appEnv = (): Record<string, string> => {
+    const env = Object.fromEntries((files[".env.example"] ?? "").split("\n").flatMap((line) => (/^[A-Z]/.test(line) ? [line.split("=", 2) as [string, string]] : [])));
+    env.POSTGRES_PASSWORD = "0123abcd";
+    const filled = (text: string) => text.replace(/\$\{(\w+):[-?]([^}]*)\}/g, (_, name: string, other: string) => env[name] || other);
+    return Object.fromEntries(Object.entries(services.app?.environment ?? {}).map(([name, value]) => [name, filled(value)]));
+  };
+
+  test("the key's volume goes to Postgres alone, and nothing starts before the certificate is there", () => {
+    const holders = (volume: string) => Object.keys(services).filter((name) => services[name]?.volumes?.some((one) => one.startsWith(`${volume}:`))).toSorted();
+    expect(holders("postgres_tls")).toEqual(["postgres", "postgres-tls"]);
+    expect(holders("postgres_ca")).toEqual(["app", "postgres-tls"]);
+    expect(Object.keys(volumes)).toEqual(expect.arrayContaining(["postgres_tls", "postgres_ca"]));
+    expect(services.postgres?.depends_on).toEqual({ "postgres-tls": { condition: "service_completed_successfully" } });
+    expect(services["postgres-tls"]?.image).toBe(services.postgres?.image ?? "");
+    expect(services.postgres?.command).toEqual(["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/run/postgres-tls/server.crt", "-c", "ssl_key_file=/run/postgres-tls/server.key"]);
+  });
+
+  test("an app without Postgres gets none of it", () => {
+    const plain = parseAppManifest("schema = 1\n");
+    if (!("manifest" in plain) || plain.manifest === undefined) throw new Error(JSON.stringify(plain));
+    const bundle = renderComposeBundle(plain.manifest, { appName: "my-shop", image: IMAGE });
+    expect(Object.keys(bundle.files)).not.toContain("postgres-tls.sh");
+    expect(JSON.stringify(bundle.files)).not.toContain("postgres-ca");
+  });
+
+  // CI has openssl.
+  describe.skipIf(Bun.which("openssl") === null)("the certificate", () => {
+    let dir: string;
+    const at = (...path: string[]) => join(dir, ...path);
+    const text = (...path: string[]) => Bun.file(at(...path)).text();
+    /** As the service calls it, with folders of this test and its user in place of the volumes and Postgres's. */
+    const run = async () => {
+      const [shell, , , , owner] = services["postgres-tls"]?.entrypoint ?? [];
+      expect([shell, owner]).toEqual(["sh", "postgres"]);
+      const done = Bun.spawn(["sh", at("postgres-tls.sh"), at("tls"), at("ca"), userInfo().username], { stdout: "ignore", stderr: "pipe" });
+      const said = await new Response(done.stderr).text();
+      if ((await done.exited) !== 0) throw new Error(said);
+    };
+
+    beforeAll(async () => {
+      dir = await mkdtemp(join(tmpdir(), "compose-tls-"));
+      await Promise.all([mkdir(at("tls")), mkdir(at("ca")), Bun.write(at("postgres-tls.sh"), files["postgres-tls.sh"] ?? "")]);
+      await run();
+    });
+    afterAll(() => rm(dir, { recursive: true }));
+
+    test("only its owner reads the key, and the app's folder holds the certificate alone", async () => {
+      expect((await stat(at("tls", "server.key"))).mode & 0o777).toBe(0o600);
+      expect((await stat(at("ca", "ca.crt"))).mode & 0o777).toBe(0o644);
+      expect((await readdir(at("tls"))).toSorted()).toEqual(["server.crt", "server.key"]);
+      expect(await readdir(at("ca"))).toEqual(["ca.crt"]);
+      expect(await text("ca", "ca.crt")).not.toContain("KEY");
+    });
+
+    test("a further start keeps it, and gives the app its file again", async () => {
+      const before = [await text("tls", "server.key"), await text("tls", "server.crt")];
+      await rm(at("ca", "ca.crt"));
+      await run();
+      expect([await text("tls", "server.key"), await text("tls", "server.crt")]).toEqual(before);
+      expect(await text("ca", "ca.crt")).toBe(before[1] ?? "");
+    });
+
+    test("a first start that was cut off before the certificate is made up for", async () => {
+      await rm(at("tls", "server.crt"));
+      await run();
+      expect(await text("ca", "ca.crt")).toBe(await text("tls", "server.crt"));
+    });
+
+    test("the bun-app template takes the bundle's variables and verifies the server by name", async () => {
+      const env = appEnv();
+      expect(services.app?.volumes).toContain("postgres_ca:/run/postgres-ca:ro");
+      const settings = clientOptions({ ...env, PGSSLROOTCERT: env.PGSSLROOTCERT?.replace("/run/postgres-ca", at("ca")) });
+      expect(settings).toMatchObject({ host: "postgres", port: 5432, user: "app", password: "0123abcd", database: "my_shop", ssl: { rejectUnauthorized: true } });
+      const { ca } = settings.ssl as { ca: string };
+
+      const server = createServer({ key: await text("tls", "server.key"), cert: await text("tls", "server.crt") }, (socket) => socket.end());
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      /** As the client does: TLS on an open connection, with the URL's host as the name. */
+      const verified = (servername: string) =>
+        new Promise<boolean>((resolve, reject) => {
+          const socket = connect({ socket: dial(port, "127.0.0.1"), servername, rejectUnauthorized: true, ca }, () => {
+            resolve(socket.authorized);
+            socket.destroy();
+          });
+          socket.on("error", reject);
+        });
+      try {
+        expect(await verified(String(settings.host))).toBe(true);
+        await expect(verified("elsewhere")).rejects.toThrow();
+      } finally {
+        server.close();
+      }
     });
   });
 });

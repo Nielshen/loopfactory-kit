@@ -233,6 +233,12 @@ they need a rule for 443 in `allowEgress`, or `openOutbound`. A warning
 stays until such a rule is there, since the address stands in a Secret: a
 store on another port or at a private address needs a rule of its own.
 
+`standalone --compose` (`renderComposeBundle`) writes a Docker Compose file for
+one server instead. Nobody has started it with Docker yet:
+[`docs/leaving.md`](../../docs/leaving.md) says what to try first. The app reaches its
+Postgres with `sslmode=verify-full`; `postgres-tls.sh` makes the certificate at
+the first start.
+
 Assumptions about the cluster:
 
 - **Kubernetes 1.30 or later**, for the `preStop` sleep, with a network

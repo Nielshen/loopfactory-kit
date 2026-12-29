@@ -44,6 +44,12 @@ export interface OwnUser {
 export interface OwnAuthConfig {
   /** Hostnames serving this app (used for strict Origin / CSRF validation). */
   readonly hosts: readonly string[];
+  /**
+   * The app sends mail, so an email can be verified (default). Then a password
+   * lets nobody in before it is: somebody may have registered another person's
+   * address. Only an app that sends none sets this to false.
+   */
+  readonly sendsMail?: boolean;
   /** Idle session timeout in ms (default 60 min, max `MAX_IDLE_MINUTES`). */
   readonly idleMs?: number;
   /** Absolute session lifetime in ms (default 12 h, max `MAX_ABSOLUTE_MINUTES`). */
@@ -78,9 +84,9 @@ export interface OwnAuth {
    * apart from `input`, which may be a request's body: nobody gives themselves one.
    */
   register(input: { readonly email: string; readonly password: string; readonly name: string }, roles?: readonly string[]): Promise<RegisterResult>;
-  /** Verifies email + password with constant-time dummy hashing for unknown/disabled accounts. */
+  /** Verifies email + password with constant-time dummy hashing for unknown/disabled accounts. Nobody with an unverified email, unless `sendsMail` is false. */
   authenticate(email: string, password: string): Promise<OwnUser | undefined>;
-  /** Opens a Postgres-backed session and returns the `__Host-session` Set-Cookie header. */
+  /** Opens a session for a user `authenticate` or `consumeToken` gave, not one fresh from `register`, whose email is unverified. Stores it in Postgres and returns the `__Host-session` Set-Cookie header. */
   createSession(user: OwnUser, request?: Request): Promise<{ readonly session: Session; readonly setCookie: string }>;
   /** Resolves the caller's session with strict Origin/CSRF checks on unsafe requests. */
   session(request: Request): Promise<Session | undefined>;
@@ -90,7 +96,7 @@ export interface OwnAuth {
   issueToken(email: string, purpose: OwnTokenPurpose): Promise<{ readonly token: string; readonly user: OwnUser; readonly expiresAt: Date } | undefined>;
   /** Atomically consumes a single-use token if valid and unexpired. */
   consumeToken(token: string, purpose: OwnTokenPurpose): Promise<OwnUser | undefined>;
-  /** Consumes a `reset` token, updates the password hash and revokes all active sessions and all other tokens. */
+  /** Consumes a `reset` token, updates the password hash and revokes all active sessions and all other tokens. Verifies the email too, for the token came by mail, unless `sendsMail` is false. */
   resetPassword(token: string, newPassword: string): Promise<ResetPasswordResult>;
   /** Marks a user's email as verified by consuming a `verify` token. */
   verifyEmail(token: string): Promise<OwnUser | undefined>;
@@ -107,6 +113,7 @@ const defaultVerify = (password: string, hash: string): Promise<boolean> => Bun.
 export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
   const hosts = options.config.hosts.map((h) => h.trim().toLowerCase()).filter(Boolean);
   if (hosts.length === 0) throw new Error("own auth requires at least one host in config.hosts");
+  const sendsMail = options.config.sendsMail ?? true;
   const idleMs = options.config.idleMs ?? DEFAULT_IDLE_MS;
   const absoluteMs = options.config.absoluteMs ?? DEFAULT_ABSOLUTE_MS;
   if (idleMs <= 0 || idleMs > MAX_IDLE_MINUTES * MINUTE) {
@@ -184,7 +191,7 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
         return undefined;
       }
       const ok = await verifyPassword(password, row.password_hash);
-      return ok ? toOwnUser(row) : undefined;
+      return ok && (row.email_verified || !sendsMail) ? toOwnUser(row) : undefined;
     },
 
     async createSession(user, request) {
@@ -291,8 +298,8 @@ export function createOwnAuth(options: OwnAuthOptions): OwnAuth {
         const taken = rows[0];
         if (taken === undefined || !taken.live) return undefined;
         const updated = await tx.query<{ id: string }>(
-          "UPDATE auth_users SET password_hash = $2, updated_at = $3 WHERE id = $1 AND disabled_at IS NULL RETURNING id",
-          [taken.user_id, newHash, stamp],
+          "UPDATE auth_users SET password_hash = $2, updated_at = $3, email_verified = email_verified OR $4 WHERE id = $1 AND disabled_at IS NULL RETURNING id",
+          [taken.user_id, newHash, stamp, sendsMail],
         );
         if (updated.rows[0] === undefined) return undefined;
         await tx.query("DELETE FROM auth_sessions WHERE user_id = $1", [taken.user_id]);

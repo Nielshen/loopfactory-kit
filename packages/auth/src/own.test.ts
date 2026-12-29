@@ -68,7 +68,9 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
     expect(await auth.authenticate("alice@example.com", "wrong password value")).toBeUndefined();
     expect(await auth.authenticate("nobody@example.com", "correct horse battery staple")).toBeUndefined();
 
-    // Valid password returns the user.
+    // Valid password returns the user, once the email is verified.
+    const verify = await auth.issueToken("alice@example.com", "verify");
+    await auth.verifyEmail(verify?.token ?? "");
     const authed = await auth.authenticate("ALICE@EXAMPLE.COM", "correct horse battery staple");
     expect(authed?.id).toBe(reg.user.id);
 
@@ -199,6 +201,28 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
       expect(await auth.session(new Request(`${ORIGIN}/me`, { headers }))).toBeUndefined();
     });
 
+    test("a password lets nobody in before the email is verified, unless the app sends no mail", async () => {
+      await dora();
+      expect(await auth.authenticate("dora@example.com", "a-long-password")).toBeUndefined();
+      const noMail = createOwnAuth({ config: { hosts: [HOST], sendsMail: false }, sql: db, ...fast });
+      expect(await noMail.authenticate("dora@example.com", "a-long-password")).toMatchObject({ emailVerified: false });
+      // Another person may have set the password: a sign-in by mail does not make it good.
+      const magic = await auth.issueToken("dora@example.com", "magic");
+      expect(await auth.consumeToken(magic?.token ?? "", "magic")).toMatchObject({ emailVerified: false });
+      expect(await auth.authenticate("dora@example.com", "a-long-password")).toBeUndefined();
+      const verify = await auth.issueToken("dora@example.com", "verify");
+      await auth.verifyEmail(verify?.token ?? "");
+      expect(await auth.authenticate("dora@example.com", "a-long-password")).toMatchObject({ emailVerified: true });
+    });
+
+    test("a reset by mail verifies the email, with the new password alone", async () => {
+      await dora();
+      const reset = await auth.issueToken("dora@example.com", "reset");
+      await auth.resetPassword(reset?.token ?? "", "the-owners-password");
+      expect(await auth.authenticate("dora@example.com", "a-long-password")).toBeUndefined();
+      expect(await auth.authenticate("dora@example.com", "the-owners-password")).toMatchObject({ emailVerified: true });
+    });
+
     test("a token works once, for its purpose, and a reset ends all the others", async () => {
       await dora();
       const token = async (purpose: "reset" | "magic" | "verify") => (await auth.issueToken("dora@example.com", purpose))?.token ?? "";
@@ -216,7 +240,7 @@ describe("createOwnAuth (portable Postgres end-user auth)", () => {
 
     test("a reset token that is too old changes nothing", async () => {
       let time = Date.UTC(2026, 11, 26);
-      const timed = createOwnAuth({ config: { hosts: [HOST] }, sql: db, now: () => time, ...fast });
+      const timed = createOwnAuth({ config: { hosts: [HOST], sendsMail: false }, sql: db, now: () => time, ...fast });
       await dora();
       const issued = await timed.issueToken("dora@example.com", "reset");
       time += 15 * MINUTE;

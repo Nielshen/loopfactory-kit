@@ -174,6 +174,9 @@ stored in Zitadel), apply both `migrations/0001_auth.sql` and
 - **Single-use hashed tokens:** `issueToken` / `consumeToken` / `resetPassword`
   / `verifyEmail` store only the SHA-256 hex digest with TTL; password reset
   and `disableUser` atomically revoke all active sessions and tokens.
+- **A password only for a verified email.** `authenticate` gives nothing before
+  `verifyEmail`, or a reset by mail, which verifies too. An app that sends no
+  mail sets `sendsMail: false` in the config.
 - **Zero lock-in:** every end-user account, password hash and role lives in
   your app's Postgres and migrates 1:1 with a plain `pg_dump`.
 
@@ -185,8 +188,9 @@ What your app must do itself, for the package does not:
 - **Give the same answer for known and unknown emails.** `register` says
   `email_taken` and `issueToken` gives nothing for an unknown one: show neither,
   and send the mail after the answer.
-- **Look at `emailVerified`.** `authenticate` lets in an account whose email
-  nobody confirmed. Somebody can so register another person's email first and
-  still know the password when its owner comes in with a magic link: let nobody
-  use an account before `verifyEmail`.
+- **Open no session for a user fresh from `register`,** whose email nobody has
+  verified. Somebody may have registered another person's address.
+- **For an address that is registered already, mail a `reset` token,** not a
+  `verify` one: verifying makes the password good that somebody else may have
+  set.
 - **Pass `register` its roles as the second argument,** never from the request.

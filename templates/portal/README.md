@@ -641,7 +641,7 @@ the server adds the feature for a session that may call `secrets.set` (the roles
 |---|---|
 | `200` | set, as the `version` in the answer |
 | `400`, `401`, `403`, `404`, `409`, `413`, `429` | not set |
-| `424` | not set: the session could not be checked, so the value never left the server |
+| `424` | not set: the session could not be checked, so the value never left the server. In the log it is an `info` line, not an `error` |
 | `501` | not set: nobody serves the capability, or it is not granted |
 | no answer, `500`, `502`, `503`, `504` | not known: the page says so and does not send it again by itself |
 

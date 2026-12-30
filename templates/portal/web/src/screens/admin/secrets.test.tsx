@@ -185,7 +185,7 @@ describe('Secrets', () => {
     [501, 'unavailable', {}, 'absent', 'nimmt von diesem Portal keine Secrets an'],
     [401, 'unauthenticated', {}, 'refused', 'Sitzung abgelaufen'],
     [403, 'forbidden', {}, 'refused', 'Dafür fehlt dir die Berechtigung.'],
-    [404, 'not-found', {}, 'refused', 'Diese Umgebung nimmt keine Secrets an.'],
+    [404, 'not-found', {}, 'refused', 'Für diese Umgebung werden keine Secrets angenommen.'],
     [424, 'timeout', {}, 'refused', 'Deine Anmeldung ließ sich gerade nicht prüfen'],
     [400, 'invalid', {}, 'refused', 'Die Eingabe passt nicht'],
     [429, 'rate-limited', { 'retry-after': '180' }, 'refused', 'Wieder möglich in etwa 3 Minuten.'],
@@ -196,7 +196,7 @@ describe('Secrets', () => {
     await fill(user);
     await user.click(button('Setzen'));
     const said = await outcome(kind);
-    expect(said).toStartWith('Nicht gesetzt');
+    expect(said).toStartWith('Dieser Versuch hat nichts gesetzt: mail-key in prod von shop.');
     expect(said).toContain(reason);
     if (status !== 401) expect(value().value).toBe('');
     expect(kept()).not.toContain(VALUE);
@@ -450,6 +450,55 @@ describe('what is known of a value sent, without the form', () => {
     expect(await a11yViolations()).toEqual([]);
   });
 
+  test('an answer that comes while the next name is typed stays, and offers nothing for that name', async () => {
+    const user = userEvent.setup();
+    const { wrap, answer } = staged();
+    open({ wrap });
+    await fill(user);
+    await user.click(button('Setzen'));
+    const name = screen.getByLabelText<HTMLInputElement>('Name des Secrets');
+    await user.clear(name);
+    await user.type(name, 'pay');
+    await answer(refusal(409, 'conflict'));
+    await user.type(name, '-key');
+    expect(name.value).toBe('pay-key');
+    expect(await outcome('taken')).toContain('mail-key in prod von shop');
+    expect(screen.queryByRole('button', { name: 'Trotzdem ersetzen' })).toBeNull();
+  });
+
+  test('back on the page after its app is gone: the form is empty, and the outcome still there', async () => {
+    const user = userEvent.setup();
+    const { runtime } = open({ wrap: watched().wrap });
+    await fill(user);
+    await user.click(button('Setzen'));
+    await outcome('set');
+    await away();
+    const gone = { project: 'gone', env: 'prod', name: 'mail-key' };
+    act(() => runtime.secretLog.writer(ownerOf(mara()))((all) => ({ ...all, outcome: all.outcome && { ...all.outcome, place: gone } })));
+    go('/verwaltung/secrets');
+    expect(await outcome('set')).toContain('von gone');
+    expect(screen.getByLabelText<HTMLInputElement>('Name des Secrets').value).toBe('');
+  });
+
+  test('a session that ended before a replacement: the dialog names the version that is there, on every page', async () => {
+    const user = userEvent.setup();
+    const { wrap, bodies, answer, become } = staged();
+    open({ wrap });
+    await fill(user);
+    await user.click(button('Setzen'));
+    await answer(new Response('{"version":8}', { headers: { 'content-type': 'application/json' } }));
+    await outcome('set');
+    await user.type(value(), VALUE);
+    await user.click(button('Ersetzen'));
+    await away();
+    await answer(refusal(401, 'unauthenticated'));
+    become(null);
+    const dialog = await screen.findByRole('dialog', { name: 'Sitzung abgelaufen' });
+    expect(await within(dialog).findByText('Dieser Versuch hat nichts gesetzt: mail-key in prod von shop.')).toBeTruthy();
+    expect(within(dialog).getByText('mail-key in prod von shop: Version 8')).toBeTruthy();
+    expect(bodies.map((b) => b['version'])).toEqual([0, 8]);
+  });
+
   test('a version told is still the one replaced after somebody left the page', async () => {
     const user = userEvent.setup();
     const { wrap, bodies } = watched();
@@ -526,7 +575,7 @@ describe('what is known of a value sent, without the form', () => {
     expect(kept()).not.toContain('mail-key in');
   });
 
-  test('a sign-out drops it at the click, and tells the other tabs', async () => {
+  test('a sign-out that went through drops it, and tells the other tabs', async () => {
     const user = userEvent.setup();
     const assign = spyOn(window.location, 'assign').mockImplementation(() => {});
     spies.push(assign);
@@ -539,10 +588,27 @@ describe('what is known of a value sent, without the form', () => {
     await outcome('set');
     await user.click(screen.getByRole('button', { name: /^Konto: Mara Lindqvist/ }));
     await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Abmelden' }));
+    await waitFor(() => expect([told, assign.mock.calls.length]).toEqual([1, 1]));
     expect(recordOf(runtime).outcome).toBeNull();
     expect(recordOf(runtime).versions.size).toBe(0);
-    await waitFor(() => expect([told, assign.mock.calls.length]).toEqual([1, 1]));
     expect(kept()).not.toContain('mail-key');
+    other.close();
+  });
+
+  test('a sign-out that failed keeps it, here and in the other tabs', async () => {
+    const user = userEvent.setup();
+    let told = 0;
+    const other = new BroadcastChannel(SIGN_OUT_CHANNEL);
+    other.onmessage = () => (told += 1);
+    const sent = watched().wrap;
+    const { runtime } = open({ wrap: (fetch) => async (url, init) => (url.endsWith('/auth/logout') ? refusal(503, 'unavailable') : sent(fetch)(url, init)) });
+    await fill(user);
+    await user.click(button('Setzen'));
+    await outcome('set');
+    await user.click(screen.getByRole('button', { name: /^Konto: Mara Lindqvist/ }));
+    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Abmelden' }));
+    await waitFor(() => expect(document.querySelector('[data-state="sign-out-failed"]')).not.toBeNull());
+    expect([told, recordOf(runtime).versions.size]).toEqual([0, 1]);
     other.close();
   });
 

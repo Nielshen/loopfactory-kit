@@ -6,8 +6,8 @@
  *
  * It lives above the page, so that leaving the page or a session that
  * expires during a send does not take the outcome away. In memory only,
- * for one person in one organisation (`ownerOf`): it is dropped at the
- * sign-out, in every tab, and as soon as a session names somebody else. A
+ * for one person in one organisation (`ownerOf`): it is dropped once
+ * the sign-out went through, in every tab, and as soon as a session names somebody else. A
  * send that was on its way then no longer writes here.
  *
  * It is part of the first page, which shows it beside the expired session;

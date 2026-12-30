@@ -88,11 +88,11 @@ export function useSignOut(): () => Promise<void> {
   const { client, cache, signingOut } = useRuntime();
   return useCallback(async () => {
     const { set } = storeOf(cache);
-    signingOut();
     set({ running: true });
     const result = await logout(client, cache);
     // A 401: the session had ended already, so there is nothing left to end here.
     if (result.ok || result.status === 401) {
+      signingOut();
       // Still running: the page is about to go.
       window.location.assign(afterSignOut(result.ok ? result.value : {}, window.location.origin));
       return;

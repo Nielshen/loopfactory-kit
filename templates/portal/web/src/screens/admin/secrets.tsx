@@ -116,7 +116,7 @@ function Choice({ id, label, hint, problem, options, value, onChange }: { id: st
 const nameOf = (place: SecretPlace): string => t('secrets.place', place.name, place.env, place.project);
 
 /** The sentence for an answer: what it says about the value, first. */
-function sentence({ place, named, typed, unclear, answer }: SecretOutcome): string {
+function sentence({ place, named, typed, answer }: SecretOutcome): string {
   const where = nameOf(place);
   switch (answer.kind) {
     case 'set':
@@ -126,7 +126,8 @@ function sentence({ place, named, typed, unclear, answer }: SecretOutcome): stri
       return typed ? t('secrets.taken.other', where, named) : t('secrets.taken.since', where);
     case 'absent':
     case 'refused':
-      return unclear ? t('secrets.refusedNow', where) : t('secrets.refused', where);
+      // Of this attempt only: an earlier one may have set a value.
+      return t('secrets.refused', where);
     case 'unknown':
       return t('secrets.unknown', where);
   }
@@ -183,9 +184,9 @@ const GROUND: Record<SecretAnswer['kind'], string> = {
   unknown: 'bg-warn-soft',
 };
 
-/** The other places this tab set or tried: their versions, and what is still open. */
+/** The places this tab set or tried, but for the one whose version or open outcome is said above. */
 function Ledger({ record: { sending, outcome, versions, unclear } }: { record: SecretRecord }) {
-  const shown = sending ?? outcome;
+  const shown = sending ?? (outcome?.answer.kind === 'set' || outcome?.answer.kind === 'unknown' ? outcome : null);
   const others = [
     ...[...unclear].map(([key, { place }]) => ({ key, text: t('secrets.ledger.open', nameOf(place)) })),
     ...[...versions].filter(([key]) => !unclear.has(key)).map(([key, { place, version }]) => ({ key, text: t('secrets.ledger.version', nameOf(place), version) })),
@@ -284,10 +285,10 @@ function SecretForm({ apps, session }: { apps: readonly Project[]; session: Sess
   }, [taken]);
 
   const solved = (which: FieldName) => setProblems(({ [which]: _solved, ...rest }) => rest);
-  /** Another place: what was said of the last one no longer belongs to the form. */
+  /** Another place: what was said of the last one no longer belongs to the form. What came for an earlier place stays until the next send. */
   const moved = (which: FieldName) => {
     solved(which);
-    if (outcome !== null) secretLog.writer(owner)((all) => ({ ...all, outcome: null }));
+    if (outcome !== null && placeKey(outcome.place) === key) secretLog.writer(owner)((all) => ({ ...all, outcome: null }));
     setTyped('');
   };
 

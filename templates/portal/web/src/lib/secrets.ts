@@ -47,6 +47,17 @@ export function versionOf(typed: string): number | null {
   return version <= MAX_VERSION ? version : null;
 }
 
+/** What is kept of an error: not its message, nor its fields, which are texts of the server. */
+export type SecretError = Pick<ApiError, 'code' | 'requestId' | 'retryAfterMs'>;
+
+/**
+ * Why a value was not set, where the error's code would mislead:
+ * - `unchecked`: the session could not be checked, so the value never left
+ *   the portal's server.
+ * - `closed`: no secrets are taken for this environment.
+ */
+export type SecretRefusal = 'unchecked' | 'closed';
+
 /**
  * What an answer says about the value:
  * - `set`: it is set, as this version.
@@ -55,17 +66,6 @@ export function versionOf(typed: string): number | null {
  * - `refused`: not set, for the reason in `why`, else the one in `error`.
  * - `unknown`: it may be set or not.
  */
-/** What is kept of an error: not its message, nor its fields, which are texts of the server. */
-export type SecretError = Pick<ApiError, 'code' | 'requestId' | 'retryAfterMs'>;
-
-/**
- * Why a value was not set, where the error's code would mislead:
- * - `unchecked`: the session could not be checked, so the value never left
- *   the portal's server.
- * - `closed`: the platform takes no secrets for this environment.
- */
-export type SecretRefusal = 'unchecked' | 'closed';
-
 export type SecretAnswer =
   | { readonly kind: 'set'; readonly version: number }
   | { readonly kind: 'taken' }

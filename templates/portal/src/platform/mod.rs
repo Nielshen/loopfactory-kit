@@ -22,7 +22,8 @@
 //! | From the bus | Status, code |
 //! |---|---|
 //! | timeout, or the budget spent | `504`, `timeout` |
-//! | no responders, disconnected, connection error | `503`, `unavailable` |
+//! | no responders | `503`, `unavailable`: [`PlatformError::Absent`], nobody got the call |
+//! | disconnected, connection error | `503`, `unavailable` |
 //! | denied by the grant, or a header the host refuses | `500`, `internal`: `app.toml` or the grant is wrong |
 //! | a reply that breaks the protocol | `502`, `unavailable` |
 //! | the capability's error envelope | its code's status of `ops.v1.json`; the message stays in the log |
@@ -65,8 +66,8 @@ use crate::kit::{Bus, Host, KitError};
 
 /// The capabilities this server calls, in the order `app.toml` names
 /// them under `[capabilities] platform`; a test holds the two equal.
-/// `secrets` joins with the first route that calls it: until then the
-/// portal does not ask for it.
+/// `secrets` is not among them: a portal asks for it only when `app.toml`
+/// adds the word (`crate::settings::asks_for`).
 pub const CAPABILITIES: [Capability; 3] = [
     Capability::Identity,
     Capability::Delivery,
@@ -154,7 +155,9 @@ pub enum PlatformError {
     /// No reply within the call's timeout, or the handler's budget is
     /// spent.
     Timeout,
-    /// Nobody serves the subject, or the connection is down.
+    /// Nobody serves the subject: no capability got the call.
+    Absent,
+    /// The connection is down, or no clear answer came.
     Unavailable(String),
     /// The host refused the subject or a header: `app.toml`, the grant
     /// or the server is wrong.
@@ -177,7 +180,7 @@ impl PlatformError {
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Timeout => ErrorCode::Timeout,
-            Self::Unavailable(_) | Self::Malformed(_) => ErrorCode::Unavailable,
+            Self::Absent | Self::Unavailable(_) | Self::Malformed(_) => ErrorCode::Unavailable,
             Self::Denied(_) => ErrorCode::Internal,
             Self::Refused { code, .. } => *code,
         }
@@ -187,9 +190,11 @@ impl PlatformError {
     pub fn status(&self) -> u16 {
         match self {
             Self::Malformed(_) => 502,
-            Self::Timeout | Self::Unavailable(_) | Self::Denied(_) | Self::Refused { .. } => {
-                self.code().status()
-            }
+            Self::Timeout
+            | Self::Absent
+            | Self::Unavailable(_)
+            | Self::Denied(_)
+            | Self::Refused { .. } => self.code().status(),
         }
     }
 
@@ -206,6 +211,7 @@ impl fmt::Display for PlatformError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Timeout => f.write_str("timeout"),
+            Self::Absent => f.write_str("unavailable: no responders"),
             Self::Unavailable(why) => write!(f, "unavailable: {why}"),
             Self::Denied(why) => write!(f, "denied: {why}"),
             Self::Malformed(why) => write!(f, "malformed reply: {why}"),
@@ -222,7 +228,7 @@ impl From<KitError> for PlatformError {
     fn from(error: KitError) -> Self {
         match error {
             KitError::Timeout => Self::Timeout,
-            KitError::NoResponders => Self::Unavailable("no responders".into()),
+            KitError::NoResponders => Self::Absent,
             KitError::Unavailable(why) => Self::Unavailable(why),
             KitError::Denied(why) => Self::Denied(why),
             KitError::RevisionMismatch(_) => {

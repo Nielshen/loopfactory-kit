@@ -12,6 +12,8 @@
 
 use std::future::Future;
 
+use crate::platform::wire::Capability;
+
 /// The host's ambient services, in the kit's `Send` shape.
 pub trait Ambient: Send + Sync + 'static {
     /// Milliseconds since the Unix epoch, from the wall clock. For ids and
@@ -33,6 +35,12 @@ pub trait Ambient: Send + Sync + 'static {
     /// Waits `ns` nanoseconds on the monotonic clock: a short pause between
     /// two attempts, never a timeout.
     fn pause(&self, ns: u64) -> impl Future<Output = ()> + Send;
+
+    /// Whether this portal asks the platform for `capability`: what
+    /// `app.toml` says, on every host but a test's.
+    fn asks_for(&self, capability: Capability) -> bool {
+        crate::settings::asks_for(capability)
+    }
 }
 
 /// Every host's monotonic clock is the platform clients' clock.

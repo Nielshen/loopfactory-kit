@@ -101,6 +101,15 @@ export function useOffenAction(): (item: A.BallItem, action: A.OffenAction, choi
   );
 }
 
+/**
+ * Sets a value of an app's own secret. The client sends it once and never
+ * again by itself, and no cache holds it: the caller drops the value.
+ */
+export function useSetSecret(): (body: A.SecretSetRequest) => Promise<Result<A.SecretSet>> {
+  const { client } = useRuntime();
+  return useCallback((body) => client.request('secrets.set', { body }), [client]);
+}
+
 /** Mine first, then others', each oldest first, then by id: the server's order. */
 function offenOrder(a: A.BallItem, b: A.BallItem): number {
   if (a.mine !== b.mine) return a.mine ? -1 : 1;

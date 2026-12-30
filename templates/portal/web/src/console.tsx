@@ -28,6 +28,8 @@ import { t } from '@/text';
 const Palette = lazy(() => import('@/components/palette'));
 // Dateien is a module most sessions do not have: its screen loads when it is opened.
 const Files = lazy(() => import('@/screens/files/files').then((m) => ({ default: m.Files })));
+// So few sessions may set a secret that its page loads when it is opened.
+const Secrets = lazy(() => import('@/screens/admin/secrets').then((m) => ({ default: m.Secrets })));
 
 /** The element the skip link, the palette and the shortcuts move focus to. */
 export const CONTENT_ID = 'inhalt';
@@ -42,12 +44,19 @@ function NotFound() {
 }
 
 /** A switched-on entry: its screen where it has one, else its empty state. */
-function EntryScreen({ entry }: { entry: NavEntry }) {
+function EntryScreen({ entry, session }: { entry: NavEntry; session: Session }) {
   const files = useFilesSource();
   if (entry.id === 'dateien' && files !== null) {
     return (
       <Suspense fallback={<main className="p-8 text-muted-foreground">{t('shell.loading')}</main>}>
         <Files entry={entry} />
+      </Suspense>
+    );
+  }
+  if (entry.id === 'secrets') {
+    return (
+      <Suspense fallback={<main className="p-8 text-muted-foreground">{t('shell.loading')}</main>}>
+        <Secrets entry={entry} session={session} />
       </Suspense>
     );
   }
@@ -82,12 +91,12 @@ function screen(place: Place, session: Session): ReactNode {
       break;
     case 'admin': {
       const admin = findEntry('verwaltung', route.page, features);
-      if (admin) return <EntryScreen entry={admin} />;
+      if (admin) return <EntryScreen entry={admin} session={session} />;
       break;
     }
     case 'entry': {
       const top = findEntry('top', route.entry, features);
-      if (top) return <EntryScreen entry={top} />;
+      if (top) return <EntryScreen entry={top} session={session} />;
       break;
     }
     case 'not-found':

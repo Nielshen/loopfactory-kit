@@ -47,7 +47,10 @@ fn without_text(error: PlatformError) -> PlatformError {
             message: "secrets.set".to_owned(),
             retry_after_ms,
         },
-        PlatformError::Timeout | PlatformError::Unavailable(_) | PlatformError::Denied(_) => error,
+        PlatformError::Timeout
+        | PlatformError::Absent
+        | PlatformError::Unavailable(_)
+        | PlatformError::Denied(_) => error,
     }
 }
 

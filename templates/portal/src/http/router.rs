@@ -30,6 +30,7 @@ pub fn router<H: Host + Ambient>(host: Arc<H>, assets: &'static [Asset]) -> Rout
         .merge(routes::offen::routes::<H>())
         .merge(routes::chat::routes::<H>())
         .merge(routes::pulse::routes::<H>())
+        .merge(routes::secrets::routes::<H>())
         .fallback(
             move |request: Request<Body>| async move { static_files::serve(assets, &request) },
         )

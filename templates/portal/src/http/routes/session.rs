@@ -1,6 +1,10 @@
 //! `GET /api/v1/session`: the one call the shell waits for. One bus call,
 //! `identity.session.get`; no `ETag`, since the session has no revision
 //! and its lifetimes move.
+//!
+//! `features` are `identity`'s, but for `secrets`: the portal lists it
+//! itself, when its `app.toml` asks for the capability and the session may
+//! call `secrets.set`.
 
 use std::sync::Arc;
 
@@ -10,11 +14,12 @@ use axum::http::Request;
 use axum::response::Response;
 use portal_api as api;
 
-use super::{SESSION, answer, checked, platform, respond};
+use super::{SESSION, allows, answer, checked, platform, respond};
 use crate::Ambient;
 use crate::kit::Host;
 use crate::platform::Identity;
 use crate::platform::identity::{self, Role};
+use crate::platform::wire::{Capability, SECRETS_SET};
 use crate::settings::BUILD;
 
 /// The pulse's slowest cadence while the tab is visible, not focused.
@@ -30,9 +35,25 @@ pub async fn get<H: Host + Ambient>(
     let (parts, _) = request.into_parts();
     let platform = platform(&host, &parts);
     respond(
-        checked(platform.session_get().await, SESSION.needs)
-            .map(|session| answer(&session_of(session), None)),
+        checked(platform.session_get().await, SESSION.needs).map(|session| {
+            let secrets = host.asks_for(Capability::Secrets) && allows(&session, &SECRETS_SET);
+            answer(&session_of(with_secrets(session, secrets)), None)
+        }),
     )
+}
+
+/// The feature whose page sets an app's own secret.
+const SECRETS: &str = "secrets";
+
+/// The session with the feature [`SECRETS`] exactly when `listed`: this
+/// server alone knows whether its route is there, so what `identity` says
+/// of it does not count.
+fn with_secrets(mut session: identity::Session, listed: bool) -> identity::Session {
+    session.features.retain(|feature| feature != SECRETS);
+    if listed {
+        session.features.push(SECRETS.to_owned());
+    }
+    session
 }
 
 /// The browser's session from `identity`'s.

@@ -33,7 +33,9 @@ const LETTER = /\p{L}/u;
  */
 const TECHNICAL = new Set([
   'align',
+  'autoCapitalize',
   'autoComplete',
+  'autoCorrect',
   'className',
   'code',
   'dateTime',
@@ -172,6 +174,7 @@ const LAZY = [
   'src/components/palette.tsx',
   'src/components/panel.tsx',
   'src/components/shortcut-help.tsx',
+  'src/screens/admin/secrets.tsx',
   'src/screens/files/files.tsx',
   'src/screens/projects/monitoring.tsx',
 ];

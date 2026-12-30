@@ -6,12 +6,15 @@
  * place the user is at now. It cannot be dismissed: without a session
  * nothing loads. A sign-in in another tab ends it, since the next pulse
  * that succeeds reloads the session.
+ *
+ * `children` say what the drafts' sentence does not cover: what is only in
+ * this page's memory, which the sign-in ends.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { loginHref } from '@/router';
 import { t } from '@/text';
 
-export function ExpiredDialog() {
+export function ExpiredDialog({ children }: { children?: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -33,9 +36,10 @@ export function ExpiredDialog() {
         <h2 id="lf-expired-title" className="m-0 text-[17px] font-[650]">
           {t('session.expiredTitle')}
         </h2>
-        <p id="lf-expired-text" className="m-0 text-sm text-muted-foreground">
-          {t('session.expiredText')}
-        </p>
+        <div id="lf-expired-text" className="flex min-w-0 max-w-full flex-col gap-3">
+          <p className="m-0 text-sm text-muted-foreground">{t('session.expiredText')}</p>
+          {children}
+        </div>
         {/* The modal keeps the user where they are: the place now is the one to return to. */}
         <a
           href={loginHref()}

@@ -627,15 +627,21 @@ the server adds the feature for a session that may call `secrets.set` (the roles
   in its field only, hides it, and empties the field before the request leaves.
 - **What it replaces:** a request names the version it replaces, 0 for a value
   never set; another version set is `409`. No op tells which secrets there are
-  or their versions, so the page lists none. It knows a version only from its
-  own last answer, while it is open. For any other value that is set already,
-  it offers a second button, and the person names the version.
+  or their versions, so the page lists none. It knows a version only from an
+  answer this tab got. For any other value that is set already, it offers a
+  second button, and the person names the version.
+- **What the tab keeps** (`web/src/lib/secret-log.ts`): the place, the version
+  and the outcome of what was sent, never the value. It is in memory only, for
+  one person in one organisation. So an outcome that comes after somebody left
+  the page, or beside a session that expired, is still shown. A sign-out, in
+  any tab, and a session of somebody else drop it.
 - **It is sent once.** The answer says what happened to the value:
 
 | Answer | The value |
 |---|---|
 | `200` | set, as the `version` in the answer |
 | `400`, `401`, `403`, `404`, `409`, `413`, `429` | not set |
+| `424` | not set: the session could not be checked, so the value never left the server |
 | `501` | not set: nobody serves the capability, or it is not granted |
 | no answer, `500`, `502`, `503`, `504` | not known: the page says so and does not send it again by itself |
 

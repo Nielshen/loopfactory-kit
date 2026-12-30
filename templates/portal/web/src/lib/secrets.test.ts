@@ -48,7 +48,7 @@ test('a place has one key', () => {
 
 test('only an answer that says so is "not set"', () => {
   const kind = (status: number) => readAnswer({ ok: false, status, error: clientError('unavailable', '') }).kind;
-  expect([400, 401, 403, 404, 413, 429].map(kind)).toEqual(Array(6).fill('refused'));
+  expect([400, 401, 403, 404, 413, 424, 429].map(kind)).toEqual(Array(7).fill('refused'));
   expect(kind(409)).toBe('taken');
   expect(kind(501)).toBe('absent');
   // No answer, an unreadable 200, a proxy's time-out, the server's own failures.

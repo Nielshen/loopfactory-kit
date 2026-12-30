@@ -198,11 +198,15 @@ fn without_a_session_that_holds_the_value_does_not_leave() {
         assert_error(&answer, 401, "unauthenticated");
         assert!(host.calls().is_empty(), "{:?}", host.calls());
     }
-    for (error, status) in [(KitError::NoResponders, 503), (KitError::Timeout, 504)] {
+    // Not 503 or 504, which leave open whether the value is set.
+    for (error, code) in [
+        (KitError::NoResponders, "unavailable"),
+        (KitError::Timeout, "timeout"),
+    ] {
         host.forget();
         host.fail(&IDENTITY_SESSION_GET, error);
         let answer = post(&host, Some(OWNER), &body("prod", "mail-key", 3));
-        assert_eq!(answer.status, status);
+        assert_error(&answer, 424, code);
         assert_eq!(host.ops(), ["identity.session.get"]);
         assert_kept_nowhere(&host, &answer);
     }

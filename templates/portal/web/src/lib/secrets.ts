@@ -7,6 +7,7 @@
 import type { Result } from '@/api/client';
 import type { ApiError } from '@/api/errors';
 import type { SecretSet } from '@/api/gen';
+import type { SecretRecord } from './secret-log';
 
 /** The place of one value: an app, one of its environments, a secret's name. */
 export interface SecretPlace {
@@ -51,24 +52,72 @@ export function versionOf(typed: string): number | null {
  * - `set`: it is set, as this version.
  * - `taken`: not set, another version than the named one is there.
  * - `absent`: not set, the platform takes no secrets from this portal.
- * - `refused`: not set, for the reason in `error`.
+ * - `refused`: not set, for the reason in `why`, else the one in `error`.
  * - `unknown`: it may be set or not.
  */
+/** What is kept of an error: not its message, nor its fields, which are texts of the server. */
+export type SecretError = Pick<ApiError, 'code' | 'requestId' | 'retryAfterMs'>;
+
+/**
+ * Why a value was not set, where the error's code would mislead:
+ * - `unchecked`: the session could not be checked, so the value never left
+ *   the portal's server.
+ * - `closed`: the platform takes no secrets for this environment.
+ */
+export type SecretRefusal = 'unchecked' | 'closed';
+
 export type SecretAnswer =
   | { readonly kind: 'set'; readonly version: number }
   | { readonly kind: 'taken' }
   | { readonly kind: 'absent' }
-  | { readonly kind: 'refused'; readonly error: ApiError }
-  | { readonly kind: 'unknown'; readonly error: ApiError };
+  | { readonly kind: 'refused'; readonly error: SecretError; readonly why: SecretRefusal | null }
+  | { readonly kind: 'unknown'; readonly error: SecretError };
 
 /** The statuses that say the value was not set. */
-const REFUSED = new Set([400, 401, 403, 404, 413, 429]);
+const REFUSED = new Set([400, 401, 403, 404, 413, 424, 429]);
+const WHY = new Map<number, SecretRefusal>([
+  [404, 'closed'],
+  [424, 'unchecked'],
+]);
 
 /** Reads an answer; everything that does not say "not set" is `unknown`: no answer, a time-out, a 5xx, an unreadable 200. */
 export function readAnswer(result: Result<SecretSet>): SecretAnswer {
   if (result.ok) return { kind: 'set', version: result.value.version };
-  const { status, error } = result;
+  const { status } = result;
   if (status === 409) return { kind: 'taken' };
   if (status === 501) return { kind: 'absent' };
-  return { kind: REFUSED.has(status) ? 'refused' : 'unknown', error };
+  const { code, requestId, retryAfterMs } = result.error;
+  const error: SecretError = { code, requestId, retryAfterMs };
+  return REFUSED.has(status) ? { kind: 'refused', error, why: WHY.get(status) ?? null } : { kind: 'unknown', error };
+}
+
+/**
+ * The version a request for the place `key` names: the one an attempt with
+ * an open outcome named, so that at most one of the two sets the value;
+ * else the one this tab was told; else 0.
+ */
+export function nextVersion(record: SecretRecord, key: string): number {
+  return (record.unclear.get(key) ?? record.versions.get(key))?.version ?? 0;
+}
+
+/** The record once a value for `place` is on its way, in place of version `named`. */
+export function started(record: SecretRecord, place: SecretPlace, named: number): SecretRecord {
+  const key = placeKey(place);
+  const typed = named !== 0 && record.versions.get(key)?.version !== named;
+  return { ...record, outcome: null, sending: { place, named, typed, unclear: record.unclear.has(key) } };
+}
+
+/** The record once the send on its way has its answer. */
+export function answered(record: SecretRecord, answer: SecretAnswer): SecretRecord {
+  const { sending } = record;
+  if (sending === null) return record;
+  const { place, named } = sending;
+  const key = placeKey(place);
+  const versions = new Map(record.versions);
+  const unclear = new Map(record.unclear);
+  if (answer.kind === 'set') versions.set(key, { place, version: answer.version });
+  if (answer.kind === 'taken') versions.delete(key);
+  if (answer.kind === 'set' || answer.kind === 'taken') unclear.delete(key);
+  if (answer.kind === 'unknown') unclear.set(key, { place, version: named });
+  return { sending: null, outcome: { ...sending, answer }, versions, unclear };
 }

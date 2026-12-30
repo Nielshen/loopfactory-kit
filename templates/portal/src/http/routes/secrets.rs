@@ -12,12 +12,14 @@
 //!
 //! The session is checked first and alone, unlike on the read routes: only
 //! when it holds and names `secrets.set` does the value leave this server.
-//! The call is sent once, never again by itself.
+//! A check that fails is therefore not an unknown outcome, and has a
+//! status of its own. The call is sent once, never again by itself.
 //!
 //! | Answer | What happened to the value |
 //! |---|---|
 //! | `200` with the version | set |
 //! | `400`, `401`, `403`, `404`, `409`, `413`, `429` | not set; `409`: the version the request names is not the one set now |
+//! | `424`, with the code of the failure | not set: the session could not be checked, and the value never left this server |
 //! | `501`, `unavailable` | not set: nobody serves the capability, or the platform has not granted it |
 //! | anything else | not known; a second request with the same version is safe, since a value that was set makes it a `409` |
 //!
@@ -85,7 +87,7 @@ async fn take<H: Host + Ambient>(
     let (parts, body) = request.into_parts();
     let request = parse(body).await?;
     let platform = platform(host, &parts);
-    checked(platform.session_get().await, SECRETS_SET_ROUTE.needs)?;
+    checked(platform.session_get().await, SECRETS_SET_ROUTE.needs).map_err(unchecked)?;
     let set = platform
         .set_secret(&request)
         .await
@@ -127,6 +129,15 @@ async fn parse(body: Body) -> Result<SetSecretRequest, ApiError> {
         version: request.version,
         value: request.value,
     })
+}
+
+/// A failed check of the session, before the value went anywhere. What says
+/// so by itself keeps its status; a `5xx` would read as an unknown outcome.
+fn unchecked(error: ApiError) -> ApiError {
+    match error.status() {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => error,
+        _ => error.with_status(StatusCode::FAILED_DEPENDENCY),
+    }
 }
 
 /// A failed `secrets.set`. `501` when nobody got the value because the

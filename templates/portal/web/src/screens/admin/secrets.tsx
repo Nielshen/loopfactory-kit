@@ -10,16 +10,22 @@
  *   leaves, whatever the answer will be.
  * - There is no `<form>` and the field has no `name`: Enter sends nothing,
  *   and nothing can put the value into an address.
+ * - What became of it is kept above the page, without the value
+ *   (`lib/secret-log.ts`): it is still there when somebody comes back, and
+ *   beside the dialog of a session that expired, which ends the form.
+ * - The field of one line is a password field although a browser may offer
+ *   to save what is in it: only for that type does it leave the text out of
+ *   what it keeps itself (a restored tab, the clipboard, suggestions).
  *
  * What it replaces: a request names the version it replaces. That is 0,
- * or the version this page was told when it set the value itself, for as
- * long as it is open. Where another one is set, nothing is overwritten:
- * the page says so and offers a second button, for which somebody names
- * the version.
+ * or the version this tab was told when it set the value itself, or the one
+ * an attempt with an open outcome named. Where another one is set, nothing
+ * is overwritten: the page says so and offers a second button, for which
+ * somebody names the version.
  *
  * An unknown outcome is said as one, and nothing is sent again by itself.
  */
-import { useId, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
 import type { Project, Session } from '@/api/gen';
 import { Icon } from '@/components/icons';
 import { Segmented } from '@/components/segmented';
@@ -30,11 +36,13 @@ import { Forbidden } from '@/components/state/forbidden';
 import { useOffline } from '@/components/state/offline';
 import { Bone, Loading } from '@/components/state/skeleton';
 import { Button } from '@/components/ui/button';
-import { nameProblem, placeKey, readAnswer, valueProblem, versionOf, type SecretAnswer, type SecretPlace } from '@/lib/secrets';
+import { holds, ownerOf, type SecretOutcome, type SecretRecord } from '@/lib/secret-log';
+import { answered, nameProblem, nextVersion, placeKey, readAnswer, started, valueProblem, versionOf, type SecretAnswer, type SecretPlace } from '@/lib/secrets';
 import { byStage } from '@/lib/stages';
 import { cn } from '@/lib/utils';
 import type { NavEntry } from '@/navigation';
-import { allows, useProjects, useRetry, useSetSecret } from '@/resources';
+import { allows, useProjects, useRetry, useSecretRecord, useSetSecret } from '@/resources';
+import { useRuntime } from '@/runtime';
 import { t } from '@/text/lazy';
 import { Page } from './page';
 
@@ -57,25 +65,14 @@ type FieldName = 'project' | 'env' | 'name' | 'value' | 'version';
 type Problems = Partial<Record<FieldName, string>>;
 type Lines = 'one' | 'many';
 
-/** What became of the last value sent from here. */
-interface Outcome {
-  readonly place: SecretPlace;
-  /** The version the request named. */
-  readonly named: number;
-  /** Whether the page itself was told that version, or 0. */
-  readonly typed: boolean;
-  /** Whether a request before it, for the same place, ended unknown. */
-  readonly unclear: boolean;
-  readonly answer: SecretAnswer;
-}
-
 /** The attributes that tie a control to its problem and its hint. */
 function described(id: string, problem: string | undefined, hint?: string) {
   const by = [...(problem === undefined ? [] : [`${id}-problem`]), ...(hint === undefined ? [] : [`${id}-hint`])].join(' ');
   return { id, 'aria-invalid': problem === undefined ? undefined : true, 'aria-describedby': by === '' ? undefined : by } as const;
 }
 
-function Field({ id, label, hint, problem, aside, children }: { id: string; label: string; hint?: string; problem: string | undefined; aside?: ReactNode; children: ReactNode }) {
+/** `alert`: the problem comes up while somebody is in the field, so it is read out at once. */
+function Field({ id, label, hint, problem, alert = false, aside, children }: { id: string; label: string; hint?: string; problem: string | undefined; alert?: boolean; aside?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-2">
@@ -86,7 +83,7 @@ function Field({ id, label, hint, problem, aside, children }: { id: string; labe
       </div>
       {children}
       {problem !== undefined && (
-        <p id={`${id}-problem`} className="m-0 text-[13px] text-bad">
+        <p id={`${id}-problem`} role={alert ? 'alert' : undefined} className="m-0 text-[13px] text-bad">
           {problem}
         </p>
       )}
@@ -116,9 +113,11 @@ function Choice({ id, label, hint, problem, options, value, onChange }: { id: st
   );
 }
 
+const nameOf = (place: SecretPlace): string => t('secrets.place', place.name, place.env, place.project);
+
 /** The sentence for an answer: what it says about the value, first. */
-function sentence({ place, named, typed, answer }: Outcome): string {
-  const where = t('secrets.place', place.name, place.env, place.project);
+function sentence({ place, named, typed, unclear, answer }: SecretOutcome): string {
+  const where = nameOf(place);
   switch (answer.kind) {
     case 'set':
       return t('secrets.done', where, answer.version);
@@ -126,16 +125,16 @@ function sentence({ place, named, typed, answer }: Outcome): string {
       if (named === 0) return t('secrets.taken.exists', where);
       return typed ? t('secrets.taken.other', where, named) : t('secrets.taken.since', where);
     case 'absent':
-      return t('secrets.absent');
     case 'refused':
-      return t('secrets.refused', where);
+      return unclear ? t('secrets.refusedNow', where) : t('secrets.refused', where);
     case 'unknown':
       return t('secrets.unknown', where);
   }
 }
 
 /** What to do now, below the sentence. */
-function Next({ outcome: { answer, unclear } }: { outcome: Outcome }) {
+function Next({ outcome: { answer, named, unclear } }: { outcome: SecretOutcome }) {
+  const open = unclear && <p className="m-0">{t('secrets.stillOpen')}</p>;
   switch (answer.kind) {
     case 'set':
       return (
@@ -149,16 +148,27 @@ function Next({ outcome: { answer, unclear } }: { outcome: Outcome }) {
     case 'taken':
       return (
         <>
-          {unclear && <p className="m-0">{t('secrets.taken.own')}</p>}
+          {unclear && <p className="m-0">{t('secrets.taken.own', named + 1)}</p>}
           <p className="m-0">{t('secrets.taken.how')}</p>
         </>
       );
     case 'absent':
-      return null;
+      return (
+        <>
+          <p className="m-0">{t('secrets.absent')}</p>
+          {open}
+        </>
+      );
     case 'refused': {
       const { code, retryAfterMs } = answer.error;
       const wait = code === 'rate-limited' && retryAfterMs !== null;
-      return <p className="m-0">{wait ? t('secrets.limited', Math.max(1, Math.ceil(retryAfterMs / 60_000))) : t(`errors.${code}`)}</p>;
+      const why = answer.why === null ? t(`errors.${code}`) : t(`secrets.why.${answer.why}`);
+      return (
+        <>
+          <p className="m-0">{wait ? t('secrets.limited', Math.max(1, Math.ceil(retryAfterMs / 60_000))) : why}</p>
+          {open}
+        </>
+      );
     }
     case 'unknown':
       return <p className="m-0">{t('secrets.unknownNext')}</p>;
@@ -173,12 +183,35 @@ const GROUND: Record<SecretAnswer['kind'], string> = {
   unknown: 'bg-warn-soft',
 };
 
-function Outcomes({ outcome }: { outcome: Outcome | null }) {
+/** The other places this tab set or tried: their versions, and what is still open. */
+function Ledger({ record: { sending, outcome, versions, unclear } }: { record: SecretRecord }) {
+  const shown = sending ?? outcome;
+  const others = [
+    ...[...unclear].map(([key, { place }]) => ({ key, text: t('secrets.ledger.open', nameOf(place)) })),
+    ...[...versions].filter(([key]) => !unclear.has(key)).map(([key, { place, version }]) => ({ key, text: t('secrets.ledger.version', nameOf(place), version) })),
+  ].filter(({ key }) => shown === null || key !== placeKey(shown.place));
+  if (others.length === 0) return null;
+  return (
+    <div data-ledger="" className="text-[13px] text-muted-foreground">
+      <p className="m-0">{t('secrets.ledger.title')}</p>
+      <ul className="m-0 list-disc break-words pl-5">
+        {others.map(({ key, text }) => (
+          <li key={key}>{text}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** What this tab knows of the values sent from it; never a value. */
+function Outcomes({ record }: { record: SecretRecord }) {
+  const { sending, outcome } = record;
   const error = outcome !== null && 'error' in outcome.answer ? outcome.answer.error : null;
   return (
     <>
       {/* Always there, so that the outcome is announced when it comes. */}
       <div role="status">
+        {sending !== null && <p className="m-0 break-words text-sm">{t('secrets.underway', nameOf(sending.place))}</p>}
         {outcome !== null && (
           <div data-outcome={outcome.answer.kind} className={cn('flex flex-col gap-1.5 rounded-[10px] px-4 py-3 text-sm', GROUND[outcome.answer.kind])}>
             <p className="m-0 flex items-start gap-2 font-[650]">
@@ -190,30 +223,48 @@ function Outcomes({ outcome }: { outcome: Outcome | null }) {
         )}
       </div>
       {error !== null && error.requestId !== null && <RequestId id={error.requestId} />}
+      <Ledger record={record} />
     </>
   );
 }
 
-function SecretForm({ apps }: { apps: readonly Project[] }) {
+/**
+ * Beside the dialog of an expired session: that a typed value is gone, and
+ * what is known of the ones sent, which the sign-in takes from this page.
+ */
+export function SecretsExpired({ record }: { record: SecretRecord }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3 text-sm">
+      <p className="m-0 text-muted-foreground">{t('secrets.expired.value')}</p>
+      {holds(record) && <p className="m-0 text-muted-foreground">{t('secrets.expired.note')}</p>}
+      <Outcomes record={record} />
+    </div>
+  );
+}
+
+function SecretForm({ apps, session }: { apps: readonly Project[]; session: Session }) {
   const base = useId();
   const ids: Record<FieldName, string> = { project: `${base}-project`, env: `${base}-env`, name: `${base}-name`, value: `${base}-value`, version: `${base}-version` };
   const offline = useOffline();
   const setSecret = useSetSecret();
-  const [picked, setPicked] = useState({ project: '', env: '' });
-  const [name, setName] = useState('');
+  const { secretLog } = useRuntime();
+  const owner = ownerOf(session);
+  const record = useSecretRecord(session);
+  const { outcome } = record;
+  const sending = record.sending !== null;
+  // Back on the page: the form is where the last value went.
+  const [back] = useState(() => {
+    const last = (record.sending ?? record.outcome)?.place;
+    return last !== undefined && apps.some((p) => p.id === last.project) ? last : { project: '', env: '', name: '' };
+  });
+  const [picked, setPicked] = useState({ project: back.project, env: back.env });
+  const [name, setName] = useState(back.name);
   const [lines, setLines] = useState<Lines>('one');
   const [typed, setTyped] = useState('');
   const [problems, setProblems] = useState<Problems>({});
-  const [sending, setSending] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
-  /** What the platform told this page: the versions it set itself. */
-  const [versions, setVersions] = useState<ReadonlyMap<string, number>>(new Map());
-  /** The places whose last request ended unknown. */
-  const [unclear, setUnclear] = useState<ReadonlySet<string>>(new Set());
   /** One more after each value sent: the field is a new one, without the old one's undo. */
   const [round, setRound] = useState(0);
   const field = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
-  const busy = useRef(false);
 
   const only = <T,>(list: readonly T[]): T | undefined => (list.length === 1 ? list[0] : undefined);
   const app = apps.find((p) => p.id === picked.project) ?? only(apps);
@@ -221,15 +272,22 @@ function SecretForm({ apps }: { apps: readonly Project[] }) {
   const env = environments.find((e) => e.name === picked.env) ?? only(environments);
   const place: SecretPlace = { project: app?.id ?? '', env: env?.name ?? '', name };
   const key = placeKey(place);
-  const known = versions.get(key) ?? 0;
+  const next = nextVersion(record, key);
   /** Another version is set at this very place: only the second button sends. */
   const taken = outcome?.answer.kind === 'taken' && placeKey(outcome.place) === key;
+  // One button takes the other's place, and the focus is gone with it: on to the value, which is typed next.
+  const wasTaken = useRef(taken);
+  useEffect(() => {
+    if (wasTaken.current === taken) return;
+    wasTaken.current = taken;
+    if (document.activeElement === null || document.activeElement === document.body) field.current?.focus();
+  }, [taken]);
 
   const solved = (which: FieldName) => setProblems(({ [which]: _solved, ...rest }) => rest);
   /** Another place: what was said of the last one no longer belongs to the form. */
   const moved = (which: FieldName) => {
     solved(which);
-    setOutcome(null);
+    if (outcome !== null) secretLog.writer(owner)((all) => ({ ...all, outcome: null }));
     setTyped('');
   };
 
@@ -245,8 +303,8 @@ function SecretForm({ apps }: { apps: readonly Project[] }) {
     };
   };
 
-  const send = async (version: number | null, byHand: boolean) => {
-    if (busy.current || offline) return;
+  const send = async (version: number | null) => {
+    if (secretLog.read(owner).sending !== null) return;
     const value = field.current?.value ?? '';
     const found = problemsOf(value, version);
     setProblems(found);
@@ -255,25 +313,19 @@ function SecretForm({ apps }: { apps: readonly Project[] }) {
       if (first !== undefined) document.getElementById(ids[first])?.focus();
       return;
     }
-    busy.current = true;
+    const write = secretLog.writer(owner);
     if (field.current !== null) field.current.value = '';
     setRound((n) => n + 1);
-    setSending(true);
-    setOutcome(null);
     setTyped('');
+    write((all) => started(all, place, version));
     const answer = readAnswer(await setSecret({ ...place, version, value }));
-    busy.current = false;
-    setSending(false);
-    setOutcome({ place, named: version, typed: byHand, unclear: unclear.has(key), answer });
-    if (answer.kind === 'set') setVersions((all) => new Map(all).set(key, answer.version));
-    if (answer.kind === 'taken') setVersions((all) => new Map([...all].filter(([other]) => other !== key)));
-    if (answer.kind === 'unknown') setUnclear((all) => new Set(all).add(key));
-    if (answer.kind === 'set' || answer.kind === 'taken') setUnclear((all) => new Set([...all].filter((other) => other !== key)));
+    // To the log, not to the form: it may be gone by now.
+    write((all) => answered(all, answer));
   };
 
-  /** A field of one line drops the line ends of what is pasted, and a key file without them is no key. */
-  const paste = (event: ClipboardEvent<HTMLInputElement>) => {
-    if (!/[\r\n]/.test(event.clipboardData.getData('text').trim())) return;
+  /** A field of one line drops the line ends of what comes in, and a key file without them is no key. */
+  const oneLine = (event: ClipboardEvent | DragEvent, text: string) => {
+    if (!/[\r\n]/.test(text.trim())) return;
     event.preventDefault();
     setProblems((all) => ({ ...all, value: t('secrets.problems.value.lines') }));
   };
@@ -335,6 +387,7 @@ function SecretForm({ apps }: { apps: readonly Project[] }) {
         label={t('secrets.value')}
         hint={t('secrets.valueHint')}
         problem={problems.value}
+        alert={problems.value === t('secrets.problems.value.lines')}
         aside={
           <Segmented
             label={t('secrets.lines')}
@@ -351,12 +404,12 @@ function SecretForm({ apps }: { apps: readonly Project[] }) {
         }
       >
         {lines === 'one' ? (
-          <input key={`one-${round}`} ref={hold} {...valueField} type="password" autoComplete="new-password" onPaste={paste} className={FIELD} />
+          <input key={`one-${round}`} ref={hold} {...valueField} type="password" autoComplete="new-password" onPaste={(e) => oneLine(e, e.clipboardData.getData('text'))} onDrop={(e) => oneLine(e, e.dataTransfer.getData('text'))} className={FIELD} />
         ) : (
           <textarea key={`many-${round}`} ref={hold} {...valueField} autoComplete="off" rows={6} className={cn(FIELD, 'resize-y py-2.5 font-mono text-sm [-webkit-text-security:disc]')} />
         )}
       </Field>
-      <Outcomes outcome={outcome} />
+      <Outcomes record={record} />
       {taken ? (
         <div className="flex flex-col items-start gap-3">
           <Field id={ids.version} label={t('secrets.taken.version')} problem={problems.version}>
@@ -373,16 +426,16 @@ function SecretForm({ apps }: { apps: readonly Project[] }) {
               }}
             />
           </Field>
-          <Button type="button" disabled={offline} onClick={() => void send(versionOf(typed), true)}>
+          <Button type="button" disabled={offline} onClick={() => void send(versionOf(typed))}>
             {t('secrets.taken.button')}
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="default" disabled={offline} aria-disabled={sending ? true : undefined} onClick={() => void send(known, false)}>
-            {sending ? t('secrets.sending') : known === 0 ? t('secrets.set') : t('secrets.replace')}
+          <Button type="button" variant="default" disabled={offline} aria-disabled={sending ? true : undefined} onClick={() => void send(next)}>
+            {sending ? t('secrets.sending') : next === 0 ? t('secrets.set') : t('secrets.replace')}
           </Button>
-          {known > 0 && !sending && <span className="text-[13px] text-muted-foreground">{t('secrets.replaces', known)}</span>}
+          {next > 0 && !sending && !record.unclear.has(key) && <span className="text-[13px] text-muted-foreground">{t('secrets.replaces', next)}</span>}
         </div>
       )}
       {offline && <p className="m-0 text-[13px] text-muted-foreground">{t('secrets.offline')}</p>}
@@ -397,23 +450,37 @@ export function Secrets({ entry, session }: { entry: NavEntry; session: Session 
   const retry = useRetry();
   const list = projects.data?.items;
   const apps = list?.filter((p) => p.kind === 'app') ?? [];
+  // What was sent is said even where there is no form to say it in.
+  const outcomes = <Outcomes record={useSecretRecord(session)} />;
   return (
     <Page title={entry.label} icon={entry.icon} lead={t('secrets.lead')}>
       {!allows(session, PERMISSION) ? (
-        <Forbidden what={t('secrets.theSecrets')} />
+        <>
+          {outcomes}
+          <Forbidden what={t('secrets.theSecrets')} />
+        </>
       ) : list === undefined && projects.state === 'forbidden' ? (
-        <Forbidden what={t('secrets.apps')} />
+        <>
+          {outcomes}
+          <Forbidden what={t('secrets.apps')} />
+        </>
       ) : list === undefined && projects.state === 'error' && projects.error !== null ? (
-        <ErrorState what={t('secrets.theApps')} plural error={projects.error} onRetry={() => retry('projects')} />
+        <>
+          {outcomes}
+          <ErrorState what={t('secrets.theApps')} plural error={projects.error} onRetry={() => retry('projects')} />
+        </>
       ) : (
         <Loading loading={list === undefined} label={t('secrets.theApps')} skeleton={SKELETON}>
           <Degraded snapshot={projects} section="delivery" source={t('projects.sources.delivery')}>
             {apps.length === 0 ? (
-              <Empty kind="unused" title={t('projects.emptyTitle')}>
-                {t('secrets.noApps')}
-              </Empty>
+              <>
+                {outcomes}
+                <Empty kind="unused" title={t('projects.emptyTitle')}>
+                  {t('secrets.noApps')}
+                </Empty>
+              </>
             ) : (
-              <SecretForm apps={apps} />
+              <SecretForm key={ownerOf(session)} apps={apps} session={session} />
             )}
           </Degraded>
         </Loading>

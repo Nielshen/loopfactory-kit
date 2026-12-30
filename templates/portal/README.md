@@ -599,26 +599,51 @@ change: `ROUTES_GEN=write cargo test --test routes_read`).
   refusal's `retryAfterMs` becomes `Retry-After` in whole seconds. The log
   line gets `cause` (`platform.timeout`, `platform.unavailable`,
   `platform.denied`, `platform.malformed`, `platform.refused`,
-  `permission`) and `op`.
+  `permission`, `secrets.off`, `secrets.absent`) and `op`.
 - **Answers** are types of `crates/api` only; `tests/routes_read.rs`
   refuses `serde_json::Value` and `json!` in `src/http/`.
 
-## Setting an app's secret (no route yet)
+## Setting an app's secret
 
-`src/platform/secrets.rs` has the call `secrets.set`: it sets a value of an
-app's own secret and gets back its version, never the value. No route uses it,
-and `app.toml` does not ask for the capability, so nothing changes for a portal
-that runs today. The route, the page and the word in `app.toml` come together,
-once the platform grants `secrets`. What the route has to keep:
+`POST /api/v1/secrets` (`src/http/routes/secrets.rs`) and the page Secrets in
+the gear (`web/src/screens/admin/secrets.tsx`) set one value of an app's own
+secret. **Both are off** in the template, because a platform that does not know
+the capability refuses an `app.toml` that asks for it. To switch them on, once
+the platform offers `secrets` and grants the portal `lf.cap.secrets.v1.>`, add
+the word at the end of the list in `app.toml`:
 
-- The value stands in the body alone, never in a path or a query, and goes
-  into no log line, error text, cache or the chat. The client does its part: it
-  shows no value through `{:?}` and drops the text of every failure. **Not so
-  when the route reads the body:** a parser's error quotes what it could not read
-  (`invalid type: string "…"`), so that text is dropped, and the answer is
-  `400 invalid` alone.
-- It is sent once. After `504`, `503`, `502` or `500` the page says that the
-  value may be set, and does not send it again by itself.
+```toml
+platform = ["identity", "delivery", "insight", "secrets"]
+```
+
+Nothing else: the file is built into the server (`src/settings.rs`), and without
+the word the route is `404` and the session has no feature `secrets`. With it,
+the server adds the feature for a session that may call `secrets.set` (the roles
+`owner` and `admin`).
+
+- **The value** stands in the body alone and goes into no answer, log line,
+  error text or cache. A body that does not parse is `400 invalid` without the
+  parser's text, which quotes what it could not read. The page keeps the value
+  in its field only, hides it, and empties the field before the request leaves.
+- **What it replaces:** a request names the version it replaces, 0 for a value
+  never set; another version set is `409`. No op tells which secrets there are
+  or their versions, so the page lists none. It knows a version only from an
+  answer this tab got. For any other value that is set already, it offers a
+  second button, and the person names the version.
+- **What the tab keeps** (`web/src/lib/secret-log.ts`): the place, the version
+  and the outcome of what was sent, never the value. It is in memory only, for
+  one person in one organisation. So an outcome that comes after somebody left
+  the page, or beside a session that expired, is still shown. A sign-out, in
+  any tab, and a session of somebody else drop it.
+- **It is sent once.** The answer says what happened to the value:
+
+| Answer | The value |
+|---|---|
+| `200` | set, as the `version` in the answer |
+| `400`, `401`, `403`, `404`, `409`, `413`, `429` | not set |
+| `424` | not set: the session could not be checked, so the value never left the server. In the log it is an `info` line, not an `error` |
+| `501` | not set: nobody serves the capability, or it is not granted |
+| no answer, `500`, `502`, `503`, `504` | not known: the page says so and does not send it again by itself |
 
 ## The chat and the pulse
 
@@ -699,7 +724,7 @@ Everything a screen shows comes from `/api/v1` and nothing else: the
 session's `features` say which entries exist, its `permissions` which
 buttons, and an entry or tab whose feature is off is neither in the
 navigation nor a route ("Nicht gefunden"). What the API has no route for
-yet (Kosten, Team, Secrets, KI-Modelle, the project tabs Sicherheit, Docs
+yet (Kosten, Team, KI-Modelle, the project tabs Sicherheit, Docs
 and Architektur) is not drawn; its place comes back with its route.
 
 - **Navigation:** the session's features in the order of

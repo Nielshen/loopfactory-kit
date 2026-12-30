@@ -78,6 +78,8 @@ export type { ReadCursorRequest } from "./ReadCursorRequest";
 export type { Reason } from "./Reason";
 export type { Rev } from "./Rev";
 export type { Role } from "./Role";
+export type { SecretSet } from "./SecretSet";
+export type { SecretSetRequest } from "./SecretSetRequest";
 export type { SectionState } from "./SectionState";
 export type { Sections } from "./Sections";
 export type { SendMessageRequest } from "./SendMessageRequest";

@@ -115,6 +115,12 @@ const FIXTURES: &[(&str, Check)] = &[
     ("intents.status.json", |n| {
         drop(round_trip::<IntentStatus>(n));
     }),
+    ("secrets.set.request.json", |n| {
+        valid(round_trip::<SecretSetRequest>(n), n);
+    }),
+    ("secrets.set.json", |n| {
+        let _set: SecretSet = round_trip(n);
+    }),
     ("error.json", |n| drop(round_trip::<ErrorEnvelope>(n))),
     ("auth.logout.json", |n| drop(round_trip::<LogoutAnswer>(n))),
 ];
@@ -195,6 +201,31 @@ fn inputs_refuse_unknown_fields() {
     assert!(
         input::<IntentCreateRequest>(json!({ "action": "a.b", "params": {}, "x": 1 })).is_err()
     );
+}
+
+#[test]
+fn a_secret_request_names_all_of_it_and_does_not_show_its_value() {
+    let wire = read("secrets.set.request.json");
+    for field in ["project", "env", "name", "version", "value"] {
+        let mut less = wire.clone();
+        less.as_object_mut().unwrap().remove(field);
+        assert!(input::<SecretSetRequest>(less).is_err(), "{field}");
+    }
+    for (field, bad) in [
+        ("x", json!(1)),
+        ("project", json!("Shop")),
+        ("env", json!("a.b")),
+        ("name", json!("mail_key")),
+        ("version", json!(-1)),
+        ("version", json!(1.5)),
+        ("value", json!(" ")),
+    ] {
+        let mut wrong = wire.clone();
+        wrong[field] = bad.clone();
+        assert!(input::<SecretSetRequest>(wrong).is_err(), "{field}: {bad}");
+    }
+    let request: SecretSetRequest = input(wire).unwrap();
+    assert!(!format!("{request:?}").contains("example value"));
 }
 
 #[test]

@@ -26,6 +26,10 @@ const CURSOR_MAX: usize = 512;
 const ID_MAX: usize = 128;
 /// The longest environment name: a DNS label.
 const ENV_MAX: usize = 63;
+/// The longest name of an app or of its secret.
+const APP_NAME_MAX: usize = 32;
+/// The longest value of a secret, in bytes of UTF-8.
+const SECRET_VALUE_MAX: usize = 32 * 1024;
 /// The most digits a sequence has: `u64::MAX` has 20.
 const SEQ_MAX: usize = 20;
 /// The longest kebab-case code.
@@ -162,6 +166,46 @@ pub(crate) fn env(value: &str, _: &()) -> garde::Result {
         || !edge(bytes.last())
     {
         return Err(Error::new("an environment is a lowercase DNS label"));
+    }
+    Ok(())
+}
+
+/// The name of an app or of its secret as the protocol has it:
+/// `^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$`, such as `mail-key`.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
+pub(crate) fn app_name(value: &str, ctx: &()) -> garde::Result {
+    let letter_first = value
+        .bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_lowercase());
+    if value.len() > APP_NAME_MAX || !letter_first || env(value, ctx).is_err() {
+        return Err(Error::new(
+            "a name is 1 to 32 of a-z, 0-9 and '-', a letter first, no '-' last",
+        ));
+    }
+    Ok(())
+}
+
+/// A secret's value as the protocol has it: text that is not blank, at
+/// most 32 KiB, no control character but tab, CR and LF. The message never
+/// quotes the value.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde calls a custom validator as fn(&T, &Context): `&()` is its signature"
+)]
+pub(crate) fn secret_value(value: &str, _: &()) -> garde::Result {
+    if value.trim().is_empty() {
+        return Err(Error::new("the value is empty"));
+    }
+    if value.len() > SECRET_VALUE_MAX {
+        return Err(Error::new("a value has at most 32 KiB"));
+    }
+    let refused = |c: char| c.is_control() && !matches!(c, '\t' | '\r' | '\n');
+    if value.chars().any(refused) {
+        return Err(Error::new("the value holds a control character"));
     }
     Ok(())
 }
@@ -317,6 +361,50 @@ mod tests {
             &"x".repeat(64),
         ] {
             assert!(env(bad, &()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn apps_and_secrets_are_named_by_the_protocols_rule() {
+        for good in ["a", "shop", "mail-key", "key-2", &"x".repeat(32)] {
+            assert!(app_name(good, &()).is_ok(), "{good:?}");
+        }
+        for bad in [
+            "",
+            "Mail",
+            "2key",
+            "-a",
+            "a-",
+            "a_b",
+            "a.b",
+            "../x",
+            "ä",
+            &"x".repeat(33),
+        ] {
+            assert!(app_name(bad, &()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_secrets_value_is_bounded_text_and_no_message_quotes_it() {
+        for good in [
+            "x",
+            " x ",
+            "-----BEGIN\r\n\tx\n",
+            "ä",
+            &"x".repeat(32 * 1024),
+        ] {
+            assert!(secret_value(good, &()).is_ok(), "{}", good.len());
+        }
+        for bad in [
+            "",
+            " \r\n\t",
+            "never-shown\0",
+            "never-shown\u{85}",
+            &"ä".repeat(16 * 1024 + 1),
+        ] {
+            let error = secret_value(bad, &()).unwrap_err();
+            assert!(!error.message().contains("never"), "{}", error.message());
         }
     }
 

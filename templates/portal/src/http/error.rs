@@ -208,7 +208,7 @@ impl From<&PlatformError> for ApiError {
 fn platform_cause(error: &PlatformError) -> &'static str {
     match error {
         PlatformError::Timeout => "platform.timeout",
-        PlatformError::Unavailable(_) => "platform.unavailable",
+        PlatformError::Absent | PlatformError::Unavailable(_) => "platform.unavailable",
         PlatformError::Denied(_) => "platform.denied",
         PlatformError::Malformed(_) => "platform.malformed",
         PlatformError::Refused { .. } => "platform.refused",

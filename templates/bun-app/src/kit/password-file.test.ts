@@ -268,7 +268,8 @@ describe("signing in", () => {
     const error = await db.sql`select 1`.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DatabaseUnavailable);
     expect((error as Error).message).toContain("password authentication failed");
-    expect(Bun.inspect(error)).not.toContain("-secret");
+    // The values whole: a path in the stack may well hold "-secret".
+    for (const password of ["one-secret", "two-secret"]) expect(Bun.inspect(error)).not.toContain(password);
     expect(postgres.refused).toBeWithin(2, 10);
     const end = Date.now() + 500;
     let asked = 0;

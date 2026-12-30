@@ -11,9 +11,10 @@ import { NewBuildLine } from '@/components/state/new-build';
 import { OfflineLine } from '@/components/state/offline';
 import { Bone, Loading } from '@/components/state/skeleton';
 import { useItemNotifications } from '@/lib/notify';
+import { holds, ownerOf } from '@/lib/secret-log';
 import { useTitleBadge } from '@/lib/title-badge';
 import { chatRoute, entries, entryRoute, findEntry, rememberChannel, sectionOf, type NavEntry } from '@/navigation';
-import { hasFeature, useOffen, useProjects, useSession } from '@/resources';
+import { hasFeature, useOffen, useProjects, useSecretRecord, useSession } from '@/resources';
 import { href, interceptLinks, loginHref, navigate, upgradeHashLink, usePlace, type Place, type Route } from '@/router';
 import { useRuntime } from '@/runtime';
 import { EmptyEntry } from '@/screens/admin/page';
@@ -28,6 +29,9 @@ import { t } from '@/text';
 const Palette = lazy(() => import('@/components/palette'));
 // Dateien is a module most sessions do not have: its screen loads when it is opened.
 const Files = lazy(() => import('@/screens/files/files').then((m) => ({ default: m.Files })));
+// So few sessions may set a secret that its page loads when it is opened.
+const Secrets = lazy(() => import('@/screens/admin/secrets').then((m) => ({ default: m.Secrets })));
+const SecretsExpired = lazy(() => import('@/screens/admin/secrets').then((m) => ({ default: m.SecretsExpired })));
 
 /** The element the skip link, the palette and the shortcuts move focus to. */
 export const CONTENT_ID = 'inhalt';
@@ -42,12 +46,19 @@ function NotFound() {
 }
 
 /** A switched-on entry: its screen where it has one, else its empty state. */
-function EntryScreen({ entry }: { entry: NavEntry }) {
+function EntryScreen({ entry, session }: { entry: NavEntry; session: Session }) {
   const files = useFilesSource();
   if (entry.id === 'dateien' && files !== null) {
     return (
       <Suspense fallback={<main className="p-8 text-muted-foreground">{t('shell.loading')}</main>}>
         <Files entry={entry} />
+      </Suspense>
+    );
+  }
+  if (entry.id === 'secrets') {
+    return (
+      <Suspense fallback={<main className="p-8 text-muted-foreground">{t('shell.loading')}</main>}>
+        <Secrets entry={entry} session={session} />
       </Suspense>
     );
   }
@@ -82,12 +93,12 @@ function screen(place: Place, session: Session): ReactNode {
       break;
     case 'admin': {
       const admin = findEntry('verwaltung', route.page, features);
-      if (admin) return <EntryScreen entry={admin} />;
+      if (admin) return <EntryScreen entry={admin} session={session} />;
       break;
     }
     case 'entry': {
       const top = findEntry('top', route.entry, features);
-      if (top) return <EntryScreen entry={top} />;
+      if (top) return <EntryScreen entry={top} session={session} />;
       break;
     }
     case 'not-found':
@@ -277,7 +288,7 @@ function Shell({ session, place, expired = false }: { session: Session; place: P
  */
 function ConsoleShell() {
   const place = usePlace();
-  const { client, poller } = useRuntime();
+  const { client, poller, secretLog } = useRuntime();
   const session = useSession();
   // A 401 clears the cache, the session included: say so instead of loading forever.
   const [expired, setExpired] = useState(false);
@@ -289,13 +300,17 @@ function ConsoleShell() {
     if (current === undefined) return;
     setExpired(false);
     setLast(current);
-  }, [current]);
+    secretLog.keepOnly(ownerOf(current));
+  }, [current, secretLog]);
   // A sign-out clears the cache: the console stays as it was until the
   // browser leaves, or, when it failed, until the session is back, so its
   // status line can say so and keep the focus.
   const signOut = useSignOutState();
   const signingOut = signOut.running;
   const data = current ?? (expired || signingOut || signOut.failed !== undefined ? last : undefined);
+  // An expired session takes the form with it, and the sign-in this page's memory.
+  const secrets = useSecretRecord(data);
+  const onSecrets = place.route.name === 'admin' && place.route.page === 'secrets' && hasFeature(data, 'secrets');
   useEffect(() => {
     upgradeHashLink();
     return interceptLinks();
@@ -319,7 +334,15 @@ function ConsoleShell() {
   return (
     <>
       <Shell session={data} place={place} expired={expired && current === undefined} />
-      {expired && current === undefined && !signingOut && <ExpiredDialog />}
+      {expired && current === undefined && !signingOut && (
+        <ExpiredDialog>
+          {(onSecrets || holds(secrets)) && (
+            <Suspense fallback={null}>
+              <SecretsExpired record={secrets} />
+            </Suspense>
+          )}
+        </ExpiredDialog>
+      )}
     </>
   );
 }

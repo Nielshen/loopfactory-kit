@@ -34,7 +34,7 @@ use portal::ambient::NoRandomness;
 use portal::chat::{BUCKET, STREAM};
 use portal::kit::fake::{FakeConfig, FakeHost, FakeKv, FakeStream, block_on};
 use portal::kit::{Bus, Entry, Host, KitError, Kv};
-use portal::platform::wire::{self, OPS, OpSpec};
+use portal::platform::wire::{self, Capability, OPS, OpSpec};
 use serde_json::{Value, json};
 
 use super::{ASSETS, Answer};
@@ -350,6 +350,7 @@ pub(crate) struct ScenarioHost {
     lines: Mutex<Vec<String>>,
     kv_yields: Arc<AtomicBool>,
     kv_hang: Arc<Hang>,
+    secrets: AtomicBool,
 }
 
 impl ScenarioHost {
@@ -370,6 +371,7 @@ impl ScenarioHost {
             lines: Mutex::default(),
             kv_yields: Arc::new(AtomicBool::new(false)),
             kv_hang: Arc::default(),
+            secrets: AtomicBool::new(false),
         })
     }
 
@@ -386,6 +388,11 @@ impl ScenarioHost {
     /// `op` answers from the scenario again.
     pub(crate) fn restore(&self, op: &OpSpec) {
         lock(&self.bus.overrides).remove(&op.id());
+    }
+
+    /// `app.toml` asks for `secrets` too, from now on.
+    pub(crate) fn asks_for_secrets(&self) {
+        self.secrets.store(true, Ordering::SeqCst);
     }
 
     /// Moves the wall clock on by `ms`.
@@ -574,6 +581,12 @@ impl Ambient for ScenarioHost {
 
     fn pause(&self, _ns: u64) -> impl Future<Output = ()> + Send {
         std::future::ready(())
+    }
+
+    /// The template's `app.toml`, whatever a copy's says, and `secrets`
+    /// when the test wants it.
+    fn asks_for(&self, capability: Capability) -> bool {
+        capability != Capability::Secrets || self.secrets.load(Ordering::SeqCst)
     }
 }
 

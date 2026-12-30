@@ -27,6 +27,7 @@ pub mod glance;
 pub mod offen;
 pub mod projects;
 pub mod pulse;
+pub mod secrets;
 pub mod session;
 
 use std::future::{Future, poll_fn};

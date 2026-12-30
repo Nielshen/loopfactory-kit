@@ -36,6 +36,7 @@ use portal::platform::{
     Budget, CAPABILITIES, Caller, Clock, Delivery, HANDLER_BUDGET, Identity, Insight, MIN_CALL,
     Platform, PlatformError, REPLY_WITHIN, Secrets,
 };
+use portal::settings::asks_for;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -327,9 +328,14 @@ fn app_toml_platform() -> Vec<String> {
         .collect()
 }
 
+/// `app.toml` may add `secrets` at the end, and the server reads the word
+/// from the same line.
 #[test]
 fn app_toml_matches_the_constants() {
-    let ours: Vec<String> = CAPABILITIES.iter().map(|c| c.as_str().to_owned()).collect();
+    let mut ours: Vec<String> = CAPABILITIES.iter().map(|c| c.as_str().to_owned()).collect();
+    if asks_for(Capability::Secrets) {
+        ours.push("secrets".to_owned());
+    }
     assert_eq!(app_toml_platform(), ours);
 }
 
@@ -669,7 +675,7 @@ fn walk_op(scenario: &str, spec: &OpSpec, failures: &mut Vec<String>) -> usize {
         let want = if fault == "timeout" {
             PlatformError::Timeout
         } else {
-            PlatformError::Unavailable("no responders".into())
+            PlatformError::Absent
         };
         if result != Err(want) {
             failures.push(format!("{scenario} {}: {fault} gave {result:?}", spec.id()));

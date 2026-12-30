@@ -12,6 +12,7 @@ import type * as A from '@/api/gen';
 import { compareSeq, readMark } from '@/api/pulse';
 import type { OptionsArg } from '@/api/routes';
 import { useResource } from '@/api/use-resource';
+import { ownerOf, type SecretRecord } from '@/lib/secret-log';
 import { useRuntime } from '@/runtime';
 
 export function useSession(): Snapshot<A.Session> {
@@ -99,6 +100,22 @@ export function useOffenAction(): (item: A.BallItem, action: A.OffenAction, choi
     },
     [client, cache],
   );
+}
+
+/**
+ * Sets a value of an app's own secret. The client sends it once and never
+ * again by itself, and no cache holds it: the caller drops the value.
+ */
+export function useSetSecret(): (body: A.SecretSetRequest) => Promise<Result<A.SecretSet>> {
+  const { client } = useRuntime();
+  return useCallback((body) => client.request('secrets.set', { body }), [client]);
+}
+
+/** What this tab knows of the secrets the session's user set from it. */
+export function useSecretRecord(session: A.Session | undefined): SecretRecord {
+  const { secretLog } = useRuntime();
+  const owner = session === undefined ? undefined : ownerOf(session);
+  return useSyncExternalStore(secretLog.subscribe, () => secretLog.read(owner));
 }
 
 /** Mine first, then others', each oldest first, then by id: the server's order. */

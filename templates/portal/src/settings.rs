@@ -13,9 +13,15 @@
 //! (`crate::env`), where the key `origin` is the variable `ORIGIN`.
 //!
 //! The build id is not config: the UI's build bakes in the same id, so it
-//! comes from `LF_BUILD` at compile time (see [`BUILD`]).
+//! comes from `LF_BUILD` at compile time (see [`BUILD`]). Nor is what the
+//! portal asks the platform for: [`asks_for`] reads it from `app.toml`,
+//! which is built in, so the word stands in one place.
 
 use crate::kit::Config;
+use crate::platform::wire::Capability;
+
+/// What the portal asks the platform for, as it was built.
+const APP_TOML: &str = include_str!("../app.toml");
 
 /// The build's id, from `LF_BUILD` at compile time, `dev` without it. Sent
 /// as `Lf-Build` on every response, so an open tab notices a new build.
@@ -28,6 +34,46 @@ const _: () = assert!(
     is_token(BUILD),
     "LF_BUILD must be 1 to 64 of A-Z a-z 0-9 . _ -"
 );
+
+/// Whether `app.toml` asks for `capability` under `[capabilities]
+/// platform`. What the server cannot read there counts as not asked for.
+pub fn asks_for(capability: Capability) -> bool {
+    names(APP_TOML, capability.as_str())
+}
+
+/// Whether the list `platform` of `[capabilities]` in `toml` holds `name`:
+/// a list of plain strings, on one line or several.
+fn names(toml: &str, name: &str) -> bool {
+    let lines = toml
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or_default().trim())
+        .skip_while(|line| *line != "[capabilities]")
+        .skip(1)
+        .take_while(|line| !is_table(line));
+    let mut list = String::new();
+    for line in lines {
+        let part = if list.is_empty() {
+            line.split_once('=')
+                .filter(|(key, _)| key.trim() == "platform")
+                .map_or("", |(_, value)| value.trim())
+        } else {
+            line
+        };
+        list.push_str(part);
+        if let Some((inside, _)) = list.split_once(']') {
+            return inside
+                .trim_start_matches('[')
+                .split(',')
+                .any(|item| item.trim() == format!("\"{name}\""));
+        }
+    }
+    false
+}
+
+/// `[name]`, a table's header.
+fn is_table(line: &str) -> bool {
+    line.starts_with('[') && line.ends_with(']') && !line.contains('"')
+}
 
 /// The settings of one request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -137,6 +183,36 @@ mod tests {
     fn with_origin(origin: &str) -> Result<Settings, SettingsError> {
         let config = FakeConfig([("origin".to_owned(), origin.to_owned())].into());
         Settings::from_config(&config)
+    }
+
+    #[test]
+    fn a_capability_is_asked_for_by_its_word_in_the_list() {
+        for asked in [
+            "[capabilities]\nplatform = [\"identity\", \"secrets\"]\n",
+            "[capabilities]\nplatform=[\"secrets\"] # x\nkeyvalue = {}",
+            "[capabilities]\nkeyvalue = { buckets = [\"a\"] }\nplatform = [ # x\n  \"identity\",\n  \"secrets\", # y\n]\n",
+        ] {
+            assert!(names(asked, "secrets"), "{asked}");
+        }
+        for not_asked in [
+            "",
+            "platform = [\"secrets\"]",
+            "[capabilities]\nplatform = [\"identity\"] # \"secrets\"",
+            "[capabilities]\n# platform = [\"secrets\"]",
+            "[capabilities]\nplatform = [\"identity\", # \"secrets\",\n]",
+            "[capabilities]\nkeyvalue = { buckets = [\"secrets\"] }\nplatform = [\"identity\"]",
+            "[capabilities]\nplatform = [\"identity\"]\n[other]\nplatform = [\"secrets\"]",
+            "[capabilities]\nplatform = [\"secrets-old\"]",
+            "[capabilities]\nplatform = [\"secrets\"",
+        ] {
+            assert!(!names(not_asked, "secrets"), "{not_asked}");
+        }
+    }
+
+    #[test]
+    fn the_built_in_app_toml_is_read() {
+        assert!(asks_for(Capability::Identity));
+        assert!(asks_for(Capability::Insight));
     }
 
     #[test]

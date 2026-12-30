@@ -1,6 +1,6 @@
 /**
- * The texts of the lazily loaded chunks: the Monitoring tab, Dateien, the
- * palette and the shortcut help. Kept apart from `de.ts` so that they load
+ * The texts of the lazily loaded chunks: the Monitoring tab, Dateien, Secrets,
+ * the palette and the shortcut help. Kept apart from `de.ts` so that they load
  * with their chunk, not with the first page; `text/lazy.ts` gives those
  * chunks a `t` over both. Same rules as `de.ts`.
  */
@@ -77,6 +77,78 @@ export const deLazy = {
     columns: { name: 'Name', size: 'Größe', type: 'Typ', owner: 'Von', uploaded: 'Hochgeladen', actions: 'Aktionen' },
     more: 'Mehr laden',
     writers: 'Hochladen und Löschen können Owner, Admins und Entwickler.',
+  },
+  secrets: {
+    lead: 'Einen Wert setzen. Ansehen kann ihn danach niemand, auch du nicht.',
+    form: 'Wert setzen',
+    theApps: 'Die Apps',
+    apps: 'die Apps',
+    theSecrets: 'die Secrets',
+    noApps: 'Hier wählst du die App, für die der Wert ist, sobald die erste auf der Plattform läuft.',
+    app: 'App',
+    env: 'Umgebung',
+    choose: 'Bitte wählen',
+    noEnv: 'Diese App hat noch keine Umgebung.',
+    name: 'Name des Secrets',
+    nameHint: 'Wie in der app.toml der App, zum Beispiel mail-key.',
+    value: 'Neuer Wert',
+    valueHint: 'Wird verdeckt eingegeben und nach dem Senden geleert.',
+    lines: 'Form des Werts',
+    line: { one: 'Eine Zeile', many: 'Mehrere Zeilen' },
+    set: 'Setzen',
+    replace: 'Ersetzen',
+    replaces: (version: number) => `Ersetzt Version ${version}, die du hier gesetzt hast.`,
+    sending: 'Wird gesetzt …',
+    offline: 'Keine Verbindung · gerade lässt sich nichts setzen.',
+    problems: {
+      project: 'Wähl die App.',
+      env: 'Wähl die Umgebung.',
+      name: { missing: 'Der Name fehlt.', wrong: 'Nur kleine Buchstaben, Ziffern und Bindestriche, vorn ein Buchstabe, hinten kein Bindestrich, höchstens 32 Zeichen.' },
+      value: {
+        missing: 'Der Wert fehlt.',
+        long: 'Der Wert ist zu lang: höchstens 32 KiB.',
+        signs: 'Der Wert enthält Steuerzeichen, die nicht erlaubt sind.',
+        lines: 'Das hat mehrere Zeilen und wurde nicht eingefügt. Wähl „Mehrere Zeilen“.',
+      },
+      version: 'Eine ganze Zahl ab 1.',
+    },
+    place: (name: string, env: string, project: string) => `${name} in ${env} von ${project}`,
+    done: (place: string, version: number) => `Gesetzt: ${place}, jetzt Version ${version}.`,
+    next: {
+      minutes: 'Laufende Apps bekommen den Wert in etwa sieben Minuten von selbst.',
+      restart: 'Liest eine App ihn nur beim Start, muss sie danach neu gestartet werden.',
+      withdraw: 'Läuft die App mit dem neuen Wert, zieh den alten Schlüssel dort zurück, wo er ausgestellt wurde.',
+      version: 'Merk dir die Version: Wer den Wert später ersetzt, muss sie nennen.',
+    },
+    taken: {
+      exists: (place: string) => `Nicht gesetzt: Für ${place} gibt es schon einen Wert. Trotzdem ersetzen?`,
+      since: (place: string) => `Nicht gesetzt: ${place} wurde neu gesetzt, nachdem du hier zuletzt einen Wert gesetzt hast. Trotzdem ersetzen?`,
+      other: (place: string, version: number) => `Nicht gesetzt: ${place} hat jetzt eine andere Version als ${version}.`,
+      own: (version: number) => `Das kann dein eigener Versuch von vorhin sein, dessen Ausgang unklar war. War es dein Versuch, ist es Version ${version}. Hat inzwischen jemand anderes gesetzt, kann es dieselbe Nummer sein.`,
+      how: 'Gib den Wert noch einmal ein und nenn die Version, die er ersetzt. Sie stand da, als der jetzige Wert gesetzt wurde; die Plattform nennt sie hier nicht.',
+      version: 'Version, die ersetzt wird',
+      button: 'Trotzdem ersetzen',
+    },
+    absent: 'Die Plattform nimmt von diesem Portal keine Secrets an. Der Dienst dafür fehlt oder ist nicht freigegeben.',
+    refused: (place: string) => `Dieser Versuch hat nichts gesetzt: ${place}.`,
+    stillOpen: 'Ein früherer Versuch ist weiter offen: Er kann einen Wert gesetzt haben.',
+    why: {
+      unchecked: 'Deine Anmeldung ließ sich gerade nicht prüfen, deshalb ging der Wert nicht weiter an die Plattform. Versuch es später noch einmal.',
+      closed: 'Für diese Umgebung werden keine Secrets angenommen.',
+    },
+    underway: (place: string) => `${place} wird gerade gesetzt.`,
+    ledger: {
+      title: 'Von dir gesetzt, seit dieser Tab offen ist',
+      version: (place: string, version: number) => `${place}: Version ${version}`,
+      open: (place: string) => `${place}: unklar, ob gesetzt`,
+    },
+    expired: {
+      value: 'Für den Wert eines Secrets gilt das nicht: Stand einer im Feld, ist er weg. Gib ihn nach der Anmeldung noch einmal ein.',
+      note: 'Auch das hier steht nach der Anmeldung nicht mehr da. Merk dir, was du davon brauchst:',
+    },
+    limited: (minutes: number) => `Zu viele Versuche. Wieder möglich in etwa ${minutes === 1 ? 'einer Minute' : `${minutes} Minuten`}.`,
+    unknown: (place: string) => `Unklar: ${place} kann gesetzt sein oder nicht.`,
+    unknownNext: 'Die Seite schickt den Wert nicht von selbst noch einmal. Gib ihn noch einmal ein und setz ihn: Ist er schon angekommen, wird nichts doppelt gesetzt, und du liest hier, dass es schon einen Wert gibt.',
   },
   palette: {
     groups: { areas: 'Bereiche', projects: 'Projekte', channels: 'Kanäle', tabs: 'Tabs' },

@@ -25,6 +25,7 @@ const PENDING: RouteKey[] = [
   'offen',
   'offen.action',
   'offen.undo',
+  'secrets.set',
 ];
 
 /** The answer type of each served route, as the snapshot names it. */

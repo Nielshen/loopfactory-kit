@@ -10,6 +10,7 @@ import { connect, createCache, refreshOnFocus, type Cache } from '@/api/cache';
 import { createClient, type Client, type ClientDeps, type Clock } from '@/api/client';
 import { createPoller, documentPresence, type Poller } from '@/api/pulse';
 import { CacheProvider } from '@/api/use-resource';
+import { createSecretLog, type SecretLog } from '@/lib/secret-log';
 
 export interface Runtime {
   readonly client: Client;
@@ -17,9 +18,16 @@ export interface Runtime {
   readonly poller: Poller;
   /** The time the client and the poller use; the state components time themselves by it. */
   readonly clock: Clock;
+  /** What this tab knows of the secrets set from it; never a value. */
+  readonly secretLog: SecretLog;
+  /** Somebody signs out here: `secretLog` is dropped, in the other tabs too. */
+  signingOut(): void;
   /** Stops the poller and every listener. */
   dispose(): void;
 }
+
+/** Tells the other tabs of a sign-out: they would only see a `401`, as from a session that expired. */
+export const SIGN_OUT_CHANNEL = 'loopfactory.sign-out';
 
 const systemClock: Clock = {
   now: () => Date.now(),
@@ -44,12 +52,20 @@ export function createRuntime(deps: Partial<ClientDeps> = {}, win: Window = wind
   // Back online: the next pulse now, not after the backoff.
   const online = (): void => poller.retryNow();
   win.addEventListener('online', online);
-  const stops = [connect(cache, client), refreshOnFocus(cache, win), () => win.removeEventListener('online', online)];
+  const secretLog = createSecretLog();
+  const signOuts = new BroadcastChannel(SIGN_OUT_CHANNEL);
+  signOuts.addEventListener('message', () => secretLog.drop());
+  const stops = [() => signOuts.close(), connect(cache, client), refreshOnFocus(cache, win), () => win.removeEventListener('online', online)];
   return {
     client,
     cache,
     poller,
     clock,
+    secretLog,
+    signingOut() {
+      secretLog.drop();
+      signOuts.postMessage('');
+    },
     dispose() {
       poller.dispose();
       for (const stop of stops) stop();

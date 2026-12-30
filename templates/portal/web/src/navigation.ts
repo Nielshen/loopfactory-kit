@@ -67,7 +67,7 @@ export const NAVIGATION: readonly NavEntry[] = [
     place: 'verwaltung',
     origin: 'core',
     feature: 'secrets',
-    summary: 'Secrets mit Alter, Rotation und Nutzern. Ansehen und Kopieren nur mit Berechtigung, jeder Zugriff wird protokolliert.',
+    summary: 'Einen Wert für ein Secret einer App setzen. Ansehen kann ihn danach niemand.',
   },
   {
     id: 'team',

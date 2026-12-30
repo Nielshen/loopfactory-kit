@@ -85,13 +85,14 @@ export function useSignOutState(): SignOutState {
 
 /** Signs out, then leaves for the end-session page; a failure goes to the status line. */
 export function useSignOut(): () => Promise<void> {
-  const { client, cache } = useRuntime();
+  const { client, cache, signingOut } = useRuntime();
   return useCallback(async () => {
     const { set } = storeOf(cache);
     set({ running: true });
     const result = await logout(client, cache);
     // A 401: the session had ended already, so there is nothing left to end here.
     if (result.ok || result.status === 401) {
+      signingOut();
       // Still running: the page is about to go.
       window.location.assign(afterSignOut(result.ok ? result.value : {}, window.location.origin));
       return;
@@ -99,7 +100,7 @@ export function useSignOut(): () => Promise<void> {
     set({ running: false, failed: t(`errors.${result.error.code}`) });
     // Still signed in: load again what the cleared cache dropped, the session first of all.
     cache.invalidate('/api/v1', true);
-  }, [client, cache]);
+  }, [client, cache, signingOut]);
 }
 
 /**

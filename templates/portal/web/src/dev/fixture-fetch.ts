@@ -22,12 +22,13 @@
  *     also a second time; an action the responder did not take is `404`;
  *   - a message is appended to its channel (once per `Idempotency-Key`);
  *   - a secret's value is dropped at once and only its version counted, from
- *     0 for each place: naming another version is `409`;
+ *     what `secrets.list` says or 0: naming another version is `409`;
  *   - a read mark moves the channel's `readSeq`;
  *   - each moves the `pulse` as the server's pulse record would: the
  *     Offen counts and `rev`, the channel's `lastSeq` and `unread`. So a
  *     second runtime over the same responder is another tab.
- * - The query is ignored, except `after` on `chat.messages`.
+ * - The query is ignored, except `after` on `chat.messages` and the place on
+ *   `secrets.list`, whose entries carry what was set here.
  */
 import { isRecord } from '@/api/guards';
 import { compareSeq } from '@/api/pulse';
@@ -139,8 +140,8 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
   /** Offen actions taken here, by `Idempotency-Key`, which is the action's id. */
   const taken = new Map<string, Taken>();
   let actions = 0;
-  /** The versions of the secrets set here, by place; never a value. */
-  const secrets = new Map<string, number>();
+  /** The secrets set here, by place: version and time, never a value. */
+  const secrets = new Map<string, { version: number; setAt: string }>();
 
   const build = (): string => text(state.get('session'), 'build') ?? 'fx-build';
 
@@ -165,6 +166,13 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
   function read(route: RouteKey, id: string | undefined, query: URLSearchParams): { status: number; body: unknown } {
     if (id !== undefined && state.has(`${route}.${id}`)) return { status: 200, body: state.get(`${route}.${id}`) };
     const whole = state.get(route);
+    if (route === 'secrets.list') {
+      const items = list(whole).map((entry) => {
+        const here = secrets.get([query.get('project'), query.get('env'), text(entry, 'name')].join(' '));
+        return isRecord(entry) && here !== undefined ? { ...entry, ...here } : entry;
+      });
+      return whole === undefined ? notFound(route) : { status: 200, body: { items } };
+    }
     if (id === undefined) return whole === undefined ? notFound(route) : { status: 200, body: whole };
     if (route === 'project') {
       const entry = list(state.get('projects')).find((p) => text(p, 'id') === id) ?? (text(whole, 'id') === id ? whole : undefined);
@@ -305,9 +313,11 @@ export function createFixtureFetch(options: FixtureOptions): FetchLike {
       if (place.includes(undefined) || typeof version !== 'number' || (text(body, 'value') ?? '').trim() === '') {
         return { status: 400, body: errorBody('invalid', 'project, env, name, version or value is missing') };
       }
-      const set = secrets.get(place.join(' ')) ?? 0;
+      const listed = list(state.get('secrets.list')).find((entry) => text(entry, 'name') === place[2]);
+      const before = isRecord(listed) && typeof listed['version'] === 'number' ? listed['version'] : 0;
+      const set = secrets.get(place.join(' '))?.version ?? before;
       if (version !== set) return { status: 409, body: errorBody('conflict', 'another version is set') };
-      secrets.set(place.join(' '), set + 1);
+      secrets.set(place.join(' '), { version: set + 1, setAt: new Date(now()).toISOString() });
       return { status: 200, body: { version: set + 1 } };
     }
     const whole = state.get(route);

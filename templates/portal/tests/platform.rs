@@ -27,7 +27,7 @@ use portal::kit::{Bus, Host, KitError};
 use portal::platform::delivery::{DeploymentsRequest, ProjectRequest};
 use portal::platform::identity::{LoginBeginRequest, LoginCompleteRequest};
 use portal::platform::insight::{AlertsRequest, HealthRequest, MonitoringRequest};
-use portal::platform::secrets::{SetSecret, SetSecretRequest};
+use portal::platform::secrets::{ListSecretsRequest, SecretList, SetSecret, SetSecretRequest};
 use portal::platform::wire::{
     self, Capability, Check, Empty, Envelope, ErrorCode, OPS, OpKind, OpSpec, OpStatus, Read,
     ReadRequest, parse_reply,
@@ -185,6 +185,7 @@ fn round_trip_op(spec: &OpSpec, request: Option<&Value>, reply: &Value) -> Resul
         "insight.tasks" => round_trip::<ReadRequest, Tasks>(spec, request, reply),
         "insight.health" => round_trip::<HealthRequest, HealthReport>(spec, request, reply),
         "secrets.set" => round_trip::<SetSecretRequest, SetSecret>(spec, request, reply),
+        "secrets.list" => round_trip::<ListSecretsRequest, SecretList>(spec, request, reply),
         other => Err(format!("no Rust types for {other}")),
     }
 }
@@ -589,6 +590,7 @@ fn call_op<H: Host + Clock>(
         "insight.tasks" => read_value(block_on(p.tasks(&typed(request)))?),
         "insight.health" => read_value(block_on(p.health(&typed(request)))?),
         "secrets.set" => value_of(&block_on(p.set_secret(&typed(request)))?),
+        "secrets.list" => read_value(block_on(p.list_secrets(&typed(request)))?),
         other => panic!("no client for {other}"),
     })
 }
@@ -606,6 +608,7 @@ fn any_request(spec: &OpSpec) -> Value {
             json!({ "project": "fx-walk-unknown", "env": "prod", "range": "1h" })
         }
         "secrets.set" => secret_request("example value of the walk"),
+        "secrets.list" => json!({ "project": "fx-walk-unknown", "env": "prod" }),
         _ => json!({}),
     }
 }
@@ -737,6 +740,7 @@ fn refusal(spec: &OpSpec, bytes: &[u8]) -> Option<String> {
         "insight.tasks" => problem::<Tasks>(spec, bytes),
         "insight.health" => problem::<HealthReport>(spec, bytes),
         "secrets.set" => problem::<SetSecret>(spec, bytes),
+        "secrets.list" => problem::<SecretList>(spec, bytes),
         other => panic!("no Rust types for {other}"),
     }
 }
@@ -755,6 +759,7 @@ const REFUSED_BY_SHAPE: &[(&str, &str)] = &[
     ("identity.session.get", "an unknown role, pollMs a string"),
     ("insight.monitoring", "a value as a string"),
     ("insight.tasks", "an unknown error code"),
+    ("secrets.list", "a version as text"),
 ];
 
 /// Every malformed exchange is refused by the client, raw bytes included,

@@ -6,7 +6,7 @@
  */
 import type { Result } from '@/api/client';
 import type { ApiError } from '@/api/errors';
-import type { SecretSet } from '@/api/gen';
+import type { SecretEntry, SecretSet } from '@/api/gen';
 import type { SecretRecord } from './secret-log';
 
 /** The place of one value: an app, one of its environments, a secret's name. */
@@ -94,10 +94,17 @@ export function readAnswer(result: Result<SecretSet>): SecretAnswer {
 /**
  * The version a request for the place `key` names: the one an attempt with
  * an open outcome named, so that at most one of the two sets the value;
- * else the one this tab was told; else 0.
+ * else the one this tab was told or `seen`, the one the page showed, whichever
+ * is newer: the list may be older than the last answer.
  */
-export function nextVersion(record: SecretRecord, key: string): number {
-  return (record.unclear.get(key) ?? record.versions.get(key))?.version ?? 0;
+export function nextVersion(record: SecretRecord, key: string, seen = 0): number {
+  return record.unclear.get(key)?.version ?? Math.max(record.versions.get(key)?.version ?? 0, seen);
+}
+
+/** The entries as the page shows them: the ones without a value first, else in the server's order. */
+export function unsetFirst(items: readonly SecretEntry[]): SecretEntry[] {
+  const set = (entry: SecretEntry): number => (entry.setAt === undefined ? 0 : 1);
+  return items.toSorted((a, b) => set(a) - set(b));
 }
 
 /** The record once a value for `place` is on its way, in place of version `named`. */

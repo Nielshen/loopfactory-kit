@@ -1,6 +1,6 @@
 {
   "protocol": "v1",
-  "revision": 3,
+  "revision": 4,
   "subjects": {
     "local": "lf.cap.<cap>.v1.<op>",
     "export": "lf.cap.<cap>.v1.<ns>.<app>.<op>",
@@ -233,6 +233,19 @@
       "request": "SetSecretRequest",
       "value": "SetSecret",
       "summary": "Set a value of an app's own secret; nothing reads it back."
+    },
+    {
+      "id": "secrets.list",
+      "cap": "secrets",
+      "op": "list",
+      "kind": "read",
+      "status": "stable",
+      "session": true,
+      "ifRev": true,
+      "paged": false,
+      "request": "ListSecretsRequest",
+      "value": "SecretList",
+      "summary": "An app's own secrets by name: whether each is set, its version and since when; never a value."
     },
     {
       "id": "identity.intent.create",

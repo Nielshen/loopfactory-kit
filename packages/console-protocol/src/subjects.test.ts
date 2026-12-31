@@ -35,6 +35,7 @@ describe("parseExportSubject", () => {
       op: "session.get",
     });
     expect(parseExportSubject("lf.cap.secrets.v1.acme-dev.portal.set")).toEqual({ id: "secrets.set", cap: "secrets", ns: "acme-dev", app: "portal", op: "set" });
+    expect(parseExportSubject("lf.cap.secrets.v1.acme-dev.portal.list")).toEqual({ id: "secrets.list", cap: "secrets", ns: "acme-dev", app: "portal", op: "list" });
     expect(parseExportSubject("lf.cap.delivery.v1.beta-dev.portal.intent.create")?.id).toBe("delivery.intent.create");
   });
 

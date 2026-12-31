@@ -11,7 +11,12 @@ const PATH = '/api/v1/secrets';
 /** Typed in every test below; no page, address, storage or log line may hold it. */
 const VALUE = 'sk-example-4242';
 
-const withSecrets = (user: DemoUser = 'mara') => withFeatures(['chat', 'offen', 'projects', 'monitoring', 'secrets'], user);
+/** On a platform that does not tell which secrets are set; `secret-list.test.tsx` has the other. */
+const withSecrets = (user: DemoUser = 'mara') => {
+  const account = withFeatures(['chat', 'offen', 'projects', 'monitoring', 'secrets'], user);
+  const session = asSession(account['session']);
+  return { ...account, session: { ...session, permissions: session.permissions.filter((p) => p !== 'secrets.list') } };
+};
 
 /** Watches what is sent, and answers it instead of the responder when `answer` says how. */
 function watched(answer?: (sent: number) => Response | undefined | Promise<Response | undefined>) {
@@ -57,13 +62,14 @@ afterEach(() => {
 });
 
 describe('Secrets', () => {
-  test('is a form with one button, and says neither which secrets there are nor since when', async () => {
+  test('without a list it is a form with one button, and says that it cannot tell which secrets are set', async () => {
     open();
     expect(await screen.findByRole('heading', { name: 'Secrets', level: 1 })).toBeTruthy();
     const form = await screen.findByRole('region', { name: 'Wert setzen' });
     const buttons = within(form).getAllByRole('button').map((b) => b.textContent);
     expect(buttons).toEqual(['Eine Zeile', 'Mehrere Zeilen', 'Setzen']);
     expect(within(form).queryByRole('list')).toBeNull();
+    expect(within(form).getByText(/^Diese Plattform zeigt noch nicht, welche Secrets gesetzt sind/)).toBeTruthy();
     // The apps the portal knows; the platform's own project is none.
     expect([...screen.getByLabelText<HTMLSelectElement>('App').options].map((o) => o.text)).toEqual(['Bitte wählen', 'Mara B2B', 'Shop', 'Lager']);
     expect(await a11yViolations()).toEqual([]);
@@ -185,7 +191,7 @@ describe('Secrets', () => {
     [501, 'unavailable', {}, 'absent', 'nimmt von diesem Portal keine Secrets an'],
     [401, 'unauthenticated', {}, 'refused', 'Sitzung abgelaufen'],
     [403, 'forbidden', {}, 'refused', 'Dafür fehlt dir die Berechtigung.'],
-    [404, 'not-found', {}, 'refused', 'Für diese Umgebung werden keine Secrets angenommen.'],
+    [404, 'not-found', {}, 'refused', 'Hier werden keine Secrets angenommen, oder die laufende Version der App fragt nicht nach diesem Namen.'],
     [424, 'timeout', {}, 'refused', 'Deine Anmeldung ließ sich gerade nicht prüfen'],
     [400, 'invalid', {}, 'refused', 'Die Eingabe passt nicht'],
     [429, 'rate-limited', { 'retry-after': '180' }, 'refused', 'Wieder möglich in etwa 3 Minuten.'],

@@ -67,7 +67,7 @@ export const NAVIGATION: readonly NavEntry[] = [
     place: 'verwaltung',
     origin: 'core',
     feature: 'secrets',
-    summary: 'Einen Wert für ein Secret einer App setzen. Ansehen kann ihn danach niemand.',
+    summary: 'Welche Secrets einer App gesetzt sind, und neue Werte setzen. Ansehen kann einen Wert niemand.',
   },
   {
     id: 'team',

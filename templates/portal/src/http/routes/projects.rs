@@ -203,7 +203,7 @@ pub async fn deployments<H: Host + Ambient>(
 /// becomes `304` only for the user the browser cached the answer for and
 /// only for that revision; for another user the op is read again without
 /// `ifRev` (`again`), so a `304` never confirms another user's body.
-async fn conclude<V, T, F>(
+pub(super) async fn conclude<V, T, F>(
     parts: &Parts,
     (route, op): (&RouteSpec, &OpSpec),
     FirstRound {
@@ -246,10 +246,10 @@ where
 
 /// What the first round of a read route got: the browser's cached
 /// answer, the session and the op read with the cached `ifRev`.
-struct FirstRound<V> {
-    cached: Option<Cached>,
-    session: Result<Session, PlatformError>,
-    first: Result<Read<V>, PlatformError>,
+pub(super) struct FirstRound<V> {
+    pub(super) cached: Option<Cached>,
+    pub(super) session: Result<Session, PlatformError>,
+    pub(super) first: Result<Read<V>, PlatformError>,
 }
 
 /// `notModified` for a revision the route did not send.

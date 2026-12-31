@@ -370,6 +370,7 @@ const REQUESTS: Record<OpId, Check> = {
   "insight.tasks": request({ optional: readRequest }),
   "insight.health": request({ optional: { ...readRequest, projects: unique(projectId, 1000) } }),
   "secrets.set": sealed({ project: appName, env: envName, name: appName, version: uint(), value: secretValue }),
+  "secrets.list": request({ required: { project: appName, env: envName }, optional: readRequest }),
   "identity.intent.create": intentCreate(),
   "identity.intent.status": request({ required: { id } }),
   "delivery.intent.create": intentCreate(),
@@ -420,6 +421,11 @@ const VALUES: Record<OpId, Check> = {
     },
   }),
   "secrets.set": reply({ required: { version: uint(1) } }),
+  "secrets.list": reply({
+    required: {
+      items: array(reply({ required: { name: appName, reason: text(200), version: uint() }, optional: { setAt: timestamp } }), 100),
+    },
+  }),
   "identity.intent.create": intentCreated,
   "identity.intent.status": intentStatus,
   "delivery.intent.create": intentCreated,

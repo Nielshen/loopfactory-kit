@@ -154,6 +154,18 @@
       "summary": "Who administers the organisation sets its apps' secrets; platform-admin does not."
     },
     {
+      "id": "secrets.list",
+      "kind": "op",
+      "access": "roles",
+      "roles": [
+        "owner",
+        "admin",
+        "entwickler"
+      ],
+      "scope": "org",
+      "summary": "Who builds the organisation's apps sees which secrets are set; platform-admin does not."
+    },
+    {
       "id": "identity.intent.create",
       "kind": "op",
       "access": "nobody",

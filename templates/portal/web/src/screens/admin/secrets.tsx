@@ -1,7 +1,10 @@
 /**
- * "Secrets": sets one value of an app's own secret. A form and nothing
- * more: which secrets there are, since when and in which version is a
- * thing no op of the protocol says, so the page does not either.
+ * "Secrets": which secrets an app asks for, which of them are set and since
+ * when (`secret-list.tsx`), and a form that sets one value. Who may only see
+ * the list gets no form.
+ *
+ * Where the list is missing (a platform older than `secrets.list`, or one
+ * that fails), the page says so, and somebody types the name.
  *
  * The value:
  * - It lives in its field and nowhere else: the field is uncontrolled, so
@@ -18,15 +21,17 @@
  *   what it keeps itself (a restored tab, the clipboard, suggestions).
  *
  * What it replaces: a request names the version it replaces. That is 0,
- * or the version this tab was told when it set the value itself, or the one
- * an attempt with an open outcome named. Where another one is set, nothing
- * is overwritten: the page says so and offers a second button, for which
- * somebody names the version.
+ * or the one the list showed when somebody turned to this secret, or the one
+ * this tab was told when it set the value itself, or the one an attempt with
+ * an open outcome named. A version that comes up later, while somebody
+ * types, is not taken over. Where another one is set, nothing is
+ * overwritten: the page says so and offers a second button, for the version
+ * the list has now; without a list, somebody names it.
  *
  * An unknown outcome is said as one, and nothing is sent again by itself.
  */
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
-import type { Project, Session } from '@/api/gen';
+import type { Project, SecretEntry, Session } from '@/api/gen';
 import { Icon } from '@/components/icons';
 import { Segmented } from '@/components/segmented';
 import { Degraded } from '@/components/state/degraded';
@@ -37,17 +42,20 @@ import { useOffline } from '@/components/state/offline';
 import { Bone, Loading } from '@/components/state/skeleton';
 import { Button } from '@/components/ui/button';
 import { holds, ownerOf, type SecretOutcome, type SecretRecord } from '@/lib/secret-log';
-import { answered, nameProblem, nextVersion, placeKey, readAnswer, started, valueProblem, versionOf, type SecretAnswer, type SecretPlace } from '@/lib/secrets';
+import { answered, nameProblem, nextVersion, placeKey, readAnswer, started, unsetFirst, valueProblem, versionOf, type SecretAnswer, type SecretPlace } from '@/lib/secrets';
 import { byStage } from '@/lib/stages';
+import { date } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import type { NavEntry } from '@/navigation';
-import { allows, useProjects, useRetry, useSecretRecord, useSetSecret } from '@/resources';
+import { allows, useProjects, useRetry, useSecretRecord, useSecrets, useSetSecret } from '@/resources';
 import { useRuntime } from '@/runtime';
 import { t } from '@/text/lazy';
 import { Page } from './page';
+import { SetList } from './secret-list';
 
-/** `secrets.set` as the session's permissions name it. */
-const PERMISSION = 'secrets.set';
+/** The ops as the session's permissions name them. An older platform names no `secrets.list`. */
+const SET = 'secrets.set';
+const LIST = 'secrets.list';
 
 const FIELD = 'box-border min-h-[42px] w-full rounded-[10px] border-0 bg-muted px-3 text-base text-foreground';
 
@@ -133,8 +141,8 @@ function sentence({ place, named, typed, answer }: SecretOutcome): string {
   }
 }
 
-/** What to do now, below the sentence. */
-function Next({ outcome: { answer, named, unclear } }: { outcome: SecretOutcome }) {
+/** What to do now, below the sentence. `entry`: what the list says of this secret since the answer, if it does; `null` while it is asked. */
+function Next({ outcome: { answer, named, unclear }, entry }: { outcome: SecretOutcome; entry: SecretEntry | null | undefined }) {
   const open = unclear && <p className="m-0">{t('secrets.stillOpen')}</p>;
   switch (answer.kind) {
     case 'set':
@@ -143,14 +151,22 @@ function Next({ outcome: { answer, named, unclear } }: { outcome: SecretOutcome 
           <li>{t('secrets.next.minutes')}</li>
           <li>{t('secrets.next.restart')}</li>
           <li>{t('secrets.next.withdraw')}</li>
-          <li>{t('secrets.next.version')}</li>
+          {entry === undefined && <li>{t('secrets.next.version')}</li>}
         </ul>
       );
     case 'taken':
       return (
         <>
           {unclear && <p className="m-0">{t('secrets.taken.own', named + 1)}</p>}
-          <p className="m-0">{t('secrets.taken.how')}</p>
+          {entry !== null && (
+            <p className="m-0">
+              {entry === undefined
+                ? t('secrets.taken.how')
+                : entry.setAt === undefined
+                  ? t('secrets.taken.gone', entry.version)
+                  : t('secrets.taken.now', entry.version, date(entry.setAt))}
+            </p>
+          )}
         </>
       );
     case 'absent':
@@ -205,7 +221,7 @@ function Ledger({ record: { sending, outcome, versions, unclear } }: { record: S
 }
 
 /** What this tab knows of the values sent from it; never a value. */
-function Outcomes({ record }: { record: SecretRecord }) {
+function Outcomes({ record, entry }: { record: SecretRecord; entry?: SecretEntry | null | undefined }) {
   const { sending, outcome } = record;
   const error = outcome !== null && 'error' in outcome.answer ? outcome.answer.error : null;
   return (
@@ -219,7 +235,7 @@ function Outcomes({ record }: { record: SecretRecord }) {
               <Icon name={outcome.answer.kind === 'set' ? 'check' : 'alert'} size={16} />
               <span className="min-w-0 break-words">{sentence(outcome)}</span>
             </p>
-            <Next outcome={outcome} />
+            <Next outcome={outcome} entry={entry} />
           </div>
         )}
       </div>
@@ -243,11 +259,21 @@ export function SecretsExpired({ record }: { record: SecretRecord }) {
   );
 }
 
+/** What the page showed when somebody turned to a secret: the version a send replaces. */
+interface Seen {
+  readonly key: string;
+  readonly outcome: SecretOutcome | null;
+  readonly version: number;
+}
+
 function SecretForm({ apps, session }: { apps: readonly Project[]; session: Session }) {
   const base = useId();
   const ids: Record<FieldName, string> = { project: `${base}-project`, env: `${base}-env`, name: `${base}-name`, value: `${base}-value`, version: `${base}-version` };
   const offline = useOffline();
   const setSecret = useSetSecret();
+  const retry = useRetry();
+  const maySet = allows(session, SET);
+  const mayList = allows(session, LIST);
   const { secretLog } = useRuntime();
   const owner = ownerOf(session);
   const record = useSecretRecord(session);
@@ -259,7 +285,7 @@ function SecretForm({ apps, session }: { apps: readonly Project[]; session: Sess
     return last !== undefined && apps.some((p) => p.id === last.project) ? last : { project: '', env: '', name: '' };
   });
   const [picked, setPicked] = useState({ project: back.project, env: back.env });
-  const [name, setName] = useState(back.name);
+  const [named, setNamed] = useState(back.name);
   const [lines, setLines] = useState<Lines>('one');
   const [typed, setTyped] = useState('');
   const [problems, setProblems] = useState<Problems>({});
@@ -271,18 +297,36 @@ function SecretForm({ apps, session }: { apps: readonly Project[]; session: Sess
   const app = apps.find((p) => p.id === picked.project) ?? only(apps);
   const environments = byStage(app?.environments ?? []);
   const env = environments.find((e) => e.name === picked.env) ?? only(environments);
+  const query = app === undefined || env === undefined ? null : { project: app.id, env: env.name };
+  const listed = useSecrets(mayList ? query : null);
+  const entries = listed.data === undefined ? undefined : unsetFirst(listed.data.items);
+  const entry = entries === undefined ? undefined : (entries.find((e) => e.name === named) ?? only(entries));
+  const name = entries === undefined ? named : (entry?.name ?? '');
   const place: SecretPlace = { project: app?.id ?? '', env: env?.name ?? '', name };
   const key = placeKey(place);
-  const next = nextVersion(record, key);
   /** Another version is set at this very place: only the second button sends. */
   const taken = outcome?.answer.kind === 'taken' && placeKey(outcome.place) === key;
+  // The version stays the one that was shown, until somebody turns to another secret or an answer comes.
+  const [pinned, setPinned] = useState<Seen | null>(null);
+  const current = pinned !== null && pinned.key === key && pinned.outcome === outcome ? pinned : null;
+  // Refused for this very version: the list is older than the answer.
+  const outdated = taken && entry?.version === outcome.named;
+  if (current === null && entry !== undefined && !outdated) setPinned({ key, outcome, version: entry.version });
+  const seen = entry === undefined ? undefined : current?.version;
+  const next = nextVersion(record, key, seen);
+  /** Nothing there to replace, as far as the page knows. */
+  const vacant = next === 0 || (entry !== undefined && entry.setAt === undefined && entry.version === next);
+  /** Only a person knows the version to replace. */
+  const asks = taken && seen === undefined;
   // One button takes the other's place, and the focus is gone with it: on to the value, which is typed next.
-  const wasTaken = useRef(taken);
+  const asked = useRef(asks);
   useEffect(() => {
-    if (wasTaken.current === taken) return;
-    wasTaken.current = taken;
+    if (asked.current === asks) return;
+    asked.current = asks;
     if (document.activeElement === null || document.activeElement === document.body) field.current?.focus();
-  }, [taken]);
+  }, [asks]);
+  /** What the list says of the secret the outcome is about, once it is newer than the answer. */
+  const since = outcome === null || placeKey(outcome.place) !== key ? undefined : !outdated ? entry : listed.error === null ? null : undefined;
 
   const solved = (which: FieldName) => setProblems(({ [which]: _solved, ...rest }) => rest);
   /** Another place: what was said of the last one no longer belongs to the form. What came for an earlier place stays until the next send. */
@@ -318,10 +362,13 @@ function SecretForm({ apps, session }: { apps: readonly Project[]; session: Sess
     if (field.current !== null) field.current.value = '';
     setRound((n) => n + 1);
     setTyped('');
+    // The only secret is chosen by itself; it stays the one meant if the list goes away.
+    setNamed(place.name);
     write((all) => started(all, place, version));
     const answer = readAnswer(await setSecret({ ...place, version, value }));
     // To the log, not to the form: it may be gone by now.
     write((all) => answered(all, answer));
+    if (mayList) retry('secrets.list', { query: { project: place.project, env: place.env } });
   };
 
   /** A field of one line drops the line ends of what comes in, and a key file without them is no key. */
@@ -342,8 +389,14 @@ function SecretForm({ apps, session }: { apps: readonly Project[]; session: Sess
     field.current = element;
   };
 
+  const label = maySet ? t('secrets.form') : t('secrets.list.title');
+  const list = <SetList asked={mayList} snapshot={query === null ? null : listed} entries={entries} byHand={maySet} onRetry={() => query !== null && retry('secrets.list', { query })} />;
+  const loading = mayList && query !== null && entries === undefined && listed.state === 'loading';
+  // Without a name there is nothing to set; the platform would refuse any other.
+  const form = maySet && !loading && entries?.length !== 0;
+
   return (
-    <section aria-label={t('secrets.form')} className="surface flex max-w-[720px] flex-col gap-4 px-6 py-6">
+    <section aria-label={label} className="surface flex max-w-[720px] flex-col gap-4 px-6 py-6">
       <div className="grid gap-4 sm:grid-cols-2">
         <Choice
           id={ids.project}
@@ -369,77 +422,102 @@ function SecretForm({ apps, session }: { apps: readonly Project[]; session: Sess
           }}
         />
       </div>
-      <Field id={ids.name} label={t('secrets.name')} hint={t('secrets.nameHint')} problem={problems.name}>
-        <input
-          {...UNKEPT}
-          {...described(ids.name, problems.name, t('secrets.nameHint'))}
-          type="text"
-          autoComplete="off"
-          className={cn(FIELD, 'font-mono')}
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            moved('name');
-          }}
-        />
-      </Field>
-      <Field
-        id={ids.value}
-        label={t('secrets.value')}
-        hint={t('secrets.valueHint')}
-        problem={problems.value}
-        alert={problems.value === t('secrets.problems.value.lines')}
-        aside={
-          <Segmented
-            label={t('secrets.lines')}
-            options={[
-              { id: 'one', label: t('secrets.line.one') },
-              { id: 'many', label: t('secrets.line.many') },
-            ]}
-            value={lines}
-            onChange={(next) => {
-              setLines(next);
-              solved('value');
-            }}
-          />
-        }
-      >
-        {lines === 'one' ? (
-          <input key={`one-${round}`} ref={hold} {...valueField} type="password" autoComplete="new-password" onPaste={(e) => oneLine(e, e.clipboardData.getData('text'))} onDrop={(e) => oneLine(e, e.dataTransfer.getData('text'))} className={FIELD} />
-        ) : (
-          <textarea key={`many-${round}`} ref={hold} {...valueField} autoComplete="off" rows={6} className={cn(FIELD, 'resize-y py-2.5 font-mono text-sm [-webkit-text-security:disc]')} />
-        )}
-      </Field>
-      <Outcomes record={record} />
-      {taken ? (
-        <div className="flex flex-col items-start gap-3">
-          <Field id={ids.version} label={t('secrets.taken.version')} problem={problems.version}>
-            <input
-              {...described(ids.version, problems.version)}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              className={FIELD}
-              value={typed}
-              onChange={(e) => {
-                setTyped(e.target.value);
-                solved('version');
+      {list}
+      {!form ? (
+        <Outcomes record={record} />
+      ) : (
+        <>
+          {entries !== undefined ? (
+            <Choice
+              id={ids.name}
+              label={t('secrets.name')}
+              problem={problems.name}
+              options={entries.map((e) => ({ id: e.name, label: e.name }))}
+              value={name}
+              onChange={(chosen) => {
+                setNamed(chosen);
+                moved('name');
               }}
             />
+          ) : (
+            <Field id={ids.name} label={t('secrets.name')} hint={t('secrets.nameHint')} problem={problems.name}>
+              <input
+                {...UNKEPT}
+                {...described(ids.name, problems.name, t('secrets.nameHint'))}
+                type="text"
+                autoComplete="off"
+                className={cn(FIELD, 'font-mono')}
+                value={name}
+                onChange={(e) => {
+                  setNamed(e.target.value);
+                  moved('name');
+                }}
+              />
+            </Field>
+          )}
+          <Field
+            id={ids.value}
+            label={t('secrets.value')}
+            hint={t('secrets.valueHint')}
+            problem={problems.value}
+            alert={problems.value === t('secrets.problems.value.lines')}
+            aside={
+              <Segmented
+                label={t('secrets.lines')}
+                options={[
+                  { id: 'one', label: t('secrets.line.one') },
+                  { id: 'many', label: t('secrets.line.many') },
+                ]}
+                value={lines}
+                onChange={(next) => {
+                  setLines(next);
+                  solved('value');
+                }}
+              />
+            }
+          >
+            {lines === 'one' ? (
+              <input key={`one-${round}`} ref={hold} {...valueField} type="password" autoComplete="new-password" onPaste={(e) => oneLine(e, e.clipboardData.getData('text'))} onDrop={(e) => oneLine(e, e.dataTransfer.getData('text'))} className={FIELD} />
+            ) : (
+              <textarea key={`many-${round}`} ref={hold} {...valueField} autoComplete="off" rows={6} className={cn(FIELD, 'resize-y py-2.5 font-mono text-sm [-webkit-text-security:disc]')} />
+            )}
           </Field>
-          <Button type="button" disabled={offline} onClick={() => void send(versionOf(typed))}>
-            {t('secrets.taken.button')}
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="default" disabled={offline} aria-disabled={sending ? true : undefined} onClick={() => void send(next)}>
-            {sending ? t('secrets.sending') : next === 0 ? t('secrets.set') : t('secrets.replace')}
-          </Button>
-          {next > 0 && !sending && !record.unclear.has(key) && <span className="text-[13px] text-muted-foreground">{t('secrets.replaces', next)}</span>}
-        </div>
+          <Outcomes record={record} entry={since} />
+          {asks ? (
+            <div className="flex flex-col items-start gap-3">
+              <Field id={ids.version} label={t('secrets.taken.version')} problem={problems.version}>
+                <input
+                  {...described(ids.version, problems.version)}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  className={FIELD}
+                  value={typed}
+                  onChange={(e) => {
+                    setTyped(e.target.value);
+                    solved('version');
+                  }}
+                />
+              </Field>
+              <Button type="button" disabled={offline} onClick={() => void send(versionOf(typed))}>
+                {t('secrets.taken.button')}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="default" disabled={offline} aria-disabled={sending ? true : undefined} onClick={() => void send(next)}>
+                {sending ? t('secrets.sending') : taken ? t('secrets.taken.button') : vacant ? t('secrets.set') : t('secrets.replace')}
+              </Button>
+              {!vacant && !sending && !record.unclear.has(key) && (
+                <span className="text-[13px] text-muted-foreground">
+                  {record.versions.get(key)?.version === next ? t('secrets.replaces', next) : t('secrets.replacesSeen', next)}
+                </span>
+              )}
+            </div>
+          )}
+          {offline && <p className="m-0 text-[13px] text-muted-foreground">{t('secrets.offline')}</p>}
+        </>
       )}
-      {offline && <p className="m-0 text-[13px] text-muted-foreground">{t('secrets.offline')}</p>}
     </section>
   );
 }
@@ -454,8 +532,8 @@ export function Secrets({ entry, session }: { entry: NavEntry; session: Session 
   // What was sent is said even where there is no form to say it in.
   const outcomes = <Outcomes record={useSecretRecord(session)} />;
   return (
-    <Page title={entry.label} icon={entry.icon} lead={t('secrets.lead')}>
-      {!allows(session, PERMISSION) ? (
+    <Page title={entry.label} icon={entry.icon} lead={t(allows(session, SET) || !allows(session, LIST) ? 'secrets.lead' : 'secrets.leadRead')}>
+      {!allows(session, SET) && !allows(session, LIST) ? (
         <>
           {outcomes}
           <Forbidden what={t('secrets.theSecrets')} />

@@ -20,6 +20,7 @@ function valid(when: string | number): boolean {
 
 const clockFormat = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit' });
 const dayFormat = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'numeric' });
+const dateFormat = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'numeric', year: 'numeric' });
 const fullFormat = new Intl.DateTimeFormat(LOCALE, {
   day: 'numeric',
   month: 'numeric',
@@ -40,6 +41,12 @@ export function clock(when: string | number): string {
 export function day(when: string | number): string {
   if (!valid(when)) return UNKNOWN;
   return dayFormat.format(new Date(when));
+}
+
+/** "2.3.2026": the day with its year. */
+export function date(when: string | number): string {
+  if (!valid(when)) return UNKNOWN;
+  return dateFormat.format(new Date(when));
 }
 
 /** "2.3.2026, 09:00:00": the whole moment, for a tooltip. */

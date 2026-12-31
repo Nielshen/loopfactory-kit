@@ -80,7 +80,22 @@ export const deLazy = {
   },
   secrets: {
     lead: 'Einen Wert setzen. Ansehen kann ihn danach niemand, auch du nicht.',
+    leadRead: 'Welche Secrets gesetzt sind. Den Wert selbst zeigt niemand an.',
     form: 'Wert setzen',
+    list: {
+      title: 'Secrets dieser App',
+      choose: 'Wähl App und Umgebung, dann siehst du, welche Secrets gesetzt sind.',
+      none: 'Diese App fragt in dieser Umgebung nach keinem Secret.',
+      since: (date: string) => `Gesetzt am ${date}`,
+      unset: 'Noch nicht gesetzt',
+      gone: 'Nicht gesetzt, der letzte Wert wurde entfernt',
+      version: (version: number) => `Version ${version}`,
+      older: 'Diese Plattform zeigt noch nicht, welche Secrets gesetzt sind.',
+      absent: 'Welche Secrets die App hier braucht, ist nicht bekannt: Sie läuft in dieser Umgebung noch nicht, oder hier werden keine angenommen.',
+      failed: 'Gerade ist nicht zu sehen, welche Secrets gesetzt sind.',
+      byHand: 'Zum Setzen gibst du den Namen selbst ein.',
+      readers: 'Setzen können Owner und Admins.',
+    },
     theApps: 'Die Apps',
     apps: 'die Apps',
     theSecrets: 'die Secrets',
@@ -98,6 +113,7 @@ export const deLazy = {
     set: 'Setzen',
     replace: 'Ersetzen',
     replaces: (version: number) => `Ersetzt Version ${version}, die du hier gesetzt hast.`,
+    replacesSeen: (version: number) => `Ersetzt Version ${version}.`,
     sending: 'Wird gesetzt …',
     offline: 'Keine Verbindung · gerade lässt sich nichts setzen.',
     problems: {
@@ -126,6 +142,8 @@ export const deLazy = {
       other: (place: string, version: number) => `Nicht gesetzt: ${place} hat jetzt eine andere Version als ${version}.`,
       own: (version: number) => `Das kann dein eigener Versuch von vorhin sein, dessen Ausgang unklar war. War es dein Versuch, ist es Version ${version}. Hat inzwischen jemand anderes gesetzt, kann es dieselbe Nummer sein.`,
       how: 'Gib den Wert noch einmal ein und nenn die Version, die er ersetzt. Sie stand da, als der jetzige Wert gesetzt wurde; die Plattform nennt sie hier nicht.',
+      now: (version: number, date: string) => `Jetzt gesetzt ist Version ${version}, seit ${date}. Gib den Wert noch einmal ein, dann ersetzt er diese.`,
+      gone: (version: number) => `Der letzte Wert, Version ${version}, wurde entfernt. Gib den neuen noch einmal ein.`,
       version: 'Version, die ersetzt wird',
       button: 'Trotzdem ersetzen',
     },
@@ -134,7 +152,7 @@ export const deLazy = {
     stillOpen: 'Ein früherer Versuch ist weiter offen: Er kann einen Wert gesetzt haben.',
     why: {
       unchecked: 'Deine Anmeldung ließ sich gerade nicht prüfen, deshalb ging der Wert nicht weiter an die Plattform. Versuch es später noch einmal.',
-      closed: 'Für diese Umgebung werden keine Secrets angenommen.',
+      closed: 'Hier werden keine Secrets angenommen, oder die laufende Version der App fragt nicht nach diesem Namen.',
     },
     underway: (place: string) => `${place} wird gerade gesetzt.`,
     ledger: {

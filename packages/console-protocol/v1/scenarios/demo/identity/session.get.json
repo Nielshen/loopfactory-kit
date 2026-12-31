@@ -35,6 +35,7 @@
             "insight.tasks",
             "insight.health",
             "secrets.set",
+            "secrets.list",
             "console.platform.view",
             "console.chat.read",
             "console.chat.send",
@@ -80,6 +81,7 @@
             "insight.monitoring",
             "insight.alerts",
             "insight.health",
+            "secrets.list",
             "console.chat.read",
             "console.chat.send",
             "console.offen.act"

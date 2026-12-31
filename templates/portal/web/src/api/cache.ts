@@ -269,6 +269,7 @@ function tablesOf(): Tables {
     offen: new Map(),
     'chat.channels': new Map(),
     'chat.messages': new Map(),
+    'secrets.list': new Map(),
     projects: new Map(),
     project: new Map(),
     monitoring: new Map(),

@@ -62,7 +62,7 @@ macro_rules! export_all {
             Alert, AlertSeverity, AlertState,
             DeploymentsQuery, DeploymentPage, Deployment, DeploymentOutcome,
             IntentCreateRequest, IntentCreated, IntentState, IntentStatus,
-            SecretSetRequest, SecretSet,
+            SecretSetRequest, SecretSet, SecretsQuery, SecretList, SecretEntry,
             LogoutAnswer,
         )
     };

@@ -1,7 +1,7 @@
-//! `POST /api/v1/secrets` through the whole frame, on the fake capabilities
-//! of the protocol package's scenarios: the switch in `app.toml`, roles,
-//! session, origin, malformed input, each outcome, and that the value is in
-//! no answer and no log line.
+//! `POST` and `GET /api/v1/secrets` through the whole frame, on the fake
+//! capabilities of the protocol package's scenarios: the switch in
+//! `app.toml`, roles, session, origin, malformed input, each outcome, that
+//! the value is in no answer and no log line, and what the list says.
 
 mod common;
 
@@ -14,12 +14,13 @@ use common::scenario::{
     write_as,
 };
 use common::{Answer, assert_error};
-use portal::http::routes::secrets::{SECRETS_ROUTES, SECRETS_SET_ROUTE};
+use portal::http::routes::secrets::{SECRETS_LIST_ROUTE, SECRETS_ROUTES, SECRETS_SET_ROUTE};
 use portal::kit::KitError;
-use portal::platform::wire::{IDENTITY_SESSION_GET, SECRETS_SET};
+use portal::platform::wire::{IDENTITY_SESSION_GET, SECRETS_LIST, SECRETS_SET};
 use serde_json::{Value, json};
 
 const PATH: &str = "/api/v1/secrets";
+const LIST: &str = "/api/v1/secrets?project=shop&env=prod";
 /// Stands in every request below, and nowhere else.
 const VALUE: &str = "example value, not a key";
 
@@ -301,6 +302,8 @@ fn a_portal_that_does_not_ask_for_secrets_has_neither_route_nor_page() {
     assert_error(&answer, 404, "not-found");
     assert!(host.calls().is_empty(), "{:?}", host.calls());
     assert_kept_nowhere(&host, &answer);
+    assert_error(&owner_get(&host, LIST), 404, "not-found");
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
 
     let mut session = resolve("default", &IDENTITY_SESSION_GET)["exchanges"][0]["reply"].clone();
     session["value"]["features"] = json!(["chat", "secrets"]);
@@ -310,7 +313,7 @@ fn a_portal_that_does_not_ask_for_secrets_has_neither_route_nor_page() {
 }
 
 #[test]
-fn the_page_is_for_the_sessions_that_may_set_a_secret() {
+fn the_page_is_for_the_sessions_that_may_set_a_secret_or_see_which_are_set() {
     let table = permissions();
     for role in table["roles"].as_object().unwrap().keys() {
         let host = host();
@@ -321,20 +324,172 @@ fn the_page_is_for_the_sessions_that_may_set_a_secret() {
         let listed = features.iter().filter(|f| **f == "secrets").count();
         assert_eq!(
             listed,
-            usize::from(allowed(&table, "secrets.set", &[role])),
+            usize::from(
+                allowed(&table, "secrets.set", &[role]) || allowed(&table, "secrets.list", &[role])
+            ),
             "{role}: {features:?}"
         );
     }
 }
 
-/// No way to read a secret, and none to delete one.
+/// No way to read a value, and none to delete one.
 #[test]
-fn the_only_method_is_post() {
-    assert_eq!(SECRETS_ROUTES, [SECRETS_SET_ROUTE]);
+fn the_only_methods_are_post_and_get() {
+    assert_eq!(SECRETS_ROUTES, [SECRETS_SET_ROUTE, SECRETS_LIST_ROUTE]);
     let host = host();
-    for method in [Method::GET, Method::PUT, Method::DELETE] {
+    for method in [Method::PUT, Method::PATCH, Method::DELETE] {
         let request = write_as(method.clone(), Some(OWNER), PATH, None, &Value::Null);
         assert_eq!(send_on(&host, request).status, 405, "{method}");
     }
     assert!(host.calls().is_empty(), "{:?}", host.calls());
+}
+
+// ---------------------------------------------------------------------------
+// What is set
+
+#[test]
+fn the_list_says_which_are_set_since_when_and_in_which_version() {
+    let host = host();
+    let answer = owner_get(&host, LIST);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let items = answer.json()["items"].as_array().unwrap().clone();
+    assert_eq!(
+        items[0],
+        json!({
+            "name": "mail-key", "reason": "Sends the order confirmations.",
+            "version": 3, "setAt": "2026-02-11T10:20:00Z"
+        })
+    );
+    assert_eq!(
+        items[1],
+        json!({"name": "payment-key", "reason": "Takes the payments of the shop.", "version": 0})
+    );
+    let sent = host.calls();
+    let sent = sent.iter().find(|call| call.op() == "secrets.list");
+    assert_eq!(
+        sent.map(|call| &call.body),
+        Some(&json!({"project": "shop", "env": "prod"}))
+    );
+}
+
+/// What a capability adds to an entry stops here: the value, its length, a
+/// hash, what the store keeps beside it.
+#[test]
+fn the_list_passes_on_nothing_that_the_protocol_does_not_name() {
+    let host = host();
+    host.reply(
+        &SECRETS_LIST,
+        json!({"rev": "r1", "value": {"note": VALUE, "items": [{
+            "name": "mail-key", "reason": "Sends mail.", "version": 1,
+            "setAt": "2026-02-11T10:20:00Z",
+            "value": VALUE, "length": 24, "sha256": VALUE, "customMetadata": {"note": VALUE},
+        }]}}),
+    );
+    let answer = owner_get(&host, LIST);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"items": [{
+            "name": "mail-key", "reason": "Sends mail.", "version": 1,
+            "setAt": "2026-02-11T10:20:00Z",
+        }]})
+    );
+    let shown = format!("{:?}{:?}", answer.headers, host.lines());
+    assert!(!shown.contains("example"), "{shown}");
+}
+
+#[test]
+fn an_entry_that_is_set_and_has_no_version_is_no_answer() {
+    let host = host();
+    host.reply(
+        &SECRETS_LIST,
+        json!({"rev": "r1", "value": {"items": [{
+            "name": "mail-key", "reason": "Sends mail.", "version": 0,
+            "setAt": "2026-02-11T10:20:00Z",
+        }]}}),
+    );
+    assert_eq!(owner_get(&host, LIST).status, 502);
+}
+
+#[test]
+fn who_may_see_the_list_is_what_the_table_says() {
+    let table = permissions();
+    let mut may = Vec::new();
+    for role in table["roles"].as_object().unwrap().keys() {
+        let host = host();
+        host.roles(OWNER, &[role]);
+        let answer = owner_get(&host, LIST);
+        if allowed(&table, "secrets.list", &[role]) {
+            assert_eq!(answer.status, 200, "{role}: {}", answer.text());
+            may.push(role.clone());
+        } else {
+            assert_error(&answer, 403, "forbidden");
+        }
+    }
+    may.sort();
+    assert_eq!(may, ["admin", "entwickler", "owner"]);
+}
+
+/// `501` is every way a platform has to say that it cannot tell; an older
+/// one does not know the subject and calls it invalid.
+#[test]
+fn a_platform_that_cannot_tell_differs_from_one_that_fails() {
+    for error in [KitError::NoResponders, KitError::Denied("no".into())] {
+        let host = host();
+        host.fail(&SECRETS_LIST, error);
+        assert_error(&owner_get(&host, LIST), 501, "unavailable");
+    }
+    for (code, status) in [
+        ("invalid", 501),
+        ("not-found", 404),
+        ("unavailable", 503),
+        ("rate-limited", 429),
+    ] {
+        let host = host();
+        host.reply(
+            &SECRETS_LIST,
+            json!({"error": {"code": code, "message": "no"}}),
+        );
+        assert_eq!(owner_get(&host, LIST).status, status, "{code}");
+    }
+    // The session still comes first.
+    let host = host();
+    host.fail(&SECRETS_LIST, KitError::NoResponders);
+    host.fail(&IDENTITY_SESSION_GET, KitError::NoResponders);
+    assert_error(&owner_get(&host, LIST), 503, "unavailable");
+}
+
+#[test]
+fn a_list_asks_for_one_app_in_one_environment() {
+    for query in [
+        "",
+        "?project=shop",
+        "?env=prod",
+        "?project=../shop&env=prod",
+        "?project=shop&env=a.b",
+        "?project=shop&env=prod&name=mail-key",
+        "?project=shop&project=b2b&env=prod",
+    ] {
+        let host = host();
+        let answer = owner_get(&host, &format!("{PATH}{query}"));
+        assert_error(&answer, 400, "invalid");
+        assert!(host.calls().is_empty(), "{query}");
+    }
+}
+
+#[test]
+fn an_unchanged_list_is_304() {
+    let host = host();
+    let first = owner_get(&host, LIST);
+    let etag = first.headers["etag"].to_str().unwrap().to_owned();
+    let request = Request::builder()
+        .uri(LIST)
+        .header("cookie", format!("__Host-lf_session={OWNER}"))
+        .header("sec-fetch-site", "same-origin")
+        .header("if-none-match", etag)
+        .body(Body::empty())
+        .unwrap();
+    let again = send_on(&host, request);
+    assert_eq!(again.status, 304);
+    assert_eq!(again.text(), "");
 }

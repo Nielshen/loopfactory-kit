@@ -62,6 +62,14 @@ export function useDeployments(id: string): Snapshot<A.DeploymentPage> {
   return useResource(keyOf('deployments', { params: { id } }), (context) => client.request('deployments', { params: { id }, ...context }));
 }
 
+/** Which secrets an app asks for in one environment, and which are set; reads nothing without a query. */
+export function useSecrets(query: A.SecretsQuery | null): Snapshot<A.SecretList> {
+  const { client } = useRuntime();
+  return useResource(query === null ? null : keyOf('secrets.list', { query }), (context) =>
+    query === null ? Promise.reject(new Error('no app to ask for')) : client.request('secrets.list', { query, ...context }),
+  );
+}
+
 /** "Erneut versuchen": loads a resource again that a screen watches, as its hook names it. */
 export function useRetry(): <K extends ReadRoute>(route: K, ...options: OptionsArg<K>) => void {
   const { cache } = useRuntime();

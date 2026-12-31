@@ -43,6 +43,7 @@ export interface RouteTypes {
   deployments: Io<'GET', '/api/v1/projects/{id}/deployments', A.DeploymentPage, A.DeploymentsQuery>;
   'intents.create': Io<'POST', '/api/v1/intents', A.IntentCreated, never, A.IntentCreateRequest>;
   'intents.status': Io<'GET', '/api/v1/intents/{id}', A.IntentStatus>;
+  'secrets.list': Io<'GET', '/api/v1/secrets', A.SecretList, A.SecretsQuery>;
   'secrets.set': Io<'POST', '/api/v1/secrets', A.SecretSet, never, A.SecretSetRequest>;
   'auth.logout': Io<'POST', '/auth/logout', A.LogoutAnswer>;
 }
@@ -74,6 +75,7 @@ export const ROUTES: { readonly [K in RouteKey]: RouteSpec<K> } = {
   deployments: { method: 'GET', path: '/api/v1/projects/{id}/deployments', answer: G.deployments, keyed: false },
   'intents.create': { method: 'POST', path: '/api/v1/intents', answer: G.intentCreated, keyed: false },
   'intents.status': { method: 'GET', path: '/api/v1/intents/{id}', answer: G.intentStatus, keyed: false },
+  'secrets.list': { method: 'GET', path: '/api/v1/secrets', answer: G.secretList, keyed: false },
   'secrets.set': { method: 'POST', path: '/api/v1/secrets', answer: G.secretSet, keyed: false },
   'auth.logout': { method: 'POST', path: '/auth/logout', answer: G.logout, keyed: false },
 };

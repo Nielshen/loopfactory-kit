@@ -220,6 +220,9 @@ describe("secrets.list", () => {
     expect(list({ ...entry, setAt: null }).ok).toBe(false);
     expect(list({ ...entry, version: -1 }).ok).toBe(false);
     expect(list({ ...entry, reason: undefined }).ok).toBe(false);
+    // The longest that `app.toml` may give.
+    expect(list({ ...entry, reason: `a ${"\u{1F511}".repeat(198)}` }).ok).toBe(true);
+    expect(list({ ...entry, reason: "a".repeat(401) }).ok).toBe(false);
     expect(setAt).toBe(entry.setAt);
   });
 });

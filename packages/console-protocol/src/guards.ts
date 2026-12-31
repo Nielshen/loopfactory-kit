@@ -421,9 +421,10 @@ const VALUES: Record<OpId, Check> = {
     },
   }),
   "secrets.set": reply({ required: { version: uint(1) } }),
+  // The manifest allows 200 characters, and one can be two units of a string.
   "secrets.list": reply({
     required: {
-      items: array(reply({ required: { name: appName, reason: text(200), version: uint() }, optional: { setAt: timestamp } }), 100),
+      items: array(reply({ required: { name: appName, reason: text(400), version: uint() }, optional: { setAt: timestamp } }), 100),
     },
   }),
   "identity.intent.create": intentCreated,

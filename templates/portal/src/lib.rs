@@ -27,6 +27,7 @@
 //! | `GET /api/v1/session`, `/glance`, `/projects`, `/projects/{id}`, `…/monitoring`, `…/deployments` | the console's read routes on the platform capabilities ([`http::routes`]) |
 //! | `GET /api/v1/offen`, `POST …/offen/{id}/actions`, `DELETE …/offen/{id}/actions/{actionId}` | Offen: the items that need the user, ✓, Ignorieren and Rückgängig ([`http::routes::offen`]) |
 //! | `POST /api/v1/secrets` | sets a value of an app's own secret, when `app.toml` asks for `secrets` ([`http::routes::secrets`]) |
+//! | `GET /api/v1/secrets` | which of an app's own secrets are set, their version and since when, under the same condition |
 //! | any other `/api`, `/api/*` | a JSON 404 or 405 |
 //! | all of `/api` | same origin only ([`http::csrf`]) |
 //! | `/auth/login`, `/auth/callback`, `/auth/logout` | sign-in and sign-out through `identity` ([`http::routes::auth`]) |

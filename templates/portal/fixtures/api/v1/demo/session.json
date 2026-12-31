@@ -30,6 +30,7 @@
     "insight.tasks",
     "insight.health",
     "secrets.set",
+    "secrets.list",
     "console.platform.view",
     "console.chat.read",
     "console.chat.send",

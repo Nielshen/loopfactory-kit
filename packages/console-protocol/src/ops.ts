@@ -23,6 +23,7 @@ export const OP_IDS = [
   "insight.tasks",
   "insight.health",
   "secrets.set",
+  "secrets.list",
   "identity.intent.create",
   "identity.intent.status",
   "delivery.intent.create",

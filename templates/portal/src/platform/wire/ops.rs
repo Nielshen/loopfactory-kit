@@ -228,10 +228,17 @@ pub const SECRETS_SET: OpSpec = stable(
     "SetSecretRequest",
     "SetSecret",
 );
+pub const SECRETS_LIST: OpSpec = stable(
+    Secrets,
+    "list",
+    OpKind::Read,
+    "ListSecretsRequest",
+    "SecretList",
+);
 
 /// Every op of v1, in the order of `ops.v1.json`, the reserved intents
 /// included: a test holds this list equal to the file.
-pub const OPS: [OpSpec; 21] = [
+pub const OPS: [OpSpec; 22] = [
     IDENTITY_LOGIN_BEGIN,
     IDENTITY_LOGIN_COMPLETE,
     IDENTITY_SESSION_GET,
@@ -245,6 +252,7 @@ pub const OPS: [OpSpec; 21] = [
     INSIGHT_TASKS,
     INSIGHT_HEALTH,
     SECRETS_SET,
+    SECRETS_LIST,
     reserved(
         Identity,
         "intent.create",

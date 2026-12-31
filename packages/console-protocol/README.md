@@ -48,6 +48,7 @@ import { loadScenario, answer } from "@loopfactory/console-protocol/scenarios";
   | 1 | the first list of ops |
   | 2 | `Environment.site`, a static website's release; the reason codes `asleep` and `waking` |
   | 3 | the capability `secrets` with `secrets.set`, and the kind `write` |
+  | 4 | `secrets.list` |
 
 - **The package version** follows semver on top: an addition is a minor
   release, a fix a patch. A major release of the package means a new wire
@@ -147,6 +148,7 @@ so no body can change an object's prototype when a consumer merges it. A reply i
 | `insight.tasks` | read | owner tasks that are due (secrets to rotate by hand); never a secret value |
 | `insight.health` | read | health per project and environment |
 | `secrets.set` | write | sets a value of an app's own secret; answers its version, never the value |
+| `secrets.list` | read | which of an app's own secrets are set, their version and since when; never a value |
 | `<cap>.intent.create`, `<cap>.intent.status` | intent | **reserved** for writes through the platform's confirm page; not served, refused for everyone |
 
 An environment is named by `name`, unique within its project (`dev`,
@@ -192,15 +194,16 @@ in its `app.toml` names. It goes in only: no op reads one.
 
 - **`version`** is the one the value replaces, `0` for one never set. When
   somebody else set it since, the answer is `conflict` and nothing is written.
-  So a request that comes twice is set once. No op tells the version that is
-  set now: until one does, a console knows it only from its own last answer.
+  So a request that comes twice is set once. `secrets.list` tells the version
+  that is set now.
 - **`value`** is text of at most 32 KiB in UTF-8 (less where most of its
   characters need a `\` in JSON, since a capability may bound the whole body),
   not blank, and of all
   control characters has only tabs and line ends. A capability may drop one
   line end at the very end, which editors add and nobody means.
-- **`not-found`** is an environment that is not the organisation's. Whether an
-  app reads a secret of that name is not checked.
+- **`not-found`** is an environment that is not the organisation's, or a name
+  that the running release does not ask for. A capability that cannot tell the
+  names sets it all the same and says so in its own documentation.
 - **After `timeout`, `unavailable` or `internal`** the value may be set.
   A console says so and does not send it again by itself. Sending the same
   request again does no harm: if the first one went through, the answer is
@@ -215,7 +218,38 @@ in its `app.toml` names. It goes in only: no op reads one.
 - **`owner` and `admin` only.** `platform-admin` is left out on purpose: the
   organisation sets its own secrets.
 
-A session lists `secrets.set` in its `permissions` by its roles alone. Whether
+### What is set
+
+`secrets.list` answers for one app in one environment which secrets its
+running release asks for, and which of them are set.
+
+```jsonc
+{ "project": "shop", "env": "prod" }
+{ "rev": "…", "value": { "items": [
+  { "name": "mail-key", "reason": "Sends the order confirmations.", "version": 3, "setAt": "2026-02-11T10:20:00Z" },
+  { "name": "payment-key", "reason": "Takes the payments of the shop.", "version": 0 }
+] } }
+```
+
+- **Never of the value:** not a part of it, not its length, not a hash, and
+  nothing else the store keeps beside it. `guardReply` ignores fields it does
+  not know, so a capability checks its own answer for this op strictly before
+  it sends it, as for `secrets.set`.
+- **`setAt`** is since when this version is set. Without it there is no value
+  now. The `version` still counts then: a value that is gone keeps its number,
+  and `secrets.set` has to name it.
+- **`name` and `reason`** are what `[secrets]` in the app's `app.toml` says.
+  The names come from the release that runs and not from the store, so one that
+  nobody set is there, and one that no release asks for any more is not.
+- **`not-found`** is an environment that is not the organisation's, or an app
+  that does not run there.
+- **`owner`, `admin` and `entwickler`.** Who builds an app sees what is
+  missing, and only who administers the organisation sets it.
+- **An older platform** does not know the op and answers `invalid`, as for
+  any subject it does not serve, or nothing at all. A console says that it cannot tell what is set and goes on
+  offering to set one.
+
+A session lists `secrets.set` and `secrets.list` in its `permissions` by its roles alone. Whether
 the console has the capability at all is for its `app.toml` and the platform's
 grant to say; without them the call finds no responder.
 
@@ -259,7 +293,7 @@ grant to say; without them the call finds no responder.
 | `demo` | the template's demo world with three accounts: owner and platform-admin, entwickler, lesen |
 | `empty` | a new tenant: no apps, nothing open |
 | `busy` | 60 apps, 400 open alerts and 100 tasks, 250 deploys over five pages |
-| `lesen` | `default` as a reader: owner tasks and setting a secret are `forbidden` |
+| `lesen` | `default` as a reader: owner tasks and the secrets are `forbidden` |
 | `degraded-insight` | `default` with insight timing out |
 | `degraded-delivery` | `default` with no responder for delivery |
 | `identity-down` | `default` with no responder for identity |

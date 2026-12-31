@@ -25,6 +25,7 @@ const PENDING: RouteKey[] = [
   'offen',
   'offen.action',
   'offen.undo',
+  'secrets.list',
   'secrets.set',
 ];
 

@@ -443,6 +443,33 @@ export interface SetSecret {
   version: number;
 }
 
+/** What is set of one app's own secrets in one environment. */
+export interface ListSecretsRequest extends ReadRequest {
+  /** The app, as `delivery` names a project. */
+  project: string;
+  /** One of the organisation's environments, by its name. */
+  env: string;
+}
+
+/**
+ * One secret that the running release asks for. It says nothing of the value:
+ * not a part of it, not its length, not a hash.
+ */
+export interface SecretEntry {
+  /** The secret's name in `app.toml`. */
+  name: string;
+  /** Why the app needs it, as its `app.toml` says. */
+  reason: string;
+  /** The version `secrets.set` names to replace it: 0 for one never set. */
+  version: number;
+  /** Since when this version is set. Absent: there is no value now. */
+  setAt?: Timestamp;
+}
+
+export interface SecretList {
+  items: SecretEntry[];
+}
+
 // ---------------------------------------------------------------------------
 // Reserved: intents, writes through the platform's confirm page. Not served
 // yet; no role may call them.
@@ -488,6 +515,7 @@ export interface OpMap {
   "insight.tasks": { request: TasksRequest; value: Tasks };
   "insight.health": { request: HealthRequest; value: HealthReport };
   "secrets.set": { request: SetSecretRequest; value: SetSecret };
+  "secrets.list": { request: ListSecretsRequest; value: SecretList };
   "identity.intent.create": { request: IntentCreateRequest; value: IntentCreate };
   "identity.intent.status": { request: IntentStatusRequest; value: IntentStatus };
   "delivery.intent.create": { request: IntentCreateRequest; value: IntentCreate };

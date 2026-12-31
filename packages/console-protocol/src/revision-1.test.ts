@@ -61,6 +61,7 @@ describe("a reader of revision 1", () => {
   test("accepts every permission a session lists, also of a capability it does not know", () => {
     const permissions = permissionsFor(ROLES);
     expect(permissions).toContain("secrets.set");
+    expect(permissions).toContain("secrets.list");
     expect(permissions.filter((id) => !RevisionOne.permission.test(id))).toEqual([]);
   });
 

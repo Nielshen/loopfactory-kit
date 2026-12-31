@@ -607,7 +607,7 @@ change: `ROUTES_GEN=write cargo test --test routes_read`).
 
 `POST /api/v1/secrets` (`src/http/routes/secrets.rs`) and the page Secrets in
 the gear (`web/src/screens/admin/secrets.tsx`) set one value of an app's own
-secret. **Both are off** in the template, because a platform that does not know
+secret; `GET /api/v1/secrets?project=&env=` says which ones are set. **Both are off** in the template, because a platform that does not know
 the capability refuses an `app.toml` that asks for it. To switch them on, once
 the platform offers `secrets` and grants the portal `lf.cap.secrets.v1.>`, add
 the word at the end of the list in `app.toml`:
@@ -619,23 +619,33 @@ platform = ["identity", "delivery", "insight", "secrets"]
 Nothing else: the file is built into the server (`src/settings.rs`), and without
 the word the route is `404` and the session has no feature `secrets`. With it,
 the server adds the feature for a session that may call `secrets.set` (the roles
-`owner` and `admin`).
+`owner` and `admin`) or `secrets.list` (also `entwickler`, who sees the list and
+gets no form).
 
 - **The value** stands in the body alone and goes into no answer, log line,
   error text or cache. A body that does not parse is `400 invalid` without the
   parser's text, which quotes what it could not read. The page keeps the value
   in its field only, hides it, and empties the field before the request leaves.
 - **What it replaces:** a request names the version it replaces, 0 for a value
-  never set; another version set is `409`. No op tells which secrets there are
-  or their versions, so the page lists none. It knows a version only from an
-  answer this tab got. For any other value that is set already, it offers a
-  second button, and the person names the version.
+  never set; another version set is `409`. The page names the version it showed
+  when somebody turned to the secret, not one that came up while they typed.
+  After a `409` it reads the list again and offers a second button for the
+  version that is there now.
+- **What is set:** the list has, per secret that the running release asks for,
+  its name and reason, the version, and the time since when it is set; no
+  time means that there is no value. Nothing else is passed on, whatever the
+  platform adds.
+- **A platform without the list:** its session names no permission
+  `secrets.list`, so the page does not ask. If the page asks all the same, a
+  platform that does not know the op answers `invalid`, and the route `501`.
+  In both cases, and when the list fails, the page says that it cannot tell
+  what is set; the person types the name and, after a `409`, the version.
 - **What the tab keeps** (`web/src/lib/secret-log.ts`): the place, the version
   and the outcome of what was sent, never the value. It is in memory only, for
   one person in one organisation. So an outcome that comes after somebody left
   the page, or beside a session that expired, is still shown. A sign-out, in
   any tab, and a session of somebody else drop it.
-- **It is sent once.** The answer says what happened to the value:
+- **A value is sent once.** The answer says what happened to the value:
 
 | Answer | The value |
 |---|---|

@@ -174,6 +174,7 @@ const LAZY = [
   'src/components/palette.tsx',
   'src/components/panel.tsx',
   'src/components/shortcut-help.tsx',
+  'src/screens/admin/secret-list.tsx',
   'src/screens/admin/secrets.tsx',
   'src/screens/files/files.tsx',
   'src/screens/projects/monitoring.tsx',

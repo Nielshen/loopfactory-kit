@@ -1,5 +1,5 @@
-//! `secrets`: sets a value of an app's own secret. The value goes in and
-//! never comes out.
+//! `secrets`: sets a value of an app's own secret, and says which are set.
+//! A value goes in and never comes out.
 //!
 //! This server passes the value on and keeps it nowhere: [`SetSecretRequest`]
 //! does not show it through `{:?}`, and a failure carries no text of the
@@ -11,7 +11,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
-use super::wire::{Check, Problem, SECRETS_SET, require};
+use super::wire::{Check, Problem, Read, SECRETS_LIST, SECRETS_SET, Timestamp, check_all, require};
 use super::{Clock, Platform, PlatformError};
 use crate::kit::Host;
 
@@ -23,11 +23,25 @@ pub trait Secrets: Send + Sync + 'static {
         &self,
         request: &SetSecretRequest,
     ) -> impl Future<Output = Result<SetSecret, PlatformError>> + Send;
+
+    /// The secrets that one app's running release asks for, and which of
+    /// them are set; never a value.
+    fn list_secrets(
+        &self,
+        request: &ListSecretsRequest,
+    ) -> impl Future<Output = Result<Read<SecretList>, PlatformError>> + Send;
 }
 
 impl<H: Host + Clock> Secrets for Platform<H> {
     async fn set_secret(&self, request: &SetSecretRequest) -> Result<SetSecret, PlatformError> {
         self.act(&SECRETS_SET, request).await.map_err(without_text)
+    }
+
+    async fn list_secrets(
+        &self,
+        request: &ListSecretsRequest,
+    ) -> Result<Read<SecretList>, PlatformError> {
+        self.read(&SECRETS_LIST, request).await
     }
 }
 
@@ -92,5 +106,51 @@ pub struct SetSecret {
 impl Check for SetSecret {
     fn check(&self) -> Result<(), Problem> {
         require(self.version >= 1, "version")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
+pub struct ListSecretsRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_rev: Option<String>,
+    pub project: String,
+    pub env: String,
+}
+
+/// One secret that the running release asks for. A field the protocol does
+/// not know is dropped here and reaches no browser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
+pub struct SecretEntry {
+    pub name: String,
+    pub reason: String,
+    /// The version the next value replaces; 0 for one never set.
+    pub version: u32,
+    /// Since when this version is set; absent when there is no value now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_at: Option<Timestamp>,
+}
+
+impl Check for SecretEntry {
+    fn check(&self) -> Result<(), Problem> {
+        require(!self.name.is_empty(), "name")?;
+        require(!self.reason.trim().is_empty(), "reason")?;
+        require(self.version >= 1 || self.set_at.is_none(), "setAt")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(missing_docs, reason = "a wire type of ops.v1.json, documented there")]
+pub struct SecretList {
+    pub items: Vec<SecretEntry>,
+}
+
+impl Check for SecretList {
+    fn check(&self) -> Result<(), Problem> {
+        check_all("items", &self.items)
     }
 }

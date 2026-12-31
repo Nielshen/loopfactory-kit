@@ -21,7 +21,7 @@ export interface SecretAttempt {
   readonly place: SecretPlace;
   /** The version the request named. */
   readonly named: number;
-  /** Whether a person named that version, not this tab. */
+  /** Whether that version came from elsewhere than this tab's own sends: a person named it, or the list did. */
   readonly typed: boolean;
   /** Whether an attempt before it, for the same place, is still open. */
   readonly unclear: boolean;

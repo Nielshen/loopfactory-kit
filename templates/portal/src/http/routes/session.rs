@@ -4,7 +4,7 @@
 //!
 //! `features` are `identity`'s, but for `secrets`: the portal lists it
 //! itself, when its `app.toml` asks for the capability and the session may
-//! call `secrets.set`.
+//! call `secrets.set` or `secrets.list`.
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use crate::Ambient;
 use crate::kit::Host;
 use crate::platform::Identity;
 use crate::platform::identity::{self, Role};
-use crate::platform::wire::{Capability, SECRETS_SET};
+use crate::platform::wire::{Capability, SECRETS_LIST, SECRETS_SET};
 use crate::settings::BUILD;
 
 /// The pulse's slowest cadence while the tab is visible, not focused.
@@ -36,13 +36,16 @@ pub async fn get<H: Host + Ambient>(
     let platform = platform(&host, &parts);
     respond(
         checked(platform.session_get().await, SESSION.needs).map(|session| {
-            let secrets = host.asks_for(Capability::Secrets) && allows(&session, &SECRETS_SET);
+            let secrets = host.asks_for(Capability::Secrets)
+                && [&SECRETS_SET, &SECRETS_LIST]
+                    .iter()
+                    .any(|op| allows(&session, op));
             answer(&session_of(with_secrets(session, secrets)), None)
         }),
     )
 }
 
-/// The feature whose page sets an app's own secret.
+/// The feature whose page shows an app's own secrets and sets them.
 const SECRETS: &str = "secrets";
 
 /// The session with the feature [`SECRETS`] exactly when `listed`: this

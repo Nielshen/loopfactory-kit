@@ -200,6 +200,33 @@ describe("secrets.set", () => {
   });
 });
 
+describe("secrets.list", () => {
+  const entry = { name: "mail-key", reason: "Sends order confirmations.", version: 3, setAt: "2026-02-11T10:20:00Z" };
+  const list = (...items: unknown[]) => guardReply("secrets.list", { rev: "r1", value: { items } });
+
+  test("takes the app and the environment, and no name", () => {
+    expect(guardRequest("secrets.list", { project: "shop", env: "prod" }).ok).toBe(true);
+    expect(guardRequest("secrets.list", { project: "shop", env: "prod", ifRev: "r1" }).ok).toBe(true);
+    expect(problems(guardRequest("secrets.list", { env: "prod" }))).toEqual(["project: required"]);
+    expect(guardRequest("secrets.list", { project: "shop", env: "prod", name: "mail-key" }).ok).toBe(false);
+    expect(guardRequest("secrets.list", { project: "../shop", env: "prod" }).ok).toBe(false);
+  });
+
+  test("answers a name, its reason and its version, and a time only for one that is set", () => {
+    const { setAt, ...unset } = entry;
+    expect(list().ok).toBe(true);
+    expect(list(entry, { ...unset, name: "payment-key", version: 0 }, { ...unset, name: "gone-key" }).ok).toBe(true);
+    expect(list({ ...entry, setAt: "yesterday" }).ok).toBe(false);
+    expect(list({ ...entry, setAt: null }).ok).toBe(false);
+    expect(list({ ...entry, version: -1 }).ok).toBe(false);
+    expect(list({ ...entry, reason: undefined }).ok).toBe(false);
+    // The longest that `app.toml` may give.
+    expect(list({ ...entry, reason: `a ${"\u{1F511}".repeat(198)}` }).ok).toBe(true);
+    expect(list({ ...entry, reason: "a".repeat(401) }).ok).toBe(false);
+    expect(setAt).toBe(entry.setAt);
+  });
+});
+
 describe("guardReply", () => {
   const project = { id: "shop", kind: "app", name: "Shop", health: "ok", environments: [] };
 

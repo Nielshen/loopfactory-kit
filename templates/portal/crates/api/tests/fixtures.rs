@@ -121,6 +121,7 @@ const FIXTURES: &[(&str, Check)] = &[
     ("secrets.set.json", |n| {
         let _set: SecretSet = round_trip(n);
     }),
+    ("secrets.list.json", |n| drop(round_trip::<SecretList>(n))),
     ("error.json", |n| drop(round_trip::<ErrorEnvelope>(n))),
     ("auth.logout.json", |n| drop(round_trip::<LogoutAnswer>(n))),
 ];

@@ -58,6 +58,7 @@ describe("ops.v1.json", () => {
       "insight.tasks",
       "insight.health",
       "secrets.set",
+      "secrets.list",
     ]);
     for (const cap of CAPABILITIES) {
       expect(OP_IDS).toContain(`${cap}.intent.create` as never);
@@ -145,6 +146,11 @@ describe("allowed", () => {
     expect(allowed("secrets.set", ["platform-admin", "entwickler", "lesen"])).toBe(false);
     expect(allowed("secrets.set", [])).toBe(false);
     expect(allowed("secrets.set", undefined)).toBe(false);
+  });
+
+  test("who builds the apps sees what is set, and nobody of the platform", () => {
+    expect(ROLES.filter((role) => allowed("secrets.list", [role]))).toEqual(["owner", "admin", "entwickler"]);
+    expect(allowed("secrets.list", [])).toBe(false);
   });
 
   test("denies an id without a row, for every role", () => {

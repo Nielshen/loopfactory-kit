@@ -432,6 +432,10 @@ export const intentStatus = obj<A.IntentStatus>({
   state: oneOf<A.IntentState>({ pending: 0, confirmed: 0, expired: 0, failed: 0 }, 'pending'),
 });
 
+export const secretList = obj<A.SecretList>({
+  items: arr(obj<A.SecretEntry>({ name: str, reason: str, version: count, setAt: opt(str) })),
+});
+
 export const secretSet = obj<A.SecretSet>({ version: positive });
 
 export const logout = obj<A.LogoutAnswer>({ endSessionUrl: opt(str) });

@@ -67,6 +67,6 @@ pub use projects::{
     Panel, PanelName, PanelUnit, Project, ProjectKind, ProjectList, Site, Version, WorkloadStatus,
 };
 pub use pulse::{ChannelPulse, OffenCounts, Pulse, PulseQuery, PulseRevs, SectionState, Sections};
-pub use secrets::{SecretSet, SecretSetRequest};
+pub use secrets::{SecretEntry, SecretList, SecretSet, SecretSetRequest, SecretsQuery};
 pub use session::{Organisation, PollHints, Session, User};
 pub use validate::{DEFAULT_LIMIT, MAX_LIMIT, is_cursor, is_id};

@@ -332,8 +332,8 @@ docker build -f apps/portal/Containerfile apps/portal    # in the product repo
 ```
 
 It is this template with the packages it needs in `packages/`, a
-`bun.lock` with the kit's versions, and `kit.lock`. Nothing outside it is
-needed, and no build argument; `LF_BUILD` names the build, else the UI's
+`bun.lock` with the kit's versions, the kit's licence, and `kit.lock`.
+Nothing outside it is needed, and no build argument; `LF_BUILD` names the build, else the UI's
 hash does. Put your host into `app.toml` before the first build.
 `lf-kit update` brings a newer template, but not newer `packages/` nor
 `bun.lock`: take those from a directory written anew at the same commit.
@@ -886,7 +886,8 @@ mock module, and decodes every scenario through the guards.
   `deny.toml` is protected, so renamed by hand it is a change `lf-kit
   verify` reports.
 - A directory of `scripts/portal-alone.ts` needs neither of the next two
-  steps, only `bun install` at its root.
+  steps, only `bun install` at its root. That fails if a `package.json`
+  further up lists the directory in its `workspaces`: leave it out there.
 - Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so

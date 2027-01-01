@@ -7,7 +7,7 @@
  *   bun scripts/portal-alone.ts <empty directory>
  *
  * It takes this repository's last commit, so the same commit gives the same
- * bytes, and uncommitted changes are left out. Three things differ from
+ * bytes, and uncommitted changes are left out (it says so). Three things differ from
  * `templates/portal` with its `kit.lock`: the workspace packages it needs lie
  * in `packages/`, `bun.lock` is the kit's without what only others need, and
  * the `Containerfile` builds in its own directory. The crates and
@@ -41,9 +41,8 @@ interface Lock {
 export async function writePortal(dir: string): Promise<string> {
   const commit = await resolveCommit(repo, 'HEAD');
   const portal = await snapshot(commit, PORTAL);
-  const shown = await run(['git', ...repo.args, 'show', `${commit}:bun.lock`], { env: repo.env });
-  if (shown.code !== 0) throw new Error('the kit has no bun.lock');
-  const { text, packages } = lockOf(new TextDecoder().decode(shown.stdout));
+  const { text, packages } = lockOf(await git('show', `${commit}:bun.lock`));
+  const licence = await git('show', `${commit}:LICENSE.md`);
 
   await createCopy({ dir, snapshot: portal });
   for (const path of packages)
@@ -53,6 +52,7 @@ export async function writePortal(dir: string): Promise<string> {
       await writeFile(target, file.text, { mode: file.executable ? 0o755 : 0o644 });
     }
   await writeFile(join(dir, 'bun.lock'), text);
+  await writeFile(join(dir, 'LICENSE-loopfactory-kit.md'), licence);
 
   const manifest = JSON.parse(portal.files.get('package.json')?.text ?? '') as object;
   await writeFile(
@@ -64,6 +64,22 @@ export async function writePortal(dir: string): Promise<string> {
   if (parts.length !== 3) throw new Error('the Containerfile does not name its directory in two stages');
   await writeFile(join(dir, 'Containerfile'), parts.join('ARG APP=.\n'));
   return commit;
+}
+
+async function git(...args: string[]): Promise<string> {
+  const { code, stdout, stderr } = await run(['git', ...repo.args, ...args], { env: repo.env });
+  if (code !== 0) throw new Error(`git ${args.join(' ')}: ${stderr}`);
+  return new TextDecoder().decode(stdout);
+}
+
+/** What the written directory does not show about the commit it is from. */
+async function warnings(commit: string): Promise<readonly string[]> {
+  const changed = await git('status', '--porcelain', '--', PORTAL, 'packages', 'bun.lock');
+  const remote = await git('branch', '--remotes', '--contains', commit);
+  return [
+    ...(changed === '' ? [] : ['uncommitted changes are left out']),
+    ...(remote === '' ? ['the commit is on no remote branch: `lf-kit update` needs it there'] : []),
+  ];
 }
 
 async function snapshot(commit: string, path: string): Promise<Snapshot> {
@@ -108,6 +124,8 @@ export function lockOf(kit: string): { readonly text: string; readonly packages:
   for (const path of own) visit(lock.workspaces[path]?.name ?? '');
 
   const root = lock.workspaces[PORTAL]?.name;
+  const nested = [...packages].find((key) => key.startsWith(`${root}/`));
+  if (nested !== undefined) throw new Error(`the portal has a version of its own, which this script cannot move: ${nested}`);
   const moved = (path: string): string => (path === PORTAL ? '' : path.replace(`${PORTAL}/`, ''));
   const blocks = [...kit.matchAll(/^ {4}"([^"]*)": (\{\n(?:.*\n)*?) {4}\},\n/gm)]
     .filter(([, path = '']) => workspaces.has(path))
@@ -137,12 +155,14 @@ function resolve(packages: Lock['packages'], from: string, name: string): string
 
 if (import.meta.main) {
   const [dir, ...rest] = process.argv.slice(2);
-  if (dir === undefined || rest.length > 0) {
+  if (dir === undefined || dir.startsWith('-') || rest.length > 0) {
     console.error('usage: bun scripts/portal-alone.ts <empty directory>');
     process.exit(2);
   }
   try {
-    console.log(`the portal at ${await writePortal(dir)} lies in ${dir}`);
+    const commit = await writePortal(dir);
+    console.log(`the portal at ${commit} lies in ${dir}`);
+    for (const warning of await warnings(commit)) console.error(`note: ${warning}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

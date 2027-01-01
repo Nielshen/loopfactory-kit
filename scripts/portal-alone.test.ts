@@ -41,7 +41,7 @@ test('its image is built in its own directory, and its protected files are the t
 });
 
 // As the Containerfile's first stage; the image in CI covers the crates.
-test('it installs with the lockfile frozen and builds its UI, with nothing of the kit above it', async () => {
+test('it installs with the lockfile frozen, builds its UI and passes its tests, with nothing of the kit above it', async () => {
   // `bun test` sets NODE_ENV, which would give the pages a development build.
   const { NODE_ENV: _, ...env } = process.env as Record<string, string>;
   const bun = async (...args: string[]) => {
@@ -51,4 +51,5 @@ test('it installs with the lockfile frozen and builds its UI, with nothing of th
   await bun('install', '--frozen-lockfile', '--ignore-scripts');
   await bun('run', '--cwd', 'web', 'build');
   expect(await readdir(join(dir, 'web/dist'))).toContain('index.html');
-}, 120_000);
+  await bun('run', '--cwd', 'web', 'test');
+}, 240_000);

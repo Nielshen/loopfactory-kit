@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import axe from 'axe-core';
@@ -14,7 +15,11 @@ import { FilesProvider, type FilesSource } from '@/screens/files/source';
 import { createMockFilesApi, mockUploader } from './files-api';
 
 const FIXTURES = join(import.meta.dir, '../../fixtures/api/v1');
-const PROTOCOL = join(import.meta.dir, '../../../../packages/console-protocol/v1/scenarios');
+// Through the installed package: a portal that stands alone has it elsewhere.
+const PROTOCOL = join(
+  dirname(fileURLToPath(import.meta.resolve('@loopfactory/console-protocol/v1/ops.v1.json'))),
+  'scenarios',
+);
 
 /** The BFF fixtures of a scenario, as the fixture responder reads them. */
 export function scenario(name: string): Record<string, unknown> {

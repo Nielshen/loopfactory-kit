@@ -234,7 +234,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # The portal's image: it builds, and starts as the platform runs it: not
+  # The portal's image: it builds from the directory that stands alone, as in
+  # a product repository, and starts as the platform runs it: not
   # root, a read-only root file system, no capabilities. Without a NATS
   # server it serves the UI and answers the health check; the smoke test
   # above covers the rest. The image is not pushed.
@@ -246,14 +247,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -f templates/portal/Containerfile --build-arg LF_BUILD=ci -t portal:ci .
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun scripts/portal-alone.ts "$RUNNER_TEMP/portal"
+      - run: docker build -f "$RUNNER_TEMP/portal/Containerfile" -t portal:ci "$RUNNER_TEMP/portal"
+      # The section cargo-auditable writes, which a scanner reads.
+      - name: The server names the crates it is built from
+        run: |
+          docker cp "$(docker create portal:ci)":/server server
+          objcopy --dump-section .dep-v0=crates server /dev/null
+          bun -e 'console.log(require("node:zlib").inflateSync(require("node:fs").readFileSync("crates")).toString())' | grep -F '"name":"async-nats"'
       - name: The image starts, answers and stops
         run: |
           docker run -d --name portal --read-only --cap-drop ALL --security-opt no-new-privileges \
             --memory 256m --cpus 0.5 -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -e NATS_URL=nats://127.0.0.1:4222 portal:ci
           trap 'docker logs portal' EXIT
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/healthz
-          curl -fsS -o /dev/null http://127.0.0.1:8080/
+          # Not in a pipe, which would hide that the page answers with an error.
+          curl -fsS -D headers -o /dev/null http://127.0.0.1:8080/
+          grep -Ei '^lf-build: [0-9a-f]{16}' headers
           test "$(docker inspect -f '{{.Config.User}}' portal)" = 1000:1000
           docker stop -t 20 portal
           test "$(docker inspect -f '{{.State.ExitCode}}' portal)" = 0

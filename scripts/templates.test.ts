@@ -120,6 +120,9 @@ test('the portal image is a static binary alone, not root, on pinned bases', asy
   expect(bases[1]).toMatch(new RegExp(`^rust:${RegExp.escape(channel)}-alpine@sha256:[0-9a-f]{64}$`));
   expect(file).toContain(`RUSTUP_TOOLCHAIN=${channel} `);
   expect(bases[2]).toBe('scratch');
+  // The crates stand in the binary, for a scanner; the tool is pinned.
+  expect(file).toMatch(/^RUN cargo install cargo-auditable --version \d+\.\d+\.\d+ --locked$/m);
+  expect(file).toContain('cargo auditable build --release --locked ');
   // The UI is built with the Bun the kit pins, as the bun-app template's pages are.
   expect(await read('bun-app', 'Containerfile')).toContain(`FROM ${bases[0]} AS pages\n`);
   // What ships: one file, one user, the console's port and the probes'.

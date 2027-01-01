@@ -186,7 +186,8 @@ value. A change needs a restart. The two files are the exception: what
 | `BIND` | the address both listen on | `0.0.0.0` |
 
 `LF_BUILD`, the build's id in the header `Lf-Build`, is read when the
-server is built, not when it runs.
+server is built, not when it runs; the image has a default (see "The
+image").
 
 **Rotating the NATS user:** mount the creds file as a volume (see below)
 and replace it before the old user
@@ -317,13 +318,29 @@ binary into an empty image. It runs as user 1000 and writes nothing, so
 the root file system can be read-only. The base images are pinned by
 digest; the Rust image and `rust-toolchain.toml` name the same version.
 
-The build context is the root of the repository, since the UI uses
-workspace packages:
+`cargo auditable` writes the list of crates into the binary, so a scanner
+such as Trivy can tell which advisories concern it: the image holds no
+operating system and no package list. It is a tool of the build only,
+pinned in `Containerfile`.
+
+The UI uses workspace packages of the kit. So build from a directory that
+stands alone, which a script of the kit writes from its last commit:
 
 ```sh
-docker build -f templates/portal/Containerfile --build-arg LF_BUILD=<id> .   # in the kit
-docker build -f apps/<name>/Containerfile --build-arg APP=apps/<name> .      # in a product repo
+bun scripts/portal-alone.ts <product repo>/apps/portal   # empty or missing
+docker build -f apps/portal/Containerfile apps/portal    # in the product repo
 ```
+
+It is this template with the packages it needs in `packages/`, a
+`bun.lock` with the kit's versions, and `kit.lock`. Nothing outside it is
+needed, and no build argument; `LF_BUILD` names the build, else the UI's
+hash does. Put your host into `app.toml` before the first build.
+`lf-kit update` brings a newer template, but not newer `packages/` nor
+`bun.lock`: take those from a directory written anew at the same commit.
+
+A product repo that holds the packages in a workspace of its own builds
+from its root: `docker build -f apps/<name>/Containerfile --build-arg
+APP=apps/<name> .`
 
 ## The routes
 
@@ -868,6 +885,8 @@ mock module, and decodes every scenario through the guards.
   the new name in all three already, and `kit.lock` records it;
   `deny.toml` is protected, so renamed by hand it is a change `lf-kit
   verify` reports.
+- A directory of `scripts/portal-alone.ts` needs neither of the next two
+  steps, only `bun install` at its root.
 - Replace each `"@loopfactory/…": "workspace:*"` in `web/package.json`
   (`console-protocol`, `files`, `tokens`) with a pinned version. The Rust
   tests read `@loopfactory/console-protocol` from `web/node_modules`, so

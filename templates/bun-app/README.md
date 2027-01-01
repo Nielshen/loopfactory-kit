@@ -203,7 +203,7 @@ answers from memory: no path of a request reaches the file system.
   no request can reach, when an option is not valid, or past a limit: 2,000 files,
   8 MiB for one, 32 MiB for all, which stay in memory (`maxFiles`, `maxFileBytes`,
   `maxBytes`). Large downloads do not belong here: the platform ends an answer
-  after 25 s.
+  after 25 s, or the longer time that it is set to.
 - **A page loads and calls only what comes from the app itself:** no script or
   style in the HTML, no other host, no frame around it. A page that needs more
   says in the console of the browser what was refused. Add just that:

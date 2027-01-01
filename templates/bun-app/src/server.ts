@@ -47,8 +47,10 @@ export function createServer(handler: (request: Request) => Promise<Response>, o
     port,
     hostname,
     fetch: handler,
-    // Above the limits of a query and an outgoing request, so they answer first.
-    idleTimeout: 30,
+    // How long a connection may be silent, also before its answer begins: the
+    // most Bun allows. A query and an outgoing request end earlier, with a
+    // reason, unless their own limit is set higher.
+    idleTimeout: 255,
     // Never Bun's page with the source of an error, also without NODE_ENV=production.
     development: false,
     // Each endpoint has its own, smaller limit.

@@ -15,7 +15,7 @@ export interface Begun {
 /** Writes an `app.toml` for each app in a directory that has none. */
 export async function init(dir: string): Promise<Begun[]> {
   const begun: Begun[] = [];
-  for (const app of await appsOf(dir)) {
+  for (const app of (await appsOf(dir)).apps) {
     const file = `${app.prefix}app.toml`;
     const repo = await readRepo(app.dir);
     const text = repo.names.has("app.toml") ? undefined : manifestFor(look(repo));

@@ -79,7 +79,7 @@ export function look(repo: Repo): Facts {
 
   const hosts = new Map<string, Place>();
   // A quote in front, so a link in a text or a page's `href` does not count; no name and password in front of the host.
-  for (const { file, line, match } of matches(code, /(?<!href=\{?|src=\{?)["'`]https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=[/"'`:?]|$)/g)) {
+  for (const { file, line, match } of matches(code, /(?<!href=\{?|src=\{?)["'`]https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=(?::\d+)?(?:[/"'`?]|$))/g)) {
     const host = match[1] ?? "";
     if (!NO_SERVICE.test(host) && !hosts.has(host)) hosts.set(host, { file, line });
   }
@@ -106,7 +106,7 @@ export function look(repo: Repo): Facts {
 }
 
 function localOnly(code: readonly RepoFile[], starts: readonly RepoFile[]): Facts["localOnly"] {
-  const said = first(code, /\.listen\([^)]*["'](?:127\.0\.0\.1|localhost)["']|\b(?:host|hostname)\s*[=:]\s*["'](?:127\.0\.0\.1|localhost)["']/g) ?? first(starts, /--(?:host|bind|hostname)[= ",]+(?:127\.0\.0\.1|localhost)|\bHOSTNAME[= ]"?(?:127\.0\.0\.1|localhost)/g);
+  const said = first(code, /\.listen\([^)]{0,200}["'](?:127\.0\.0\.1|localhost)["']|\b(?:host|hostname)\s*[=:]\s*["'](?:127\.0\.0\.1|localhost)["']/g) ?? first(starts, /--(?:host|bind|hostname)[= ",]+(?:127\.0\.0\.1|localhost)|\bHOSTNAME[= ]"?(?:127\.0\.0\.1|localhost)/g);
   if (said) return said;
   // These two take 127.0.0.1 unless told otherwise.
   for (const { file, line, match } of matches(starts, /^.*\b(?:uvicorn|flask)\b.*$/g)) {
@@ -137,9 +137,23 @@ function pythonPackages(repo: Repo): string[] {
   );
 }
 
-/** The names alone: what stands behind `=` may be a real value, also in an example. */
+/** The names alone: what stands behind `=` may be a real value, also in an example, and go on over several lines. */
 function exampleNames(repo: Repo): string[] {
   const text = [".env.example", ".env.sample", ".env.template"].map((name) => repo.text(name)).find((found) => found !== undefined) ?? "";
-  const names = [...text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=/gm)].map(([, name]) => name ?? "");
+  const names: string[] = [];
+  /** What ends the value that is still open. One that never ends hides the names behind it, rather than showing a piece of it. */
+  let end: string | undefined;
+  for (const line of text.split("\n")) {
+    const bare = line.replaceAll(/\\./g, "");
+    if (end !== undefined) {
+      if (bare.includes(end)) end = undefined;
+      continue;
+    }
+    const [, name, value = ""] = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=(?!=)\s*(.*)$/.exec(bare) ?? [];
+    if (name !== undefined) names.push(name);
+    const quote = /^["'`]/.exec(value)?.[0];
+    if (quote !== undefined) end = value.includes(quote, 1) ? undefined : quote;
+    else if (bare.includes("-----BEGIN") && !bare.includes("-----END")) end = "-----END";
+  }
   return [...new Set(names)].filter((name) => !ALWAYS_SET.test(name) && !IN_THE_PAGE.test(name) && name !== "DATABASE_URL" && !/^(?:PG|POSTGRES)[A-Z_]+$/.test(name));
 }

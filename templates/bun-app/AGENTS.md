@@ -16,7 +16,9 @@ short rules with measured figures.
 
 The command is `lf` from
 [loopfactory-kit](https://github.com/Nielshen/loopfactory-kit/tree/main/packages/lf).
-It works on this machine alone and never opens a `.env`:
+It works on this machine alone and never opens a `.env`. It is not on npm (the `lf`
+there is another program): from a clone of the kit, after `bun install`, `lf` below
+is `bun packages/lf/src/cli.ts`, with this directory behind `init` or `check`.
 
 1. `lf init`: writes `app.toml` if there is none, and says what the app still needs.
 2. Change the code, then `lf check --json`, until `faults` is empty. Look at each

@@ -1,4 +1,5 @@
 /** What is in an app's directory, read without following a link and without opening a file that may hold a secret. */
+import type { Dirent } from "node:fs";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -22,11 +23,12 @@ export interface Repo {
 
 /** Made by tools, or somebody else's. */
 const SKIPPED = new Set(["node_modules", "bower_components", "vendor", "venv", "env", "__pycache__", "site-packages", "target", "dist", "build", "out", "coverage"]);
+const MIGRATIONS = "migrations/";
 const MAX_FILES = 5000;
 const MAX_BYTES = 512 * 1024;
 
 const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|go|rs|rb|php|java|kt|cs|exs?)$/;
-const NOT_THE_APP = /(?:^|\/)(?:tests?|__tests__|spec|e2e|fixtures|examples?|docs|stories|scripts)\/|[._](?:test|spec|stories|config)\.[^/]+$|(?:^|\/)(?:test_[^/]*|conftest)\.py$|\.d\.ts$/;
+const NOT_THE_APP = /(?:^|\/)(?:tests?|__tests__|spec|e2e|fixtures|examples?|docs|stories|scripts)\/|[._](?:test|spec|stories|config)\.[^/]+$|(?:^|\/)(?:test_[^/]*|conftest)\.py$|(?:^|\/)test-[^/]*$|\.d\.ts$/;
 /**
  * Opened beside the code. A list of what is opened, not of what is not: a
  * `.env`, a key or a dump is never read, whatever it is called.
@@ -40,14 +42,31 @@ export async function readRepo(dir: string): Promise<Repo> {
   let partly = false;
 
   const open = async (path: string): Promise<void> => {
-    if ((await lstat(join(dir, path))).size > MAX_BYTES) partly = true;
-    else texts.set(path, await readFile(join(dir, path), "utf8"));
+    try {
+      if ((await lstat(join(dir, path))).size > MAX_BYTES) partly = true;
+      else texts.set(path, await readFile(join(dir, path), "utf8"));
+    } catch (error) {
+      // Without one of these the answer would be wrong, without some code it is only shorter.
+      if (OPENED.test(path)) throw error;
+      partly = true;
+    }
   };
   const walk = async (folder: string): Promise<void> => {
-    const entries = (await readdir(join(dir, folder), { withFileTypes: true })).toSorted((a, b) => (a.name < b.name ? -1 : 1));
-    for (const entry of entries) {
+    // The faults come from these two: read first and whole, however much else there is.
+    const needed = folder === "" || folder === MIGRATIONS;
+    let entries: Dirent[];
+    try {
+      entries = await readdir(join(dir, folder), { withFileTypes: true });
+    } catch (error) {
+      if (needed) throw error;
+      partly = true;
+      return;
+    }
+    const rank = (entry: Dirent) => (entry.isDirectory() ? (`${folder}${entry.name}/` === MIGRATIONS ? 1 : 2) : 0);
+    for (const entry of entries.toSorted((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : 1))) {
       const path = folder + entry.name;
-      if (names.size >= MAX_FILES) {
+      const always = needed && (!entry.isDirectory() || `${path}/` === MIGRATIONS);
+      if (!always && names.size >= MAX_FILES) {
         partly = true;
         return;
       }

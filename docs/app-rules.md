@@ -5,10 +5,12 @@ alone: it sends nothing, and it never opens a `.env` file.
 
 ```sh
 bunx --no-install lf init [dir]             # writes app.toml once, and says what the app still needs
-bunx --no-install lf check [dir] [--json]   # exit 0 no faults, 1 faults, 2 wrong use
+bunx --no-install lf check [dir] [--json]   # exit 0 no faults, 1 faults, 2 wrong use or unreadable
 ```
 
-From a clone of this repository it is `bun packages/lf/src/cli.ts check <dir>`.
+From a clone of this repository it is `bun packages/lf/src/cli.ts check <dir>`. It is
+not on npm: the package called `lf` there is somebody else's, so never `bunx lf`
+without `--no-install`.
 
 ```json
 {
@@ -45,7 +47,7 @@ image shows, such as its use of memory, is not seen here.
 |---|---|---|
 | `app/name` | The app's directory in `apps/` has a name the platform does not take | Small letters, digits and `-`, a letter first, at most 32; not `lf` or `source` |
 | `app/recipe` | No `Containerfile` and no `Dockerfile` in the app's directory | Add one. Its server listens on `0.0.0.0:8080` |
-| `app/link` | `app.toml`, the recipe or a migration is a symbolic link | Put the file itself there |
+| `app/link` | `app.toml`, the recipe, a migration or an entry of `apps/` is a symbolic link | A file or folder of its own instead. Look first where it leads: what lies outside the repository may not be meant for it |
 | `render/static` | `kind = "static"`: the platform does not release static sites yet | Until then `kind = "service"`, and a small web server in a container that serves the built files |
 | `manifest/missing` | No `app.toml` | `lf init`, or write the one line `schema = 1` |
 | `manifest/incompatible` | Two fields that do not go together, or something the platform does not run yet | As the message says |
@@ -71,7 +73,7 @@ image shows, such as its use of memory, is not seen here.
 | `manifest/login-address` | The sign-in has no address it could return to | As the message says |
 | `manifest/secret-reason` | A secret without a reason | Two words or more: what it is for, never its value |
 | `manifest/password-file` | A `password_file` that does not exist | `2`, once the code does what it says |
-| `migrations/file-name` | A file in `migrations/` that is not called `0001_name.sql`, or a gap in the numbers | Rename it, or move it out |
+| `migrations/file-name` | A file in `migrations/` that is not called `0001_name.sql`, or a gap in the numbers; or `migrations` is no folder | Rename it, or move it out |
 | `migrations/security-definer` | A function with the rights of its maker | Leave that out |
 | `migrations/concurrently` | `CONCURRENTLY`: all files run in one transaction | The plain statement |
 | `migrations/transaction-control` | `BEGIN`, `COMMIT` and the like | Leave them out |

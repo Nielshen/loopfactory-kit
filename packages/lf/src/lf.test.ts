@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { check } from "./check.ts";
 import { runCli } from "./cli.ts";
 import { IN_ITS_ENV, NEXT, PYTHON, VITE_SUPABASE, type Files } from "./foreign-apps.ts";
 import { init } from "./init.ts";
-import { lineOf } from "./repo.ts";
+import { lineOf, readRepo } from "./repo.ts";
 import { FAULT_RULES, HINT_RULES, OWN_FAULTS } from "./rules.ts";
 
 let dir: string;
@@ -228,6 +228,71 @@ test("no link is followed, so an example that leads to the real .env shows no na
   await symlink(".env", join(dir, ".env.example"));
   await init(dir);
   expect(await manifest()).toBe("schema = 1\n");
+});
+
+test("a value of several lines in .env.example gives no name, not even its last line", async () => {
+  const key = (quote: string) => `SIGN_KEY=${quote}-----BEGIN KEY-----\nMII\nSECRETTAIL=\nq7RtSecretTail9ZkPw==\n-----END KEY-----${quote}\n`;
+  for (const quote of ['"', "'", ""]) {
+    await put({ ".env.example": `${key(quote)}JSON="{\n \\"a\\": 1,\nSECRETTAIL=\n}"\nMAIL_KEY=x\n` });
+    const { text } = await run("init", dir);
+    expect([...(await manifest()).matchAll(/^([a-z-]+) = "TODO/gm)].map(([, name]) => name)).toEqual(["sign-key", "json", "mail-key"]);
+    expect(text.toLowerCase()).not.toContain("secrettail");
+    await rm(join(dir, "app.toml"));
+  }
+});
+
+test("more files than are read: the faults are the same, and the answer says that it is partial", async () => {
+  await put({ ...FINE, "migrations/0001_a.sql": "begin;\ndrop table a;\n" });
+  const { faults } = await check(dir);
+  expect(faults.length).toBeGreaterThan(1);
+  await mkdir(join(dir, "Assets"));
+  await Promise.all(Array.from({ length: 5001 }, (_, at) => writeFile(join(dir, "Assets", `${at}.txt`), "")));
+  expect(await check(dir)).toEqual({ ok: false, faults, hints: [expect.objectContaining({ rule: "app/partly-read" })] });
+  expect((await run("init", dir)).text).toStartWith("app.toml is there already");
+});
+
+test("what the platform refuses beside the files: a link in apps/, and migrations that is no folder", async () => {
+  await put({ "apps/shop/app.toml": "schema = 1\n", "apps/shop/Dockerfile": "FROM a\n", "apps/shop/migrations": "", "apps/README.md": "" });
+  await symlink("shop", join(dir, "apps/blog"));
+  expect((await check(dir)).faults.map(({ rule, file }) => [rule, file])).toEqual([
+    ["app/link", "apps/blog"],
+    ["migrations/file-name", "apps/shop/migrations"],
+  ]);
+});
+
+test("a name in the repository cannot write a line or steer the terminal", async () => {
+  await put({ ...FINE, "migrations/a\nNo faults.\u001b[2J.sql": "select 1;\n" });
+  const { code, text } = await run("check", dir);
+  expect(code).toBe(1);
+  expect(text).toContain("a\\u000aNo faults.\\u001b[2J.sql");
+  expect(text.split("\n")).not.toContain("No faults.");
+});
+
+test("what cannot be read: some code makes the answer partial, app.toml ends it", async () => {
+  await put({ ...FINE, "data/a.ts": "", "secret.ts": "" });
+  await chmod(join(dir, "data"), 0);
+  await chmod(join(dir, "secret.ts"), 0);
+  expect(await rules()).toEqual({ faults: [], hints: ["app/partly-read"] });
+  await chmod(join(dir, "data"), 0o700);
+  await chmod(join(dir, "app.toml"), 0);
+  expect(await run("check", dir, "--json")).toEqual({ code: 2, text: expect.stringContaining("lf check could not go on") });
+  await rm(join(dir, "app.toml"));
+  await mkdir(join(dir, "app.toml"));
+  expect((await run("init", dir)).code).toBe(2);
+});
+
+test("a hostile file does not hold it up", async () => {
+  await put({ ...FINE, "app.toml": `${"\n".repeat(50_000)}schema = 1\n`, "min.js": "a.listen(".repeat(40_000) });
+  const start = performance.now();
+  await check(dir);
+  expect(performance.now() - start).toBeLessThan(2000);
+});
+
+test("what may hold a secret is not opened, whatever it is called", async () => {
+  const closed = [".env", ".env.local", ".env.production", "key.pem", "dump.sql", ".npmrc", "credentials.json"];
+  await put(Object.fromEntries(closed.map((name) => [name, IN_ITS_ENV])));
+  const repo = await readRepo(dir);
+  expect(closed.map((name) => [repo.names.has(name), repo.text(name)])).toEqual(closed.map(() => [true, undefined]));
 });
 
 test("wrong use, and what does not exist yet", async () => {

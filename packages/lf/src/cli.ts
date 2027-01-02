@@ -9,7 +9,7 @@ const USAGE = `usage: lf init [dir]            writes app.toml once and says wha
 
 dir is the repository, . by default. Both work on this machine alone, send
 nothing, and never open a .env file.
-Exit code: 0 no faults (init: done), 1 faults, 2 wrong use.`;
+Exit code: 0 no faults (init: done), 1 faults, 2 wrong use or unreadable.`;
 
 /** Words that are planned, so nobody looks for a mistake of their own. */
 const LATER = new Set(["login", "status", "preview"]);
@@ -41,23 +41,36 @@ export async function runCli(args: readonly string[], { out, err }: Output): Pro
     err(`${dir}: no such directory`);
     return 2;
   }
-  if (command === "check") {
-    const answer = await check(dir);
-    out(json ? JSON.stringify(answer, null, 2) : plain(answer));
-    return answer.ok ? 0 : 1;
+  try {
+    return command === "check" ? await runCheck(dir, json, out) : await runInit(dir, out);
+  } catch (error) {
+    err(`lf ${command} could not go on: ${shown(error instanceof Error ? error.message : String(error))}`);
+    return 2;
   }
+}
+
+async function runCheck(dir: string, json: boolean, out: Output["out"]): Promise<number> {
+  const answer = await check(dir);
+  out(json ? JSON.stringify(answer, null, 2) : plain(answer));
+  return answer.ok ? 0 : 1;
+}
+
+async function runInit(dir: string, out: Output["out"]): Promise<number> {
   for (const { file, text } of await init(dir)) {
-    out(text === undefined ? `${file} is there already and stays as it is.\n` : `Wrote ${file}:\n\n${text.replaceAll(/^(?=.)/gm, "  ")}`);
+    out(text === undefined ? `${shown(file)} is there already and stays as it is.\n` : `Wrote ${shown(file)}:\n\n${text.replaceAll(/^(?=.)/gm, "  ")}`);
   }
   out(`${plain(await check(dir))}\n\nNo file shows these:\n${NOT_SEEN.map((line) => `- ${line}`).join("\n")}\n\nChange the code, then run lf check until it finds no faults.`);
   return 0;
 }
 
+/** Names of files and packages are the repository's: they must not steer the terminal or pass for a line of ours. */
+const shown = (text: string): string => text.replaceAll(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, (found) => `\\u${(found.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`);
+
 function plain({ faults, hints }: Answer): string {
   const several = new Set([...faults, ...hints].map(({ app }) => app)).size > 1;
   const line = ({ rule, app, file, line: at, message, fix }: Said): string => {
     const where = file === undefined ? (several ? `${app}: ` : "") : `${file}${at === undefined ? "" : `:${at}`}: `;
-    return `- ${where}${message} (${rule})${fix === undefined ? "" : `\n  Fix: ${fix}`}`;
+    return `- ${shown(`${where}${message}`)} (${rule})${fix === undefined ? "" : `\n  Fix: ${shown(fix)}`}`;
   };
   const part = (title: string, said: readonly Said[]) => (said.length === 0 ? [] : [`${title}\n${said.map(line).join("\n")}`]);
   return [...(faults.length === 0 ? ["No faults."] : part(`${faults.length} ${faults.length === 1 ? "fault" : "faults"}:`, faults)), ...part("To look at, not certain:", hints)].join("\n\n");

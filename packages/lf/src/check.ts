@@ -13,6 +13,8 @@ const RECIPES = ["Containerfile", "Dockerfile"];
 /** What makes a directory look like an app that has no `app.toml` yet. */
 const LOOKS_LIKE_AN_APP = [...RECIPES, "package.json", "requirements.txt", "pyproject.toml"];
 
+const LINK = "a link; the platform reads files and folders only";
+
 /** An app of a repository: the directory itself, or one in `apps/`. */
 export interface AppDir {
   readonly name: string;
@@ -21,24 +23,36 @@ export interface AppDir {
   readonly prefix: string;
 }
 
+export interface Found {
+  readonly apps: readonly AppDir[];
+  /** In `apps/`, and neither a directory nor a file: the platform refuses the whole push. */
+  readonly links: readonly string[];
+}
+
 /** As the platform finds them: with an `app.toml` at the root that is the app, else each directory in `apps/` is one. */
-export async function appsOf(dir: string): Promise<AppDir[]> {
+export async function appsOf(dir: string): Promise<Found> {
   const root: AppDir = { name: basename(resolve(dir)), dir, prefix: "" };
   const here = await readdir(dir);
-  if (here.includes("app.toml") || !here.includes("apps") || !(await lstat(join(dir, "apps"))).isDirectory()) return [root];
-  const folders = (await readdir(join(dir, "apps"), { withFileTypes: true })).filter((entry) => entry.isDirectory()).map(({ name }) => name).toSorted();
+  if (here.includes("app.toml") || !here.includes("apps") || !(await lstat(join(dir, "apps"))).isDirectory()) return { apps: [root], links: [] };
+  const entries = (await readdir(join(dir, "apps"), { withFileTypes: true })).toSorted((a, b) => (a.name < b.name ? -1 : 1));
+  const folders = entries.filter((entry) => entry.isDirectory()).map(({ name }) => name);
   const holds = (await Promise.all(folders.map((name) => readdir(join(dir, "apps", name))))).flat();
   // Without any app.toml it is a guess: a recipe at the root speaks for one app, whatever its folder apps/ is for.
   const many = holds.includes("app.toml") || (!here.some((name) => RECIPES.includes(name)) && holds.some((name) => LOOKS_LIKE_AN_APP.includes(name)));
-  if (!many) return [root];
-  return folders.map((name) => ({ name, dir: join(dir, "apps", name), prefix: `apps/${name}/` }));
+  if (!many) return { apps: [root], links: [] };
+  return {
+    apps: folders.map((name) => ({ name, dir: join(dir, "apps", name), prefix: `apps/${name}/` })),
+    links: entries.filter((entry) => !entry.isDirectory() && !entry.isFile()).map(({ name }) => name),
+  };
 }
 
 /** Everything that can be said about the apps in a directory without running them. */
 export async function check(dir: string): Promise<Answer> {
   const faults: Said<FaultRule>[] = [];
   const hints: Said<HintRule>[] = [];
-  for (const app of await appsOf(dir)) {
+  const { apps, links } = await appsOf(dir);
+  for (const name of links) faults.push({ rule: "app/link", app: name, file: `apps/${name}`, message: LINK });
+  for (const app of apps) {
     const say = <Rule extends string>(list: Said<Rule>[]) => (rule: Rule, message: string, { file, line, fix }: Where = {}) => {
       list.push({ rule, app: app.name, ...(file !== undefined && { file: app.prefix + file }), ...(line !== undefined && { line }), message, ...(fix !== undefined && { fix }) });
     };
@@ -50,10 +64,10 @@ export async function check(dir: string): Promise<Answer> {
       fault("app/name", `an app in apps/ is named after its directory: small letters, digits and -, at most 32, a letter first; not ${[...TAKEN].join(" or ")}`);
     }
     for (const path of repo.links) {
-      if (/^(?:app\.toml|Containerfile|Dockerfile|migrations(?:\/.*)?)$/.test(path)) fault("app/link", "a link; the platform reads files only", { file: path, fix: "put the file itself there" });
+      if (/^(?:app\.toml|Containerfile|Dockerfile|migrations(?:\/.*)?)$/.test(path)) fault("app/link", LINK, { file: path });
     }
     const manifest = checkManifest(repo, fault, hint);
-    const isStatic = /^\s*kind\s*=\s*["']static["']/m.test(repo.text("app.toml") ?? "");
+    const isStatic = /^[ \t]*kind[ \t]*=[ \t]*["']static["']/m.test(repo.text("app.toml") ?? "");
     if (!isStatic && !RECIPES.some((name) => repo.names.has(name))) {
       fault("app/recipe", "no Containerfile and no Dockerfile", { fix: "add one in the app's directory: its server listens on 0.0.0.0:8080 and needs no right to write outside /tmp" });
     }
@@ -97,6 +111,7 @@ function checkManifest(repo: Repo, fault: Say<FaultRule>, hint: Say<HintRule>): 
 }
 
 async function checkMigrationFiles(dir: string, repo: Repo, fault: Say<FaultRule>): Promise<void> {
+  if (repo.names.has("migrations") && !repo.links.has("migrations")) fault("migrations/file-name", "a file; the platform takes a folder of this name only", { file: "migrations" });
   const files = [...repo.names].filter((name) => name.startsWith("migrations/"));
   // A link may lead to a file that nobody wants read.
   if (files.length === 0 || [...repo.links].some((path) => path.startsWith("migrations/"))) return;

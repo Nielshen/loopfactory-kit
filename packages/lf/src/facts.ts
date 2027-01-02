@@ -15,6 +15,9 @@ const BUILDERS: Readonly<Record<string, string>> = { vite: "dist", astro: "dist"
 /** A package that answers requests, so the built files are not all there is. */
 const SERVERS = ["next", "nuxt", "express", "fastify", "hono", "koa", "h3", "elysia", "@sveltejs/kit", "@nestjs/core", "@astrojs/node", "@react-router/node", "@react-router/serve", "@remix-run/node", "@remix-run/serve", "@tanstack/react-start"];
 
+/** Of an app's, all its copies together. */
+export const CONNECTIONS = 3;
+
 /** Set for every container, or by its image; `DATABASE_URL` and the like come with what `app.toml` asks for. */
 const ALWAYS_SET = /^(?:PORT|HOME|PATH|PWD|TMPDIR|USER|LANG|TZ|CI|DEBUG|HOSTNAME|NODE_ENV|NODE_EXTRA_CA_CERTS|NEXT_RUNTIME|NEXT_PHASE|PYTHON\w*|PGSSLROOTCERT|LF_APP|HEALTH_PORT|PUBLIC_HOSTS|AUTH_HOSTS|CAPABILITIES|APP_SECRETS_DIR|DATABASE_PASSWORD_FILE|(?:NATS|OIDC)_\w+|DEV|PROD|MODE|SSR|BASE_URL)$/;
 /** Put into the page by the build, so everybody can read them. */
@@ -40,6 +43,12 @@ export interface Facts {
   /** Hosts in `https://…` in code that is not a page's. */
   readonly hosts: ReadonlyMap<string, Place>;
   readonly readsPasswordFile: boolean;
+  /** `pg` is given a URL and a password: it takes the one in the URL, also when that is empty. */
+  readonly passwordUnused: Place | undefined;
+  /** Takes the password file's first line, or the whole file, as the one password. */
+  readonly oneLine: Place | undefined;
+  /** More connections than an app has. */
+  readonly connections: Place | undefined;
   /** `create table` in code, which the app's own role may not do. */
   readonly table: Place | undefined;
   readonly says8080: boolean;
@@ -98,6 +107,12 @@ export function look(repo: Repo): Facts {
     pageEnv,
     hosts,
     readsPasswordFile: first(code, /DATABASE_PASSWORD_FILE/g) !== undefined,
+    passwordUnused: first(code, /\bnew\s+(?:\w+\.)?(?:Pool|Client)\(\s*\{(?=[^;]{0,600}?\bconnectionString\b)(?=[^;]{0,600}?\bpassword\b\s*[:,(}])/g),
+    oneLine: first(
+      theirs.filter(({ text }) => text.includes("DATABASE_PASSWORD_FILE") && /readFile|\bBun\.file\(|read_text\(|\bopen\(/.test(text)),
+      /\bsplit(?:lines)?\([^)\n]{0,40}\)\s*(?:\[0\]|\.at\(0\))|\breadline\(\)|(?:readFile(?:Sync)?\([^)\n]{0,80}\)|\.text\(\)|read_text\([^)\n]{0,40}\)|\.read\(\))\)?\s*\.(?:trim(?:End)?|r?strip)\(\)\s*(?:;|\)|,|$)/gm,
+    ),
+    connections: [...matches(code, /\b(?:new\s+(?:\w+\.)?Pool|postgres|ConnectionPool|create_pool|create_engine)\([^;]{0,600}?\b(?:max|max_size|maxsize|pool_size)\s*[:=]\s*(\d+)/g)].flatMap(({ file, line, match }) => (Number(match[1]) > CONNECTIONS ? [{ file, line }] : []))[0],
     table: first(theirs, /\bcreate\s+table\b|\.create_all\(/gi),
     says8080: first(running, /\b8080\b/g) !== undefined,
     health: [...repo.names].some((name) => /(?:^|\/)healthz(?:[./]|$)/.test(name)) || first(code, /healthz/g) !== undefined,

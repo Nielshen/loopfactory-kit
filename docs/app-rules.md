@@ -3,14 +3,15 @@
 `lf` prepares an app for the platform before any push. It works on your machine
 alone: it sends nothing, and it never opens a `.env` file.
 
+From a clone of this repository, after `bun install`:
+
 ```sh
-bunx --no-install lf init [dir]             # writes app.toml once, and says what the app still needs
-bunx --no-install lf check [dir] [--json]   # exit 0 no faults, 1 faults, 2 wrong use or unreadable
+bun packages/lf/src/cli.ts init [dir]             # writes app.toml once, and says what the app still needs
+bun packages/lf/src/cli.ts check [dir] [--json]   # exit 0 no faults, 1 faults, 2 wrong use or unreadable
 ```
 
-From a clone of this repository it is `bun packages/lf/src/cli.ts check <dir>`. It is
-not on npm: the package called `lf` there is somebody else's, so never `bunx lf`
-without `--no-install`.
+It is not on npm: the package called `lf` there is somebody else's, so never `bunx lf`.
+Where this kit is installed, `bunx --no-install lf` does the same.
 
 ```json
 {
@@ -38,8 +39,18 @@ without `--no-install`.
 - **`app`** is the directory's name. The platform names an app at the root of a
   repository after the repository.
 
+Recipes and code to copy are in [app-examples.md](./app-examples.md).
+
 No faults does not promise that the app runs. What only the running app or its
-image shows, such as its use of memory, is not seen here.
+image shows is not seen here:
+
+- Only `/tmp` can be written, 64 MiB, and it is empty after each start.
+- 256 MiB of memory and half a processor.
+- An answer that takes very long is cut off, a long stream too.
+- A database has three connections for each app, each lent for one transaction: no
+  `LISTEN`, no `SET` for a session.
+- An image with a secret, a critical known hole or a
+  [forbidden licence](./app-examples.md#what-holds-for-every-image) is refused.
 
 ## Faults
 
@@ -100,6 +111,7 @@ image shows, such as its use of memory, is not seen here.
 | `app/address` | `app.toml` names no address | `[network] public`, with a host the platform approved |
 | `app/build` | Something in the recipe the platform's build does not give or use | No build arguments, no build secrets; a `Containerfile` goes before a `Dockerfile` |
 | `app/build-env` | Values such as `VITE_…` that the build writes into the page | Commit them. Everybody can read them, so never a secret |
+| `app/connections` | A pool of more than three connections | `max: 3`; all copies of the app share them |
 | `app/disk` | A database on the disk | Postgres; only `/tmp` can be written, and it is empty after each start |
 | `app/env` | The code reads names the platform does not set | A secret through `[secrets]`, anything else as a default in the code or `ENV` in the recipe |
 | `app/env-file` | A `.env` that git does not ignore | Put it into `.gitignore`; replace every secret in it that was ever pushed |
@@ -110,7 +122,7 @@ image shows, such as its use of memory, is not seen here.
 | `app/outbound` | Hosts in the code that `app.toml` does not name | Those the server itself calls into `[network] outbound`; each has to be approved. What only the browser calls needs nothing |
 | `app/packages` | Packages from a path, a workspace or over SSH | Publish them, or copy them into the app's directory |
 | `app/partly-read` | The repository is larger than what this command reads | Look at the rest yourself |
-| `app/password-file` | `password_file` is set, and the code does not mention the file | Read `DATABASE_PASSWORD_FILE` for each new connection |
+| `app/password-file` | The code does not read the password's file, reads one line of it, or gives `pg` a URL beside the password | [Code to copy](./app-examples.md#database-sign-in) |
 | `app/port` | Nothing says 8080 | Listen on `0.0.0.0:8080` |
 | `app/postgres` | The code uses Postgres, and `app.toml` does not ask for it | `[capabilities] postgres = true` |
 | `app/services` | Redis, a queue or another database | Postgres, or a service elsewhere through `outbound` |

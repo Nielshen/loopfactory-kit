@@ -58,6 +58,7 @@ export const HINT_RULES = [
   "app/address",
   "app/build",
   "app/build-env",
+  "app/connections",
   "app/disk",
   "app/env",
   "app/env-file",

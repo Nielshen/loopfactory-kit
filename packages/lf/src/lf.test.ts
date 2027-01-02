@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -72,6 +73,7 @@ const HINTS: Record<(typeof HINT_RULES)[number], Files> = {
   "app/address": { "app.toml": "schema = 1\n" },
   "app/build": { Containerfile: `FROM a\nARG VERSION\n${FINE["Containerfile"]}` },
   "app/build-env": { "page.ts": "export const url = import.meta.env.VITE_API_URL;\n" },
+  "app/connections": { "db.ts": "new Pool({ max: 10 })\n" },
   "app/disk": { "package.json": packages({ "better-sqlite3": "12.0.0" }) },
   "app/env": { "mail.ts": "export const key = process.env.MAIL_KEY;\n" },
   "app/env-file": { ".env": "A=1\n" },
@@ -228,6 +230,37 @@ test("no link is followed, so an example that leads to the real .env shows no na
   await symlink(".env", join(dir, ".env.example"));
   await init(dir);
   expect(await manifest()).toBe("schema = 1\n");
+});
+
+const GUIDE = readFileSync(join(import.meta.dir, "../../../docs/app-examples.md"), "utf8");
+const example = (file: string) => new RegExp(`\`\`\`\\w+\\n((?://|#) ${file}[^]*?)\n\`\`\``).exec(GUIDE)?.[1] ?? "";
+
+test.each([
+  ["a URL beside the function", "new Pool({ connectionString: url, max: 3, password: () => password() })", ["app/password-file"]],
+  ["the same the other way round", "new pg.Client({ password, connectionString })", ["app/password-file"]],
+  ["the first line alone", 'const word = (await readFile(path, "utf8")).split("\\n")[0]', ["app/password-file"]],
+  ["the whole file as one", 'const word = (await readFile(path, "utf8")).trim();', ["app/password-file"]],
+  ["too many connections", "new Pool({ ...server(), max: 50 })", ["app/connections"]],
+  ["both lines", 'const lines = (await readFile(path, "utf8")).trimEnd().split("\\n"); new Pool({ ...server(), password, max: 3 })', []],
+])("the database sign-in: %s", async (_, code, hints) => {
+  await put({ ...FINE, "app.toml": `${FINE["app.toml"]}${DATABASE}`, "package.json": packages({ pg: "8.23.1" }), "db.ts": `const path = process.env.DATABASE_PASSWORD_FILE;\n${code}\n` });
+  expect(await rules()).toEqual({ faults: [], hints });
+});
+
+test("the page's own code to copy gives no hint", async () => {
+  const files = { "database-login.ts": example("database-login.ts"), "db.ts": example("db.ts"), "db.py": example("db.py") };
+  expect(Object.values(files).every((text) => text.length > 300)).toBe(true);
+  await put({ ...FINE, ...files, "app.toml": `${FINE["app.toml"]}${DATABASE}`, "package.json": packages({ pg: "8.23.1" }) });
+  expect(await rules()).toEqual({ faults: [], hints: [] });
+  const recipe = /### Next\.js[^]*?```dockerfile\n([^]*?)```/.exec(GUIDE)?.[1] ?? "";
+  const next = { "package.json": packages({ next: "16.5.3" }), "next.config.ts": 'export default { output: "standalone", images: { unoptimized: true } };\n' };
+  await put({ ...next, Containerfile: recipe });
+  expect(await rules()).toEqual({ faults: [], hints: [] });
+  const broken = recipe.replace(/^COPY.*static.*\n/m, "").replace(" && mkdir -p public", "").replace("PORT=8080", "PORT=8080 HOSTNAME=0.0.0.0").replace("HOSTNAME=0.0.0.0 exec ", "exec ");
+  await put({ Containerfile: broken });
+  const [hint, ...more] = (await check(dir)).hints;
+  expect(more).toEqual([]);
+  for (const part of ["HOSTNAME", ".next/static", "public/"]) expect(hint?.message).toContain(part);
 });
 
 test("a value of several lines in .env.example gives no name, not even its last line", async () => {

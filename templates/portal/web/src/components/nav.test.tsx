@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { renderConsole, withFeatures } from '../../test/render';
+import { BrandMark } from './nav';
 
 describe('Navigation', () => {
   test('has Chat · Projekte, no Home, and marks the current one', async () => {
@@ -29,5 +30,15 @@ describe('Navigation', () => {
     renderConsole('/verwaltung/team', { overrides: withFeatures(['chat', 'team']) });
     expect(await screen.findByRole('heading', { name: 'Team & Zugriff', level: 1 })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Verwaltung' }).className).toContain('bg-accent');
+  });
+
+  test('a mark is an icon on a tile, or the logo in a file, and never read out', () => {
+    const icon = render(<BrandMark logo={undefined} />).container;
+    expect(icon.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(icon.querySelector('img')).toBeNull();
+    const logo = render(<BrandMark logo="/logo.svg" />).container;
+    expect(logo.querySelector('img')?.getAttribute('src')).toBe('/logo.svg');
+    expect(logo.querySelector('img')?.getAttribute('alt')).toBe('');
+    expect(logo.querySelector('svg')).toBeNull();
   });
 });

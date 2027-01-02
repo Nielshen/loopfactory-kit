@@ -1,6 +1,6 @@
 # @loopfactory/tokens
 
-The Loopfactory design tokens, colour direction **Loop-Teal**: colours with
+The Loopfactory design tokens, colour direction **Loop-Blue**: colours with
 shadcn/ui names plus the state tokens `ok`, `warn`, `bad`, `info` and
 `agent` (each with a `-soft` ground), radii, spacing, sizes and system font
 stacks.
@@ -18,7 +18,7 @@ variable in its own CSS.
 
 ```ts
 import { colors, colorValue } from '@loopfactory/tokens';
-colorValue('primary', 'dark'); // '#7cc4ae'
+colorValue('primary', 'dark'); // '#9dbcff'
 ```
 
 `tokens.json` holds the same tokens for design tools.

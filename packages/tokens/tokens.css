@@ -1,5 +1,5 @@
 /*
- * Loopfactory design tokens, colour direction "Loop-Teal".
+ * Loopfactory design tokens, colour direction "Loop-Blue".
  * Generated from packages/tokens/src/index.ts by `bun run tokens:build`: do not edit by hand.
  * Variable names follow shadcn/ui; --ok, --warn, --bad, --info and --agent are Loopfactory state tokens.
  * Light is the default. Dark applies with prefers-color-scheme: dark, or with class="dark".
@@ -39,116 +39,116 @@
 
 :root {
   color-scheme: light;
-  --background: #f3f5f2;
-  --foreground: #17201d;
+  --background: #f1f5fc;
+  --foreground: #0f1f3d;
   --card: #ffffff;
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #2c6e5f;
+  --primary: #1f4aa8;
   --primary-foreground: #ffffff;
   --secondary: var(--muted);
   --secondary-foreground: var(--foreground);
-  --muted: #e9eeea;
-  --muted-foreground: #56625c;
-  --accent: #dcebe5;
-  --accent-foreground: #2c6e5f;
+  --muted: #e6ecf7;
+  --muted-foreground: #47557a;
+  --accent: #deebff;
+  --accent-foreground: #1f4aa8;
   --destructive: #b3261e;
   --destructive-foreground: #ffffff;
-  --border: #dde4df;
+  --border: #cfdaec;
   --input: var(--border);
-  --ring: #2c6e5f;
-  --ok: #2b7348;
-  --ok-soft: #e0f0e5;
-  --warn: #8f5500;
-  --warn-soft: #fbeacf;
+  --ring: #1f4aa8;
+  --ok: #0b6e42;
+  --ok-soft: #dcf1e6;
+  --warn: #8a5300;
+  --warn-soft: #fdecc8;
   --bad: #b3261e;
   --bad-soft: #fbe1de;
-  --info: #2f5f86;
-  --info-soft: #e1ebf4;
+  --info: #3d5470;
+  --info-soft: #e4eaf3;
   --agent: var(--primary);
   --agent-soft: var(--accent);
-  --agent-tint: #f5faf7;
-  --agent-ring: #2c6e5f33;
-  --shadow-card: 0 1px 2px rgba(23, 32, 29, 0.04), 0 6px 20px rgba(23, 32, 29, 0.05);
-  --shadow-popover: 0 12px 32px rgba(23, 32, 29, 0.14);
-  --shadow-selected: 0 0 0 2px #2c6e5f;
+  --agent-tint: #f6f9ff;
+  --agent-ring: #1f4aa833;
+  --shadow-card: 0 1px 2px rgba(15, 31, 61, 0.04), 0 6px 20px rgba(15, 31, 61, 0.06);
+  --shadow-popover: 0 12px 32px rgba(15, 31, 61, 0.14);
+  --shadow-selected: 0 0 0 2px #1f4aa8;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
     color-scheme: dark;
-    --background: #101513;
-    --foreground: #e7ede9;
-    --card: #19201d;
+    --background: #0f1525;
+    --foreground: #edf0f8;
+    --card: #182036;
     --card-foreground: var(--foreground);
     --popover: var(--card);
     --popover-foreground: var(--foreground);
-    --primary: #7cc4ae;
-    --primary-foreground: #0c1a15;
+    --primary: #9dbcff;
+    --primary-foreground: #0f1f3d;
     --secondary: var(--muted);
     --secondary-foreground: var(--foreground);
-    --muted: #232c28;
-    --muted-foreground: #9daaa3;
-    --accent: #1d3832;
-    --accent-foreground: #7cc4ae;
-    --destructive: #f2928a;
+    --muted: #232d49;
+    --muted-foreground: #aeb8d0;
+    --accent: #22335f;
+    --accent-foreground: #9dbcff;
+    --destructive: #ff9c94;
     --destructive-foreground: #2a0e0c;
-    --border: #2c3631;
+    --border: #35405c;
     --input: var(--border);
-    --ring: #7cc4ae;
-    --ok: #7fcf9b;
-    --ok-soft: #1b3325;
+    --ring: #9dbcff;
+    --ok: #6fd39a;
+    --ok-soft: #173527;
     --warn: #f0b567;
-    --warn-soft: #3a2b15;
-    --bad: #f2928a;
-    --bad-soft: #3c1f1d;
-    --info: #8db8dd;
-    --info-soft: #1a2833;
+    --warn-soft: #3d2d14;
+    --bad: #ff9c94;
+    --bad-soft: #43201f;
+    --info: #b3c0d8;
+    --info-soft: #28324a;
     --agent: var(--primary);
     --agent-soft: var(--accent);
-    --agent-tint: #16221e;
-    --agent-ring: #7cc4ae40;
+    --agent-tint: #141c33;
+    --agent-ring: #9dbcff40;
     --shadow-card: none;
     --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
-    --shadow-selected: 0 0 0 2px #7cc4ae;
+    --shadow-selected: 0 0 0 2px #9dbcff;
   }
 }
 
 .dark {
   color-scheme: dark;
-  --background: #101513;
-  --foreground: #e7ede9;
-  --card: #19201d;
+  --background: #0f1525;
+  --foreground: #edf0f8;
+  --card: #182036;
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #7cc4ae;
-  --primary-foreground: #0c1a15;
+  --primary: #9dbcff;
+  --primary-foreground: #0f1f3d;
   --secondary: var(--muted);
   --secondary-foreground: var(--foreground);
-  --muted: #232c28;
-  --muted-foreground: #9daaa3;
-  --accent: #1d3832;
-  --accent-foreground: #7cc4ae;
-  --destructive: #f2928a;
+  --muted: #232d49;
+  --muted-foreground: #aeb8d0;
+  --accent: #22335f;
+  --accent-foreground: #9dbcff;
+  --destructive: #ff9c94;
   --destructive-foreground: #2a0e0c;
-  --border: #2c3631;
+  --border: #35405c;
   --input: var(--border);
-  --ring: #7cc4ae;
-  --ok: #7fcf9b;
-  --ok-soft: #1b3325;
+  --ring: #9dbcff;
+  --ok: #6fd39a;
+  --ok-soft: #173527;
   --warn: #f0b567;
-  --warn-soft: #3a2b15;
-  --bad: #f2928a;
-  --bad-soft: #3c1f1d;
-  --info: #8db8dd;
-  --info-soft: #1a2833;
+  --warn-soft: #3d2d14;
+  --bad: #ff9c94;
+  --bad-soft: #43201f;
+  --info: #b3c0d8;
+  --info-soft: #28324a;
   --agent: var(--primary);
   --agent-soft: var(--accent);
-  --agent-tint: #16221e;
-  --agent-ring: #7cc4ae40;
+  --agent-tint: #141c33;
+  --agent-ring: #9dbcff40;
   --shadow-card: none;
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
-  --shadow-selected: 0 0 0 2px #7cc4ae;
+  --shadow-selected: 0 0 0 2px #9dbcff;
 }

@@ -898,11 +898,8 @@ mock module, and decodes every scenario through the guards.
   `e2e/` import the fake capabilities and the manifest parser from there. Without
   that install they fail with "Cannot find package"; `test/copied.sh`
   covers only the Rust tests.
-- Restyle by overriding token variables after the import in `src/index.css`;
-  put your name and mark in `src/brand.ts`. A logo of your own is a square
-  picture in `web/public/`, named there as `LOGO = '/logo.svg'`; for the
-  browser's tab add `<link rel="icon" href="/logo.svg" />` to
-  `web/index.html`, and change its `<title>`.
+- Give it your look: name, logo, colours and pages of your own, step by step
+  in [Your portal, your look](https://github.com/Nielshen/loopfactory-kit/blob/main/docs/portal-design.md).
 - Add a module or extension to `src/navigation.ts` with its feature; the
   session's `features` switch it on.
 - Add shadcn/ui components with its CLI (`components.json` is set up).

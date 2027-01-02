@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { BRAND } from '@/brand';
 import type { FetchLike } from '@/dev/fixture-fetch';
 import { a11yViolations, demoAccount, renderConsole, withFeatures, type DemoUser } from '../test/render';
 
@@ -11,7 +12,7 @@ const topLinks = async () => {
   return within(nav)
     .getAllByRole('link')
     .map((l) => l.textContent?.replace(/\d+$/, ''))
-    .filter((t) => t !== 'loopfactory');
+    .filter((t) => t !== BRAND.name);
 };
 
 /** Waits until the session is there, so a missing element means hidden, not still loading. */

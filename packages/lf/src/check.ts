@@ -134,7 +134,7 @@ function advise(repo: Repo, facts: Facts, manifest: AppManifestV1 | undefined, i
   if (facts.unreachable.length > 0) hint("app/packages", `the build sees the app's own directory and public registries only, with no login: ${facts.unreachable.join(", ")}`, { file: "package.json" });
   const envFile = [...repo.names].find((name) => /^\.env(?:\.(?!example$|sample$|template$)[^/]+)?$/.test(name) && !ignored(repo.text(".gitignore") ?? "", name));
   if (envFile !== undefined) hint("app/env-file", "not in this directory's .gitignore (this command did not open it). Every secret in a release is refused, and one that was ever pushed has to be replaced", { file: envFile });
-  if (facts.pageEnv.size > 0) hint("app/build-env", `put into the page by the build, and the platform's build is given no values: ${list(facts.pageEnv)}. Write them into the code or a committed .env.production; everybody can read them, so never a secret`, place(facts.pageEnv));
+  if (facts.pageEnv.size > 0) hint("app/build-env", `put into the page by the build, and the platform's build is given no values: ${list(facts.pageEnv)}. Write them into the code; everybody can read them, so never a secret`, place(facts.pageEnv));
   if (facts.supabase) hint("app/supabase", "the data and sign-in stay at Supabase, also with the app here. Use its new key for the page (sb_publishable_…): the old one that begins with eyJ is taken for a secret and refused. To move the tables too, write migrations without auth.uid() and the role authenticated, which do not exist here");
   if (isStatic) return;
 
@@ -199,8 +199,8 @@ function adviseNext(repo: Repo, facts: Facts, hint: Say<HintRule>): void {
     ...(/output\s*:\s*["']standalone["']/.test(config) ? [] : ['output: "standalone" in next.config, and the image starts its server.js']),
     ...(/unoptimized\s*:\s*true/.test(config) ? [] : ["images: { unoptimized: true } in next.config: the folder it writes them to is read-only"]),
     ...(/HOSTNAME[= ]"?0\.0\.0\.0/.test(`${starts}\n${repo.text("package.json") ?? ""}`) ? [] : ["HOSTNAME=0.0.0.0 in the start command, as ENV does not hold: in the cluster it holds the container's name, and Next listens there"]),
-    ...(!/\.next\/standalone/.test(recipe) || /\.next\/static|COPY\s.*\s\S*\.next\/?\s/.test(recipe) ? [] : ["COPY of .next/static beside .next/standalone in the recipe: without it the page has no styles and no code"]),
-    ...(!/COPY\s.*\/public\b/.test(recipe) || /mkdir[^\n]*public/.test(recipe) || [...repo.names].some((name) => name.startsWith("public/")) ? [] : ["a folder public/, which the recipe copies and the repository does not have"]),
+    ...(!/\.next\/standalone/.test(recipe) || /\.next\/static|^[ \t]*COPY\s.*\s\S*\.next\/?\s/im.test(recipe) ? [] : ["COPY of .next/static beside .next/standalone in the recipe: without it the page has no styles and no code"]),
+    ...(!/^[ \t]*COPY\s.*\/public\b/im.test(recipe) || /mkdir[^\n]*public/.test(recipe) || [...repo.names].some((name) => name.startsWith("public/")) ? [] : ["a folder public/, which the recipe copies and the repository does not have"]),
     ...(facts.postgres === undefined || repo.code.some(({ text }) => /force-dynamic|connection\(\)/.test(text)) ? [] : ['export const dynamic = "force-dynamic" on each page that asks the database: the build has none']),
   ];
   if (missing.length > 0) hint("app/next", `Next.js needs ${missing.join("; ")}`, file === undefined ? {} : { file });

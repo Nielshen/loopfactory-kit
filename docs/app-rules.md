@@ -110,7 +110,7 @@ image shows is not seen here:
 | `manifest/todo` | A reason still says `TODO` | Say what the secret is for, or delete the line |
 | `app/address` | `app.toml` names no address | `[network] public`, with a host the platform approved |
 | `app/build` | Something in the recipe the platform's build does not give or use | No build arguments, no build secrets; a `Containerfile` goes before a `Dockerfile` |
-| `app/build-env` | Values such as `VITE_…` that the build writes into the page | Commit them. Everybody can read them, so never a secret |
+| `app/build-env` | Values such as `VITE_…` that the build writes into the page | Write them into the code. Everybody can read them, so never a secret |
 | `app/connections` | A pool of more than three connections | `max: 3`; all copies of the app share them |
 | `app/disk` | A database on the disk | Postgres; only `/tmp` can be written, and it is empty after each start |
 | `app/env` | The code reads names the platform does not set | A secret through `[secrets]`, anything else as a default in the code or `ENV` in the recipe |

@@ -91,14 +91,56 @@ export interface Place {
   readonly line: number;
 }
 
+const COMMENT = /^\s*(?:\/\/|\/?\*|#|<!--|--)/;
+
 /** Each match of a pattern with the flag `g`, line by line. A line that is a comment does not count. */
 export function* matches(files: readonly RepoFile[], pattern: RegExp): Generator<Place & { readonly match: RegExpMatchArray }> {
   for (const { path, text } of files) {
     for (const [at, line] of text.split("\n").entries()) {
-      if (/^\s*(?:\/\/|\/?\*|#|<!--|--)/.test(line)) continue;
+      if (COMMENT.test(line)) continue;
       for (const match of line.matchAll(pattern)) yield { file: path, line: at + 1, match };
     }
   }
+}
+
+/** As `matches`, for a pattern that may go over several lines. */
+export function* spans(files: readonly RepoFile[], pattern: RegExp): Generator<Place & { readonly rest: string }> {
+  for (const { path, text: all } of files) {
+    const text = all.split("\n").map((line) => (COMMENT.test(line) ? "" : line)).join("\n");
+    let line = 1;
+    let counted = 0;
+    let left = MAX_CALLS;
+    for (const { index, 0: found } of text.matchAll(pattern)) {
+      if (left-- === 0) break;
+      for (; counted < index; counted++) if (text[counted] === "\n") line++;
+      yield { file: path, line, rest: text.slice(index + found.length, index + found.length + MAX_CALL) };
+    }
+  }
+}
+
+/** Longer than the options of any call this command looks at, and more than a file has of them. */
+const MAX_CALL = 1000;
+const MAX_CALLS = 100;
+
+/**
+ * The names and numbers a call is given, for a pattern that ends with its `(`:
+ * without texts, comments and what stands deeper than its options.
+ */
+export function* calls(files: readonly RepoFile[], pattern: RegExp): Generator<Place & { readonly options: string }> {
+  for (const { file, line, rest } of spans(files, pattern)) yield { file, line, options: options(rest, file.endsWith(".py")) };
+}
+
+function options(rest: string, python: boolean): string {
+  let kept = "";
+  const open = ["("];
+  for (const [part] of rest.matchAll(python ? /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#.*|[^]/g : /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*|\/\*[^]*?\*\/|[^]/g)) {
+    if (part.length > 1) continue;
+    if (/[)\]}]/.test(part)) open.pop();
+    if (open.length === 0) break;
+    if (open.length === 1 || (open.length === 2 && open[1] === "{")) kept += part;
+    if (/[([{]/.test(part)) open.push(part);
+  }
+  return kept;
 }
 
 export const first = (files: readonly RepoFile[], pattern: RegExp): Place | undefined => {

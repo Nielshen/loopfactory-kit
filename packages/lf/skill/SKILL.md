@@ -7,7 +7,8 @@ description: Use when an app is to go onto the Loopfactory platform, when its ap
 
 `lf` is in [loopfactory-kit](https://github.com/Nielshen/loopfactory-kit/tree/main/packages/lf).
 It works on this machine alone, sends nothing and never opens a `.env` file. From a
-clone of the kit it is `bun packages/lf/src/cli.ts <command> <dir>`.
+clone of the kit, after one `bun install` there, it is
+`bun packages/lf/src/cli.ts <command> <dir>`.
 
 1. **`lf init`** in the app's repository. It writes `app.toml` if there is none, and
    says what the app still needs. Read the file: a commented line is a guess, a

@@ -1,5 +1,5 @@
 /** What the files say about an app, before anybody decides what to do about it. */
-import { first, matches, type Place, type Repo, type RepoFile } from "./repo.ts";
+import { calls, first, matches, spans, type Place, type Repo, type RepoFile } from "./repo.ts";
 
 interface Package {
   readonly dependencies?: Record<string, unknown>;
@@ -24,6 +24,20 @@ const ALWAYS_SET = /^(?:PORT|HOME|PATH|PWD|TMPDIR|USER|LANG|TZ|CI|DEBUG|HOSTNAME
 const IN_THE_PAGE = /^(?:VITE|NEXT_PUBLIC|PUBLIC|REACT_APP|NUXT_PUBLIC)_/;
 /** Names of files and pages about things, not of services. */
 const NO_SERVICE = /(?:^|\.)(?:localhost|example\.(?:com|org|net)|w3\.org|schema\.org|json-schema\.org|schemastore\.org|github\.com|npmjs\.com|reactjs\.org|react\.dev|nextjs\.org|vite\.dev|vitejs\.dev|mozilla\.org)$|\.(?:test|example|invalid|local|internal)$/;
+
+/** A pool in a file that says none of this is some other library's. */
+const OF_POSTGRES = /["']pg["']|postgres|psycopg|asyncpg|sqlalchemy|DATABASE_/i;
+/** Takes the text apart at its line ends, and not for the first line alone. */
+const BOTH_LINES = /\bsplit\(\s*(?:["'`/](?:\\r\??)?\\n["'`/][^)\n]{0,10})?\)(?!\s*(?:\[0\]|\.at\(0\)))|\bsplitlines\(\)(?!\s*\[0\])|\breadlines\(\)(?!\s*\[0\])/;
+/** The first line, or a file that is not named by a fixed text and is taken whole. */
+const ONE_LINE = new RegExp(
+  [
+    String.raw`\b(?:split(?:lines)?|readlines)\([^)\n]{0,40}\)\s*(?:\[0\]|\.at\(0\))`,
+    String.raw`\breadline\(\)`,
+    String.raw`(?:\breadFile(?:Sync)?\((?!\s*["'\x60])[^)]{0,120}\)|\bBun\.file\((?!\s*["'\x60])[^)]{0,80}\)\.text\(\)|(?<!\(["'][^"'\n]{0,80}["']\)\.)\bread_text\([^)]{0,40}\)|\.read\(\))\s*\)?\s*\.(?:trim(?:End)?|r?strip)\(\)\s*(?:;|\)|,|$)`,
+  ].join("|"),
+  "gm",
+);
 
 export interface Facts {
   readonly recipe: RepoFile | undefined;
@@ -107,18 +121,18 @@ export function look(repo: Repo): Facts {
     pageEnv,
     hosts,
     readsPasswordFile: first(code, /DATABASE_PASSWORD_FILE/g) !== undefined,
-    passwordUnused: first(code, /\bnew\s+(?:\w+\.)?(?:Pool|Client)\(\s*\{(?=[^;]{0,600}?\bconnectionString\b)(?=[^;]{0,600}?\bpassword\b\s*[:,(}])/g),
-    oneLine: first(
-      theirs.filter(({ text }) => text.includes("DATABASE_PASSWORD_FILE") && /readFile|\bBun\.file\(|read_text\(|\bopen\(/.test(text)),
-      /\bsplit(?:lines)?\([^)\n]{0,40}\)\s*(?:\[0\]|\.at\(0\))|\breadline\(\)|(?:readFile(?:Sync)?\([^)\n]{0,80}\)|\.text\(\)|read_text\([^)\n]{0,40}\)|\.read\(\))\)?\s*\.(?:trim(?:End)?|r?strip)\(\)\s*(?:;|\)|,|$)/gm,
-    ),
-    connections: [...matches(code, /\b(?:new\s+(?:\w+\.)?Pool|postgres|ConnectionPool|create_pool|create_engine)\([^;]{0,600}?\b(?:max|max_size|maxsize|pool_size)\s*[:=]\s*(\d+)/g)].flatMap(({ file, line, match }) => (Number(match[1]) > CONNECTIONS ? [{ file, line }] : []))[0],
+    passwordUnused: place([...calls(code, /\bnew\s+(?:\w+\.)?(?:Pool|Client)\(/g)].find(({ options }) => /\bconnectionString\b/.test(options) && /(?<![.\w])password\s*[:,(}]/.test(options))),
+    oneLine: place(spans(theirs.filter(({ text }) => text.includes("DATABASE_PASSWORD_FILE") && !BOTH_LINES.test(text)), ONE_LINE).next().value),
+    connections: place([...calls(code.filter(({ text }) => OF_POSTGRES.test(text)), /\b(?:new\s+(?:\w+\.)?Pool|postgres|(?:Async)?ConnectionPool|create_pool|create_(?:async_)?engine)\(/g)].find(({ options }) => Number(/\b(?:max|max_size|maxsize|pool_size)\s*[:=]\s*(\d+)/.exec(options)?.[1]) > CONNECTIONS)),
     table: first(theirs, /\bcreate\s+table\b|\.create_all\(/gi),
     says8080: first(running, /\b8080\b/g) !== undefined,
     health: [...repo.names].some((name) => /(?:^|\/)healthz(?:[./]|$)/.test(name)) || first(code, /healthz/g) !== undefined,
     localOnly: localOnly(theirs, starts),
   };
 }
+
+/** The place alone, without what stands there. */
+const place = (found: Place | undefined | void): Place | undefined => (found ? { file: found.file, line: found.line } : undefined);
 
 function localOnly(code: readonly RepoFile[], starts: readonly RepoFile[]): Facts["localOnly"] {
   const said = first(code, /\.listen\([^)]{0,200}["'](?:127\.0\.0\.1|localhost)["']|\b(?:host|hostname)\s*[=:]\s*["'](?:127\.0\.0\.1|localhost)["']/g) ?? first(starts, /--(?:host|bind|hostname)[= ",]+(?:127\.0\.0\.1|localhost)|\bHOSTNAME[= ]"?(?:127\.0\.0\.1|localhost)/g);

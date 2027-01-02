@@ -9,6 +9,10 @@ to the second line of the password file ran on a made-up server only.
 - **The platform builds it,** from the app's directory, for `linux/amd64`. The build
   reaches public registries of images and packages, and is given no arguments, no
   values and no secrets.
+- **A `.dockerignore` beside the recipe,** with `.env*`, `.git` and `node_modules`.
+  `COPY . .` takes what it does not name, and Next copies a `.env` it finds into
+  `.next/standalone`. The platform builds from git, where no `.env` should be; an image
+  you build on your own machine would hold it.
 - **Any public base image.** A small one has fewer known holes: a critical one that has
   a fix refuses the release. Write a version, and best its digest too (`@sha256:…`).
 - **Licences.** An image with a package under the AGPL or another licence that our
@@ -71,8 +75,6 @@ USER 1000:1000
 # One worker: 256 MiB for the whole container.
 CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]
 ```
-
-Put `.git`, `.env` and what the app does not need into a `.dockerignore`.
 
 ### Built files alone
 

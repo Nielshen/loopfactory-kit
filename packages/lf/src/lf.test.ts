@@ -73,7 +73,7 @@ const HINTS: Record<(typeof HINT_RULES)[number], Files> = {
   "app/address": { "app.toml": "schema = 1\n" },
   "app/build": { Containerfile: `FROM a\nARG VERSION\n${FINE["Containerfile"]}` },
   "app/build-env": { "page.ts": "export const url = import.meta.env.VITE_API_URL;\n" },
-  "app/connections": { "db.ts": "new Pool({ max: 10 })\n" },
+  "app/connections": { "db.ts": 'import { Pool } from "pg";\nnew Pool({ max: 10 })\n' },
   "app/disk": { "package.json": packages({ "better-sqlite3": "12.0.0" }) },
   "app/env": { "mail.ts": "export const key = process.env.MAIL_KEY;\n" },
   "app/env-file": { ".env": "A=1\n" },
@@ -235,16 +235,57 @@ test("no link is followed, so an example that leads to the real .env shows no na
 const GUIDE = readFileSync(join(import.meta.dir, "../../../docs/app-examples.md"), "utf8");
 const example = (file: string) => new RegExp(`\`\`\`\\w+\\n((?://|#) ${file}[^]*?)\n\`\`\``).exec(GUIDE)?.[1] ?? "";
 
+const UNUSED = ["app/password-file"];
+const MANY = ["app/connections"];
 test.each([
-  ["a URL beside the function", "new Pool({ connectionString: url, max: 3, password: () => password() })", ["app/password-file"]],
-  ["the same the other way round", "new pg.Client({ password, connectionString })", ["app/password-file"]],
-  ["the first line alone", 'const word = (await readFile(path, "utf8")).split("\\n")[0]', ["app/password-file"]],
-  ["the whole file as one", 'const word = (await readFile(path, "utf8")).trim();', ["app/password-file"]],
-  ["too many connections", "new Pool({ ...server(), max: 50 })", ["app/connections"]],
-  ["both lines", 'const lines = (await readFile(path, "utf8")).trimEnd().split("\\n"); new Pool({ ...server(), password, max: 3 })', []],
-])("the database sign-in: %s", async (_, code, hints) => {
-  await put({ ...FINE, "app.toml": `${FINE["app.toml"]}${DATABASE}`, "package.json": packages({ pg: "8.23.1" }), "db.ts": `const path = process.env.DATABASE_PASSWORD_FILE;\n${code}\n` });
+  ["a URL beside the function", "db.ts", "new Pool({ connectionString: url, max: 3, password: () => password() })", UNUSED],
+  ["the same over several lines", "db.ts", "new Pool({\n  connectionString: url,\n  // ours\n  ssl: { ca },\n  async password() {\n    return word();\n  },\n})", UNUSED],
+  ["the same the other way round", "db.ts", "new pg.Client({ password, connectionString })", UNUSED],
+  ["a URL that holds the password", "db.ts", "new Pool({ connectionString: `postgres://${user}:${password}@${host}/a`, max: 3 })", []],
+  ["a URL made of a password", "db.ts", "new Pool({ connectionString: url(password, host), max: 3 })", []],
+  ["the first line alone", "db.ts", 'const word = (await readFile(path, "utf8")).split("\\n")[0]', UNUSED],
+  ["the first line, at(0)", "db.ts", 'const word = (await readFile(path, "utf8")).split("\\n").at(0)', UNUSED],
+  ["the whole file as one", "db.ts", 'const word = (await readFile(path, "utf8")).trim();', UNUSED],
+  ["the whole file over several lines", "db.ts", 'const word = (\n  await readFile(\n    path,\n    "utf8",\n  )\n).trim();', UNUSED],
+  ["the whole file with Bun", "db.ts", "const word = (await Bun.file(path).text()).trim();", UNUSED],
+  ["the whole file in Python", "db.py", "word = Path(path).read_text().strip()", UNUSED],
+  ["an open file in Python", "db.py", "with open(path) as file:\n    word = file.read().strip()", UNUSED],
+  ["the first line in Python", "db.py", "with open(path) as file:\n    word = file.readline()", UNUSED],
+  ["both lines", "db.ts", 'const lines = (await readFile(path, "utf8")).trimEnd().split("\\n"); new Pool({ ...server(), password, max: 3 })', []],
+  ["both lines in two steps", "db.ts", 'const text = (await readFile(path, "utf8")).trim();\nconst [now, next] = text.split(/\\r?\\n/);', []],
+  ["both lines in Python", "db.py", "text = Path(path).read_text().strip()\nlines = text.splitlines()", []],
+  ["another file beside it", "db.ts", 'const version = readFileSync("VERSION", "utf8").trim();', []],
+  ["another file beside it, in Python", "db.py", 'version = Path("VERSION").read_text().strip()', []],
+  ["four connections", "db.ts", "new Pool({ ...server(), max: 4 })", MANY],
+  ["too many over several lines", "db.ts", "new Pool({\n  ...server(),\n  // as at home\n  max: 50,\n})", MANY],
+  ["too many with postgres", "db.ts", "postgres(server(), { max: 10 })", MANY],
+  ["too many in psycopg", "db.py", 'AsyncConnectionPool("", kwargs={"a": 1}, max_size=10)', MANY],
+  ["too many in asyncpg", "db.py", "create_pool(host=host, max_size=10)", MANY],
+  ["too many in SQLAlchemy", "db.py", "create_async_engine(\n    url,\n    pool_size=5,\n)", MANY],
+  ["a number that is not the pool's", "db.ts", "new Pool({ ...server(), max: 3, // max: 50\n  retry: { max: 50 } })", []],
+])("the database sign-in: %s", async (_, file, code, hints) => {
+  const reads = file.endsWith(".py") ? 'path = os.environ["DATABASE_PASSWORD_FILE"]' : "const path = process.env.DATABASE_PASSWORD_FILE;";
+  await put({ ...FINE, "app.toml": `${FINE["app.toml"]}${DATABASE}`, "package.json": packages({ pg: "8.23.1" }), [file]: `${reads}\n${code}\n` });
   expect(await rules()).toEqual({ faults: [], hints });
+});
+
+test("a pool of another library says nothing", async () => {
+  await put({ ...FINE, "work.ts": 'import { Pool } from "workers";\nnew Pool({ max: 10 });\n' });
+  expect((await rules()).hints).toEqual([]);
+});
+
+test("the place is the line the call starts on", async () => {
+  await put({ ...FINE, "db.ts": 'import pg from "pg";\n\n// one\nnew pg.Pool({\n  max: 10,\n});\n' });
+  expect((await check(dir)).hints).toMatchObject([{ rule: "app/connections", file: "db.ts", line: 4 }]);
+});
+
+test("files made to be slow are not", async () => {
+  const large = (piece: string) => piece.repeat(Math.floor((500 * 1024) / piece.length));
+  const start = "DATABASE_PASSWORD_FILE ";
+  await put({ ...FINE, "package.json": packages({ next: "16.5.3" }), Containerfile: `FROM a\n${large("COPY ")}`, "a.ts": start + large("new Pool({ "), "b.ts": start + large("readFile(a "), "c.ts": start + large('"'), "d.py": start + large("open(a).read() "), "e.ts": start + large("postgres(\n") });
+  const from = performance.now();
+  await check(dir);
+  expect(performance.now() - from).toBeLessThan(3000);
 });
 
 test("the page's own code to copy gives no hint", async () => {
@@ -261,6 +302,8 @@ test("the page's own code to copy gives no hint", async () => {
   const [hint, ...more] = (await check(dir)).hints;
   expect(more).toEqual([]);
   for (const part of ["HOSTNAME", ".next/static", "public/"]) expect(hint?.message).toContain(part);
+  await put({ "public/logo.svg": "<svg/>" });
+  expect((await check(dir)).hints[0]?.message).not.toContain("public/");
 });
 
 test("a value of several lines in .env.example gives no name, not even its last line", async () => {

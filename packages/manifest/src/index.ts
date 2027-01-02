@@ -19,6 +19,8 @@ export {
   outboundHost,
   parseAppManifest,
 } from "./parse.ts";
+export { MAX_PUBLIC_HOSTS, NOT_YET_RUN, notYetRun } from "./not-yet-run.ts";
+export type { NotYetRun } from "./not-yet-run.ts";
 export { renderCaddyfile } from "./caddyfile.ts";
 export { renderComposeBundle } from "./compose.ts";
 export type { ComposeContext } from "./compose.ts";

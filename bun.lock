@@ -44,6 +44,17 @@
         "lf-kit": "./src/cli.ts",
       },
     },
+    "packages/lf": {
+      "name": "@loopfactory/lf",
+      "version": "0.0.0",
+      "bin": {
+        "lf": "./src/cli.ts",
+      },
+      "dependencies": {
+        "@loopfactory/manifest": "workspace:*",
+        "@loopfactory/migrate": "workspace:*",
+      },
+    },
     "packages/mail": {
       "name": "@loopfactory/mail",
       "version": "0.0.0",
@@ -255,6 +266,8 @@
     "@loopfactory/files": ["@loopfactory/files@workspace:packages/files"],
 
     "@loopfactory/kit-update": ["@loopfactory/kit-update@workspace:packages/kit-update"],
+
+    "@loopfactory/lf": ["@loopfactory/lf@workspace:packages/lf"],
 
     "@loopfactory/mail": ["@loopfactory/mail@workspace:packages/mail"],
 

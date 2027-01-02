@@ -1,0 +1,119 @@
+/** What is in an app's directory, read without following a link and without opening a file that may hold a secret. */
+import { lstat, readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+
+export interface RepoFile {
+  /** From the app's directory, with `/`. */
+  readonly path: string;
+  readonly text: string;
+}
+
+export interface Repo {
+  /** Every file and link, those that were not opened too. */
+  readonly names: ReadonlySet<string>;
+  readonly links: ReadonlySet<string>;
+  /** The app's own code, without tests and without the configuration of tools. */
+  readonly code: readonly RepoFile[];
+  /** The text of a file at this path, if it is one of those that are opened. */
+  text(path: string): string | undefined;
+  /** There were more or larger files than are read. */
+  readonly partly: boolean;
+}
+
+/** Made by tools, or somebody else's. */
+const SKIPPED = new Set(["node_modules", "bower_components", "vendor", "venv", "env", "__pycache__", "site-packages", "target", "dist", "build", "out", "coverage"]);
+const MAX_FILES = 5000;
+const MAX_BYTES = 512 * 1024;
+
+const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|go|rs|rb|php|java|kt|cs|exs?)$/;
+const NOT_THE_APP = /(?:^|\/)(?:tests?|__tests__|spec|e2e|fixtures|examples?|docs|stories|scripts)\/|[._](?:test|spec|stories|config)\.[^/]+$|(?:^|\/)(?:test_[^/]*|conftest)\.py$|\.d\.ts$/;
+/**
+ * Opened beside the code. A list of what is opened, not of what is not: a
+ * `.env`, a key or a dump is never read, whatever it is called.
+ */
+const OPENED = /^(?:app\.toml|package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|Procfile|Containerfile|Dockerfile|\.gitignore|\.gitattributes|index\.html|next\.config\.[cm]?[jt]s|prisma\/schema\.prisma|\.env\.(?:example|sample|template))$/;
+
+export async function readRepo(dir: string): Promise<Repo> {
+  const names = new Set<string>();
+  const links = new Set<string>();
+  const texts = new Map<string, string>();
+  let partly = false;
+
+  const open = async (path: string): Promise<void> => {
+    if ((await lstat(join(dir, path))).size > MAX_BYTES) partly = true;
+    else texts.set(path, await readFile(join(dir, path), "utf8"));
+  };
+  const walk = async (folder: string): Promise<void> => {
+    const entries = (await readdir(join(dir, folder), { withFileTypes: true })).toSorted((a, b) => (a.name < b.name ? -1 : 1));
+    for (const entry of entries) {
+      const path = folder + entry.name;
+      if (names.size >= MAX_FILES) {
+        partly = true;
+        return;
+      }
+      if (entry.isDirectory()) {
+        // Folders with a dot belong to tools.
+        if (!SKIPPED.has(entry.name) && !entry.name.startsWith(".")) await walk(`${path}/`);
+        continue;
+      }
+      names.add(path);
+      if (!entry.isFile()) links.add(path);
+      else if (OPENED.test(path) || (CODE.test(path) && !NOT_THE_APP.test(path))) await open(path);
+    }
+  };
+  await walk("");
+
+  const code = [...texts].filter(([path]) => CODE.test(path) && !NOT_THE_APP.test(path)).map(([path, text]) => ({ path, text }));
+  return { names, links, code, text: (path) => texts.get(path), partly };
+}
+
+export interface Place {
+  readonly file: string;
+  readonly line: number;
+}
+
+/** Each match of a pattern with the flag `g`, line by line. A line that is a comment does not count. */
+export function* matches(files: readonly RepoFile[], pattern: RegExp): Generator<Place & { readonly match: RegExpMatchArray }> {
+  for (const { path, text } of files) {
+    for (const [at, line] of text.split("\n").entries()) {
+      if (/^\s*(?:\/\/|\/?\*|#|<!--|--)/.test(line)) continue;
+      for (const match of line.matchAll(pattern)) yield { file: path, line: at + 1, match };
+    }
+  }
+}
+
+export const first = (files: readonly RepoFile[], pattern: RegExp): Place | undefined => {
+  for (const { file, line } of matches(files, pattern)) return { file, line };
+  return undefined;
+};
+
+/**
+ * The line of `app.toml` a field path such as `network.outbound[1]` stands on,
+ * or of the nearest table or field around it. Undefined when nothing of it is there.
+ */
+export function lineOf(text: string, path: string): number | undefined {
+  const tables = new Map<string, number>();
+  let table = "";
+  let best: { readonly line: number; readonly length: number } | undefined;
+  for (const [at, line] of text.split("\n").entries()) {
+    const header = /^\s*(\[\[?)\s*([\w."'-]+)\s*\]/.exec(line);
+    const key = /^\s*([\w."'-]+)\s*=/.exec(line)?.[1]?.replaceAll(/["']/g, "");
+    let place: string;
+    if (header) {
+      table = (header[2] ?? "").replaceAll(/["']/g, "");
+      if (header[1] === "[[") {
+        const count = tables.get(table) ?? 0;
+        tables.set(table, count + 1);
+        table += `[${count}]`;
+      }
+      place = table;
+    } else if (key === undefined) continue;
+    else place = table === "" ? key : `${table}.${key}`;
+    const length = within(path, place) ? place.length : within(place, path) ? path.length : 0;
+    if (length > (best?.length ?? 0)) best = { line: at + 1, length };
+  }
+  return best?.line;
+}
+
+/** Whether `path` is `outer` or something in it. */
+const within = (path: string, outer: string): boolean => path === outer || path.startsWith(`${outer}.`) || path.startsWith(`${outer}[`);

@@ -1,0 +1,247 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { check } from "./check.ts";
+import { runCli } from "./cli.ts";
+import { IN_ITS_ENV, NEXT, PYTHON, VITE_SUPABASE, type Files } from "./foreign-apps.ts";
+import { init } from "./init.ts";
+import { lineOf } from "./repo.ts";
+import { FAULT_RULES, HINT_RULES, OWN_FAULTS } from "./rules.ts";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "lf-"));
+});
+afterEach(() => rm(dir, { recursive: true }));
+
+async function put(files: Files): Promise<void> {
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), text);
+  }
+}
+async function run(...args: string[]) {
+  const lines: string[] = [];
+  const code = await runCli(args, { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+  return { code, text: lines.join("\n") };
+}
+const rules = async () => {
+  const { faults, hints } = await check(dir);
+  return { faults: faults.map(({ rule }) => rule), hints: hints.map(({ rule }) => rule as string) };
+};
+const manifest = () => readFile(join(dir, "app.toml"), "utf8");
+
+/** An app about which there is nothing to say. */
+const FINE: Files = {
+  "app.toml": 'schema = 1\n\n[network]\npublic = ["shop.example.com"]\n',
+  Containerfile: 'FROM oven/bun:1\nCOPY . .\nUSER 1000:1000\nCMD ["bun", "server.ts"]\n',
+  "server.ts": 'Bun.serve({ hostname: "0.0.0.0", port: 8080, routes: { "/healthz": new Response("ok") }, fetch: () => new Response("hello") });\n',
+};
+const DATABASE = '\n[capabilities]\npostgres = true\n\n[postgres]\npassword_file = 2\n';
+const READS = { "db.ts": "export const path = process.env.DATABASE_PASSWORD_FILE;\n" };
+const packages = (dependencies: Record<string, string>) => JSON.stringify({ dependencies });
+
+test("an app that needs nothing gives an empty answer", async () => {
+  await put(FINE);
+  expect(await check(dir)).toEqual({ ok: true, faults: [], hints: [] });
+  expect(await run("check", dir)).toEqual({ code: 0, text: "No faults." });
+});
+
+const FAULTS: Record<(typeof OWN_FAULTS)[number], Files> = {
+  "manifest/missing": { Containerfile: FINE["Containerfile"] ?? "" },
+  "render/static": { "app.toml": 'schema = 1\nkind = "static"\n' },
+  "app/name": { "apps/Shop/app.toml": "schema = 1\n" },
+  "app/recipe": { "app.toml": "schema = 1\n" },
+  "app/link": {},
+};
+test.each(Object.entries(FAULTS))("the fault %s", async (rule, files) => {
+  await put(files);
+  if (rule === "app/link") {
+    await put({ "elsewhere.sql": "select 1;\n", "migrations/0001_a.sql": "select 1;\n" });
+    await symlink("../elsewhere.sql", join(dir, "migrations/0002_b.sql"));
+  }
+  expect((await rules()).faults).toContain(rule as never);
+});
+
+/** Each hint with what has to be there beside `FINE`. */
+const HINTS: Record<(typeof HINT_RULES)[number], Files> = {
+  "manifest/bun-exception": { "app.toml": `${FINE["app.toml"]}[[service]]\nname = "pdf"\nruntime = "bun"\n` },
+  "manifest/not-everywhere": { "app.toml": `${FINE["app.toml"]}[secrets]\nmail-key = "send mail"\n` },
+  "manifest/todo": { "app.toml": `${FINE["app.toml"]}[secrets]\nmail-key = "TODO: say why"\n` },
+  "app/address": { "app.toml": "schema = 1\n" },
+  "app/build": { Containerfile: `FROM a\nARG VERSION\n${FINE["Containerfile"]}` },
+  "app/build-env": { "page.ts": "export const url = import.meta.env.VITE_API_URL;\n" },
+  "app/disk": { "package.json": packages({ "better-sqlite3": "12.0.0" }) },
+  "app/env": { "mail.ts": "export const key = process.env.MAIL_KEY;\n" },
+  "app/env-file": { ".env": "A=1\n" },
+  "app/git": { ".gitmodules": "" },
+  "app/health": { "server.ts": "Bun.serve({ port: 8080, fetch: () => new Response() });\n" },
+  "app/host": { "server.ts": 'Bun.serve({ hostname: "127.0.0.1", port: 8080, routes: { "/healthz": new Response() } });\n' },
+  "app/next": { "package.json": packages({ next: "16.5.3" }) },
+  "app/outbound": { "mail.ts": 'await fetch("https://api.mail-service.eu/v1/send");\n' },
+  "app/packages": { "package.json": packages({ ui: "workspace:*" }) },
+  "app/partly-read": { "large.ts": `// ${"x".repeat(600 * 1024)}\n` },
+  "app/password-file": { "app.toml": FINE["app.toml"] + DATABASE },
+  "app/port": { "server.ts": 'Bun.serve({ port: 3000, routes: { "/healthz": new Response() } });\n' },
+  "app/postgres": { "package.json": packages({ pg: "8.23.1" }) },
+  "app/services": { "package.json": packages({ bullmq: "5.0.0" }) },
+  "app/supabase": { "package.json": packages({ "@supabase/supabase-js": "2.121.0" }) },
+  "app/tables": { "app.toml": FINE["app.toml"] + DATABASE, ...READS, "setup.ts": "await sql`create table if not exists a (id int)`;\n" },
+  "app/user": { Containerfile: "FROM oven/bun:1\nEXPOSE 8080\n" },
+};
+test.each(Object.entries(HINTS))("the hint %s, and it alone", async (rule, files) => {
+  await put({ ...FINE, ...files });
+  const given = (await rules()).hints;
+  // A reason that says TODO stands in [secrets], which not every environment has.
+  expect(new Set(given)).toEqual(new Set(rule === "manifest/todo" ? ["manifest/not-everywhere", rule] : [rule]));
+});
+
+test("every rule is on the page, and the page has no other", async () => {
+  const page = await Bun.file(new URL("../../../docs/app-rules.md", import.meta.url)).text();
+  const [faults = "", hints = ""] = page.split("\n## Hints\n");
+  const named = (text: string) => [...text.matchAll(/^\| `([a-z]+\/[a-z-]+)` \|/gm)].map(([, rule]) => rule ?? "").toSorted();
+  expect(named(faults)).toEqual([...FAULT_RULES].toSorted());
+  expect(named(hints)).toEqual([...HINT_RULES].toSorted());
+});
+
+test("the rules for migrations are those of lf-migrate", async () => {
+  // Not exported there: its source is copied into a template as it is.
+  const source = await Bun.file(new URL("../../migrate/src/lint.ts", import.meta.url)).text();
+  const keys = ["REFUSED", "CONTRACT"].flatMap((name) => [...(source.split(`const ${name} = {`)[1]?.split("} as const;")[0] ?? "").matchAll(/^ {2}"?([a-z-]+)"?: /gm)].map(([, key]) => `migrations/${key}`));
+  expect(FAULT_RULES.filter((rule) => rule.startsWith("migrations/")).toSorted()).toEqual(["migrations/file-name", ...keys].toSorted());
+});
+
+test("the answer in full: all faults at once, each with its place", async () => {
+  await put({ ...FINE, "app.toml": 'schema = 1\ntypo = 1\n\n[network]\npublic = ["shop.example.com"]\n\n[capabilities]\nblobstore = true\n', "migrations/0001_a.sql": "select 1;\nbegin;\n" });
+  const { code, text } = await run("check", dir, "--json");
+  expect(code).toBe(1);
+  const app = dir.split("/").at(-1) ?? "";
+  expect(JSON.parse(text)).toEqual({
+    ok: false,
+    faults: [
+      { rule: "manifest/unknown-field", app, file: "app.toml", line: 2, message: expect.stringContaining("typo") },
+      { rule: "manifest/incompatible", app, file: "app.toml", line: 8, message: "capabilities.blobstore: no storage yet", fix: "remove capabilities.blobstore" },
+      { rule: "migrations/transaction-control", app, file: "migrations/0001_a.sql", line: 2, message: expect.any(String), fix: expect.any(String) },
+    ],
+    hints: [],
+  });
+  expect((await run("check", dir)).text).toContain("- app.toml:8: capabilities.blobstore: no storage yet (manifest/incompatible)\n  Fix: remove capabilities.blobstore");
+});
+
+test("each directory in apps/ is an app, and its files are named from the repository", async () => {
+  await put({ "apps/shop/app.toml": "schema = 1\n", "apps/shop/Dockerfile": "FROM a\n", "apps/blog/package.json": "{}" });
+  expect((await check(dir)).faults.map(({ rule, app, file }) => [rule, app, file])).toEqual([
+    ["manifest/missing", "blog", "apps/blog/app.toml"],
+    ["app/recipe", "blog", undefined],
+  ]);
+  expect((await init(dir)).map(({ file, text }) => [file, text])).toEqual([
+    ["apps/blog/app.toml", "schema = 1\n"],
+    ["apps/shop/app.toml", undefined],
+  ]);
+});
+
+test("a folder apps/ beside a recipe at the root: one app, until one in it has an app.toml", async () => {
+  await put({ ...FINE, "apps/core/package.json": "{}" });
+  await rm(join(dir, "app.toml"));
+  expect((await check(dir)).faults.map(({ file }) => file)).toEqual(["app.toml"]);
+  await put({ "apps/core/app.toml": "schema = 1\n" });
+  expect((await check(dir)).faults.map(({ rule, app }) => [rule, app])).toEqual([["app/recipe", "core"]]);
+});
+
+test("init: one line when the app needs nothing more", async () => {
+  await put({ "server.ts": FINE["server.ts"] ?? "" });
+  expect((await run("init", dir)).code).toBe(0);
+  expect(await manifest()).toBe("schema = 1\n");
+});
+
+test("init never overwrites a file, and says so", async () => {
+  await put({ ...PYTHON, "app.toml": "schema = 1 # mine\n" });
+  const { code, text } = await run("init", dir);
+  expect(code).toBe(0);
+  expect(text).toStartWith("app.toml is there already and stays as it is.");
+  expect(await manifest()).toBe("schema = 1 # mine\n");
+});
+
+test("init: names from .env.example without a value, and hosts as a guess", async () => {
+  await put({
+    Containerfile: FINE["Containerfile"] ?? "",
+    "server.ts": 'await fetch(`https://api.mail-service.eu/${1}`);\nconst link = "https://user:pw@private.service.eu/";\n// "https://docs.service.eu/"\n',
+    ".env.example": `export MAIL_KEY=${IN_ITS_ENV}\nVITE_TITLE=x\nPORT=3000\nDATABASE_URL=postgres://a:${IN_ITS_ENV}@b/c\n`,
+  });
+  const { text } = await run("init", dir);
+  expect(await manifest()).toBe(`schema = 1
+
+# A name and what it is for, never the value.
+[secrets]
+mail-key = "TODO: say what MAIL_KEY is for, or delete this line if it is no secret"
+
+# A guess from the code. Keep those the server itself calls, and take the # away:
+# [network]
+# outbound = ["api.mail-service.eu"]
+`);
+  expect(text).not.toContain(IN_ITS_ENV);
+  expect((await rules()).faults).toEqual([]);
+});
+
+test("init says password_file = 2 only when the code reads that file", async () => {
+  await put({ ...PYTHON, "db.py": 'path = os.environ["DATABASE_PASSWORD_FILE"]\n' });
+  await init(dir);
+  expect(await manifest()).toContain("\n[postgres]\npassword_file = 2\n");
+  expect((await rules()).faults).toEqual(["app/recipe"]);
+});
+
+test("a Python app", async () => {
+  await put(PYTHON);
+  await init(dir);
+  expect(await manifest()).toStartWith("schema = 1\n\n[capabilities]\npostgres = true\n\n# Once the code reads");
+  expect(await rules()).toEqual({ faults: ["manifest/incompatible", "app/recipe"], hints: ["app/address", "app/port", "app/health", "app/tables"] });
+  expect((await check(dir)).hints.at(-1)).toMatchObject({ file: "main.py", line: 12 });
+  // uvicorn alone takes 127.0.0.1.
+  await put({ Dockerfile: 'FROM python:3.14-slim\nRUN pip install uvicorn\nCMD ["uvicorn", "main:app", "--port", "8080"]\n' });
+  expect((await check(dir)).hints).toContainEqual(expect.objectContaining({ rule: "app/host", file: "Dockerfile", line: 3 }));
+});
+
+test("a Next app", async () => {
+  await put(NEXT);
+  await init(dir);
+  expect(await rules()).toEqual({ faults: ["manifest/incompatible", "app/recipe"], hints: ["app/address", "app/port", "app/health", "app/tables", "app/next"] });
+  await put({
+    "next.config.ts": 'export default { output: "standalone", images: { unoptimized: true } };\n',
+    "app/page.tsx": 'export const dynamic = "force-dynamic";\n',
+    "app/healthz/route.ts": "export const GET = () => new Response();\n",
+    Dockerfile: 'FROM node:24\nUSER 1000\nCMD ["sh", "-c", "HOSTNAME=0.0.0.0 PORT=8080 node server.js"]\n',
+  });
+  expect(await rules()).toEqual({ faults: ["manifest/incompatible"], hints: ["app/address", "app/tables"] });
+});
+
+test("a page of Vite with Supabase, and nothing of its .env", async () => {
+  await put(VITE_SUPABASE);
+  const { text } = await run("init", dir);
+  expect(await manifest()).toContain('kind = "static"');
+  expect(await rules()).toEqual({ faults: ["render/static"], hints: ["app/address", "app/env-file", "app/build-env", "app/supabase"] });
+  expect(text + (await run("check", dir, "--json")).text).not.toContain(IN_ITS_ENV);
+});
+
+test("no link is followed, so an example that leads to the real .env shows no name", async () => {
+  await put({ ".gitignore": ".env\n", ".env": "REAL_NAME=1\n" });
+  await symlink(".env", join(dir, ".env.example"));
+  await init(dir);
+  expect(await manifest()).toBe("schema = 1\n");
+});
+
+test("wrong use, and what does not exist yet", async () => {
+  for (const word of ["login", "status", "preview"]) {
+    expect(await run(word)).toEqual({ code: 2, text: expect.stringContaining(`lf ${word} does not exist yet`) });
+  }
+  for (const args of [[], ["push"], ["check", dir, dir], ["check", "--yaml"], ["init", dir, "--json"]]) {
+    expect(await run(...args)).toEqual({ code: 2, text: expect.stringContaining("usage: lf init") });
+  }
+  expect(await run("check", join(dir, "nothing"))).toEqual({ code: 2, text: expect.stringContaining("no such directory") });
+  expect((await run("--help")).code).toBe(0);
+});
+
+test("the line of a field, or of what is nearest to it", () => {
+  const text = 'schema = 1\n# [login]\n[network]\npublic = [\n  "a.example.com",\n]\n[[service]]\nname = "a"\n[[service]]\nname = "b"\n[scaling]\nscale_to_zero = true\n';
+  expect(["network.public[0]", "network.outbound", "service[1].name", "scaling", "login", "service"].map((path) => lineOf(text, path))).toEqual([4, 3, 10, 11, undefined, 7]);
+});

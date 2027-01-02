@@ -12,6 +12,19 @@ for it is `createApp` in `src/server.ts`, see the README.
 before you add a package, a list, a picture, a migration or work at the start: ten
 short rules with measured figures.
 
+## Before a push
+
+The command is `lf` from
+[loopfactory-kit](https://github.com/Nielshen/loopfactory-kit/tree/main/packages/lf).
+It works on this machine alone and never opens a `.env`:
+
+1. `lf init`: writes `app.toml` if there is none, and says what the app still needs.
+2. Change the code, then `lf check --json`, until `faults` is empty. Look at each
+   entry of `hints`: it may be wrong. [What each rule
+   means](https://github.com/Nielshen/loopfactory-kit/blob/main/docs/app-rules.md).
+3. Show the person what changed and what `app.toml` asks for.
+4. Push only when they say so.
+
 ## Add a resource
 
 1. `migrations/0003_create_<name>.sql`: the next number, plain SQL. Never edit

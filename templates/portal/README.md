@@ -899,7 +899,10 @@ mock module, and decodes every scenario through the guards.
   that install they fail with "Cannot find package"; `test/copied.sh`
   covers only the Rust tests.
 - Restyle by overriding token variables after the import in `src/index.css`;
-  put your name and mark in `src/brand.ts`.
+  put your name and mark in `src/brand.ts`. A logo of your own is a square
+  picture in `web/public/`, named there as `{ file: '/logo.svg' }`; for the
+  browser's tab add `<link rel="icon" href="/logo.svg" />` to
+  `web/index.html`, and change its `<title>`.
 - Add a module or extension to `src/navigation.ts` with its feature; the
   session's `features` switch it on.
 - Add shadcn/ui components with its CLI (`components.json` is set up).

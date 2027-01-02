@@ -1,5 +1,5 @@
 import type { Session } from '@/api/gen';
-import { BRAND, type Brand } from '@/brand';
+import { BRAND, LOGO } from '@/brand';
 import { t } from '@/text';
 import { cn } from '@/lib/utils';
 import { entries, entryHref } from '@/navigation';
@@ -52,11 +52,11 @@ function PaletteButton({ onPalette }: { onPalette: () => void }) {
 }
 
 /** The mark beside the name, which says the same: a reader skips it. */
-export function BrandMark({ mark }: { mark: Brand['mark'] }) {
-  if (typeof mark === 'object') return <img src={mark.file} alt="" width={30} height={30} className="size-[30px] flex-none object-contain" />;
+export function BrandMark({ logo }: { logo: typeof LOGO }) {
+  if (logo !== undefined) return <img src={logo} alt="" width={30} height={30} className="size-[30px] flex-none object-contain" />;
   return (
     <span className="flex size-[30px] items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
-      <Icon name={mark} size={18} strokeWidth={2.4} />
+      <Icon name={BRAND.mark} size={18} strokeWidth={2.4} />
     </span>
   );
 }
@@ -77,7 +77,7 @@ export function Nav({ active, session, onPalette }: { active: string; session: S
       className="relative z-20 flex min-h-14 w-full items-center gap-1 border-b border-border bg-card px-3 py-2 md:min-h-16 md:px-6"
     >
       <a href="/" className="inline-flex items-center gap-2.5 pr-4 no-underline" aria-label={t('shell.home', BRAND.name)}>
-        <BrandMark mark={BRAND.mark} />
+        <BrandMark logo={LOGO} />
         <span className="text-base font-[650] tracking-tight max-sm:sr-only">{BRAND.name}</span>
       </a>
       {top.map((entry) => {

@@ -33,10 +33,10 @@ describe('Navigation', () => {
   });
 
   test('a mark is an icon on a tile, or the logo in a file, and never read out', () => {
-    const icon = render(<BrandMark mark="logo" />).container;
+    const icon = render(<BrandMark logo={undefined} />).container;
     expect(icon.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(icon.querySelector('img')).toBeNull();
-    const logo = render(<BrandMark mark={{ file: '/logo.svg' }} />).container;
+    const logo = render(<BrandMark logo="/logo.svg" />).container;
     expect(logo.querySelector('img')?.getAttribute('src')).toBe('/logo.svg');
     expect(logo.querySelector('img')?.getAttribute('alt')).toBe('');
     expect(logo.querySelector('svg')).toBeNull();

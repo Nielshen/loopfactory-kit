@@ -1,5 +1,5 @@
 /**
- * Loopfactory design tokens, colour direction "Loop-Teal".
+ * Loopfactory design tokens, colour direction "Loop-Blue".
  *
  * Colour names follow shadcn/ui; ok, warn, bad, info and agent are the
  * Loopfactory state tokens. This module is the source: `tokens.css` and
@@ -25,37 +25,37 @@ function color(light: string, dark: string, usage: string): ColorToken {
 }
 
 export const colors = {
-  background: color('#f3f5f2', '#101513', 'Page ground behind cards; header and footer sit on card.'),
-  foreground: color('#17201d', '#e7ede9', 'Body text and headings on background, card and muted.'),
-  card: color('#ffffff', '#19201d', 'Cards, status tiles, inbox lists, site header and footer.'),
-  'card-foreground': { light: '#17201d', dark: '#e7ede9', alias: 'foreground', usage: 'Text on card.' },
-  popover: { light: '#ffffff', dark: '#19201d', alias: 'card', usage: 'Menus and tooltips, such as the version picker; same as card.' },
-  'popover-foreground': { light: '#17201d', dark: '#e7ede9', alias: 'foreground', usage: 'Text on popover.' },
-  primary: color('#2c6e5f', '#7cc4ae', 'Brand teal: the one main button per view, links, unread dot, active tab underline.'),
-  'primary-foreground': color('#ffffff', '#0c1a15', 'Text and icons on a primary fill. Never literal white in dark.'),
-  secondary: { light: '#e9eeea', dark: '#232c28', alias: 'muted', usage: 'Secondary buttons: a muted fill, no border.' },
-  'secondary-foreground': { light: '#17201d', dark: '#e7ede9', alias: 'foreground', usage: 'Text on secondary.' },
-  muted: color('#e9eeea', '#232c28', 'Soft surfaces: inputs, code blocks, human badge, neutral chips, row dividers inside cards.'),
-  'muted-foreground': color('#56625c', '#9daaa3', 'Secondary text (times, captions, inactive tabs) on background, card and muted.'),
-  accent: color('#dcebe5', '#1d3832', 'Active navigation pill, selection, the agent badge fill.'),
-  'accent-foreground': color('#2c6e5f', '#7cc4ae', 'Text and icons on accent.'),
-  destructive: color('#b3261e', '#f2928a', 'Destructive actions and hard-to-undo reviews; same hue as bad.'),
+  background: color('#f1f5fc', '#0f1525', 'Page ground behind cards; header and footer sit on card.'),
+  foreground: color('#0f1f3d', '#edf0f8', 'Body text and headings on background, card and muted.'),
+  card: color('#ffffff', '#182036', 'Cards, status tiles, inbox lists, site header and footer.'),
+  'card-foreground': { light: '#0f1f3d', dark: '#edf0f8', alias: 'foreground', usage: 'Text on card.' },
+  popover: { light: '#ffffff', dark: '#182036', alias: 'card', usage: 'Menus and tooltips, such as the version picker; same as card.' },
+  'popover-foreground': { light: '#0f1f3d', dark: '#edf0f8', alias: 'foreground', usage: 'Text on popover.' },
+  primary: color('#1f4aa8', '#9dbcff', 'Brand blue: the one main button per view, links, unread dot, active tab underline.'),
+  'primary-foreground': color('#ffffff', '#0f1f3d', 'Text and icons on a primary fill. Never literal white in dark.'),
+  secondary: { light: '#e6ecf7', dark: '#232d49', alias: 'muted', usage: 'Secondary buttons: a muted fill, no border.' },
+  'secondary-foreground': { light: '#0f1f3d', dark: '#edf0f8', alias: 'foreground', usage: 'Text on secondary.' },
+  muted: color('#e6ecf7', '#232d49', 'Soft surfaces: inputs, code blocks, human badge, neutral chips, row dividers inside cards.'),
+  'muted-foreground': color('#47557a', '#aeb8d0', 'Secondary text (times, captions, inactive tabs) on background, card and muted.'),
+  accent: color('#deebff', '#22335f', 'Active navigation pill, selection, the agent badge fill.'),
+  'accent-foreground': color('#1f4aa8', '#9dbcff', 'Text and icons on accent.'),
+  destructive: color('#b3261e', '#ff9c94', 'Destructive actions and hard-to-undo reviews; same hue as bad.'),
   'destructive-foreground': color('#ffffff', '#2a0e0c', 'Text on a destructive fill.'),
-  border: color('#dde4df', '#2c3631', 'Hairline under headers and tab rows. Decorative only: controls are told apart by fill.'),
-  input: { light: '#dde4df', dark: '#2c3631', alias: 'border', usage: 'shadcn slot for input outlines; inputs are filled with muted.' },
-  ring: color('#2c6e5f', '#7cc4ae', 'Focus ring (2px solid, 2px offset) and the selected-card ring.'),
-  ok: color('#2b7348', '#7fcf9b', 'Healthy, green CI, done. Always with an icon or word.'),
-  'ok-soft': color('#e0f0e5', '#1b3325', 'Ground of an ok badge and the halo of a healthy status dot.'),
-  warn: color('#8f5500', '#f0b567', 'Degraded, waiting on you, late.'),
-  'warn-soft': color('#fbeacf', '#3a2b15', 'Ground of a warn badge.'),
-  bad: color('#b3261e', '#f2928a', 'Down, failed, conflict. Never told from ok by hue alone.'),
-  'bad-soft': color('#fbe1de', '#3c1f1d', 'Ground of a bad badge.'),
-  info: color('#2f5f86', '#8db8dd', 'Neutral notices: changed, another version, digest.'),
-  'info-soft': color('#e1ebf4', '#1a2833', 'Ground of an info badge.'),
-  agent: { light: '#2c6e5f', dark: '#7cc4ae', alias: 'primary', usage: 'Agent ink: agent badge text, agent avatar ink, live pulse.' },
-  'agent-soft': { light: '#dcebe5', dark: '#1d3832', alias: 'accent', usage: 'Agent badge and agent avatar fill.' },
-  'agent-tint': color('#f5faf7', '#16221e', 'Ground of a card written by an agent.'),
-  'agent-ring': color('#2c6e5f33', '#7cc4ae40', '1px inset outline of an agent card (decorative; the badge carries the meaning).'),
+  border: color('#cfdaec', '#35405c', 'Hairline under headers and tab rows. Decorative only: controls are told apart by fill.'),
+  input: { light: '#cfdaec', dark: '#35405c', alias: 'border', usage: 'shadcn slot for input outlines; inputs are filled with muted.' },
+  ring: color('#1f4aa8', '#9dbcff', 'Focus ring (2px solid, 2px offset) and the selected-card ring.'),
+  ok: color('#0b6e42', '#6fd39a', 'Healthy, green CI, done. Always with an icon or word.'),
+  'ok-soft': color('#dcf1e6', '#173527', 'Ground of an ok badge and the halo of a healthy status dot.'),
+  warn: color('#8a5300', '#f0b567', 'Degraded, waiting on you, late.'),
+  'warn-soft': color('#fdecc8', '#3d2d14', 'Ground of a warn badge.'),
+  bad: color('#b3261e', '#ff9c94', 'Down, failed, conflict. Never told from ok by hue alone.'),
+  'bad-soft': color('#fbe1de', '#43201f', 'Ground of a bad badge.'),
+  info: color('#3d5470', '#b3c0d8', 'Neutral notices: changed, another version, digest.'),
+  'info-soft': color('#e4eaf3', '#28324a', 'Ground of an info badge.'),
+  agent: { light: '#1f4aa8', dark: '#9dbcff', alias: 'primary', usage: 'Agent ink: agent badge text, agent avatar ink, live pulse.' },
+  'agent-soft': { light: '#deebff', dark: '#22335f', alias: 'accent', usage: 'Agent badge and agent avatar fill.' },
+  'agent-tint': color('#f6f9ff', '#141c33', 'Ground of a card written by an agent.'),
+  'agent-ring': color('#1f4aa833', '#9dbcff40', '1px inset outline of an agent card (decorative; the badge carries the meaning).'),
 } as const satisfies Record<string, ColorToken>;
 
 export type ColorName = keyof typeof colors;
@@ -68,18 +68,18 @@ export function colorValue(name: ColorName, theme: Theme): string {
 /** Themed values that are not colours. */
 export const shadows = {
   'shadow-card': {
-    light: '0 1px 2px rgba(23, 32, 29, 0.04), 0 6px 20px rgba(23, 32, 29, 0.05)',
+    light: '0 1px 2px rgba(15, 31, 61, 0.04), 0 6px 20px rgba(15, 31, 61, 0.06)',
     dark: 'none',
     usage: 'Every card and tile; dark relies on surface steps instead.',
   },
   'shadow-popover': {
-    light: '0 12px 32px rgba(23, 32, 29, 0.14)',
+    light: '0 12px 32px rgba(15, 31, 61, 0.14)',
     dark: '0 12px 32px rgba(0, 0, 0, 0.5)',
     usage: 'Menus and popovers that float above the page, such as the account menu and the version picker.',
   },
   'shadow-selected': {
-    light: '0 0 0 2px #2c6e5f',
-    dark: '0 0 0 2px #7cc4ae',
+    light: '0 0 0 2px #1f4aa8',
+    dark: '0 0 0 2px #9dbcff',
     usage: 'Selected card, picked variant.',
   },
 } as const satisfies Record<string, ColorToken>;

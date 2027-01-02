@@ -1,7 +1,7 @@
 import { colors, scale, shadows, THEMES, type ColorToken, type Theme } from './index.ts';
 
 const HEADER = `/*
- * Loopfactory design tokens, colour direction "Loop-Teal".
+ * Loopfactory design tokens, colour direction "Loop-Blue".
  * Generated from packages/tokens/src/index.ts by \`bun run tokens:build\`: do not edit by hand.
  * Variable names follow shadcn/ui; --ok, --warn, --bad, --info and --agent are Loopfactory state tokens.
  * Light is the default. Dark applies with prefers-color-scheme: dark, or with class="dark".
@@ -51,7 +51,7 @@ export function renderJson(): string {
   const isType = (n: string) => n.startsWith('font-') || n.startsWith('text-');
   const doc = {
     name: 'Loopfactory Design System',
-    direction: 'Loop-Teal',
+    direction: 'Loop-Blue',
     color: {
       themes: [
         { id: 'light', name: 'Light' },

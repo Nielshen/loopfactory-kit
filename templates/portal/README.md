@@ -4,7 +4,7 @@ The console a customer gets, as one native server in a container: a Rust
 binary that serves the console UI, embedded from `web/`, and its API. The
 UI is a Vite + React + TypeScript (strict) app built from the console
 prototypes (rounds 7 to 9, "chat is the centre") in the colour direction
-Loop-Teal. Tailwind CSS and shadcn/ui sit on `@loopfactory/tokens`, so
+Loop-Blue. Tailwind CSS and shadcn/ui sit on `@loopfactory/tokens`, so
 every colour comes from the shared token names. **Copy it, then own it:**
 change anything, nothing here is a dependency.
 

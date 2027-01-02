@@ -2,7 +2,7 @@ import { notYetRun, outboundHost, parseAppManifest, type AppManifestV1 } from "@
 import { checkMigrations } from "@loopfactory/migrate";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { look, type Facts } from "./facts.ts";
+import { CONNECTIONS, look, type Facts } from "./facts.ts";
 import { lineOf, readRepo, type Place, type Repo } from "./repo.ts";
 import type { Answer, FaultRule, HintRule, Said } from "./rules.ts";
 
@@ -128,13 +128,13 @@ async function checkMigrationFiles(dir: string, repo: Repo, fault: Say<FaultRule
 /** What stands in the files, or is missing there, and may still be right. */
 function advise(repo: Repo, facts: Facts, manifest: AppManifestV1 | undefined, isStatic: boolean, hint: Say<HintRule>): void {
   if (repo.partly) hint("app/partly-read", "more or larger files than this command reads; what stands in the rest is not in this answer");
-  if (manifest && !manifest.network?.public?.length) hint("app/address", "no [network] public, so the app has no address that the file names. The platform has to approve each one; one it did not approve is left out without an error", { file: "app.toml" });
+  if (manifest && !manifest.network?.public?.length) hint("app/address", "no [network] public, so the app has no address that the file names, such as public = ['shop.example.com']. The platform has to approve each one; one it did not approve is left out without an error", { file: "app.toml" });
   const git = repo.names.has(".gitmodules") ? ".gitmodules" : /filter=lfs/.test(repo.text(".gitattributes") ?? "") ? ".gitattributes" : undefined;
   if (git !== undefined) hint("app/git", "the platform fetches no submodules and no LFS files: they arrive empty or as pointers", { file: git });
   if (facts.unreachable.length > 0) hint("app/packages", `the build sees the app's own directory and public registries only, with no login: ${facts.unreachable.join(", ")}`, { file: "package.json" });
   const envFile = [...repo.names].find((name) => /^\.env(?:\.(?!example$|sample$|template$)[^/]+)?$/.test(name) && !ignored(repo.text(".gitignore") ?? "", name));
   if (envFile !== undefined) hint("app/env-file", "not in this directory's .gitignore (this command did not open it). Every secret in a release is refused, and one that was ever pushed has to be replaced", { file: envFile });
-  if (facts.pageEnv.size > 0) hint("app/build-env", `put into the page by the build, and the platform's build is given no values: ${list(facts.pageEnv)}. Write them into the code or a committed .env.production; everybody can read them, so never a secret`, place(facts.pageEnv));
+  if (facts.pageEnv.size > 0) hint("app/build-env", `put into the page by the build, and the platform's build is given no values: ${list(facts.pageEnv)}. Write them into the code; everybody can read them, so never a secret`, place(facts.pageEnv));
   if (facts.supabase) hint("app/supabase", "the data and sign-in stay at Supabase, also with the app here. Use its new key for the page (sb_publishable_…): the old one that begins with eyJ is taken for a secret and refused. To move the tables too, write migrations without auth.uid() and the role authenticated, which do not exist here");
   if (isStatic) return;
 
@@ -179,6 +179,9 @@ function adviseDatabase(repo: Repo, facts: Facts, manifest: AppManifestV1 | unde
   if (asked && manifest?.postgres?.password_file !== undefined && !facts.readsPasswordFile) {
     hint("app/password-file", "password_file says that the code reads the file DATABASE_PASSWORD_FILE names for each new connection; the code does not mention it", { file: "app.toml", line: lineOf(repo.text("app.toml") ?? "", "postgres.password_file") });
   }
+  if (facts.passwordUnused) hint("app/password-file", "connectionString and password together: pg takes the password out of the URL, an empty one here, and never asks the function. Give host, port, user and database one by one", facts.passwordUnused);
+  if (facts.oneLine) hint("app/password-file", "takes one password from the file. It may hold two lines, and the second is the right one after a change: try it when the first is refused", facts.oneLine);
+  if (facts.connections) hint("app/connections", `a pool of more than ${CONNECTIONS}: an app has ${CONNECTIONS} connections, all its copies together, and what comes on top waits for a free one`, facts.connections);
   const tool = [...repo.names].find((name) => /^(?:alembic|prisma\/migrations|drizzle|supabase\/migrations|db\/migrate|knex)\/.*\.(?:sql|[jt]s|py|rb)$|\/migrations\/\d{4}_\w+\.py$/.test(name));
   const where = facts.table ?? (tool === undefined ? undefined : { file: tool });
   if (where && (asked || facts.postgres !== undefined)) {
@@ -190,10 +193,14 @@ function adviseNext(repo: Repo, facts: Facts, hint: Say<HintRule>): void {
   if (!facts.packages.has("next")) return;
   const file = [...repo.names].find((name) => /^next\.config\.[cm]?[jt]s$/.test(name));
   const config = file === undefined ? "" : (repo.text(file) ?? "");
+  const recipe = facts.recipe?.text ?? "";
+  const starts = recipe.replaceAll(/^[ \t]*ENV\s(?:.*\\\r?\n)*.*$/gim, "");
   const missing = [
     ...(/output\s*:\s*["']standalone["']/.test(config) ? [] : ['output: "standalone" in next.config, and the image starts its server.js']),
     ...(/unoptimized\s*:\s*true/.test(config) ? [] : ["images: { unoptimized: true } in next.config: the folder it writes them to is read-only"]),
-    ...(/HOSTNAME[= ]"?0\.0\.0\.0/.test(`${facts.recipe?.text ?? ""}\n${repo.text("package.json") ?? ""}`) ? [] : ["HOSTNAME=0.0.0.0 in the start command: in the cluster it holds the container's name, and Next listens there"]),
+    ...(/HOSTNAME[= ]"?0\.0\.0\.0/.test(`${starts}\n${repo.text("package.json") ?? ""}`) ? [] : ["HOSTNAME=0.0.0.0 in the start command, as ENV does not hold: in the cluster it holds the container's name, and Next listens there"]),
+    ...(!/\.next\/standalone/.test(recipe) || /\.next\/static|^[ \t]*COPY\s.*\s\S*\.next\/?\s/im.test(recipe) ? [] : ["COPY of .next/static beside .next/standalone in the recipe: without it the page has no styles and no code"]),
+    ...(!/^[ \t]*COPY\s.*\/public\b/im.test(recipe) || /mkdir[^\n]*public/.test(recipe) || [...repo.names].some((name) => name.startsWith("public/")) ? [] : ["a folder public/, which the recipe copies and the repository does not have"]),
     ...(facts.postgres === undefined || repo.code.some(({ text }) => /force-dynamic|connection\(\)/.test(text)) ? [] : ['export const dynamic = "force-dynamic" on each page that asks the database: the build has none']),
   ];
   if (missing.length > 0) hint("app/next", `Next.js needs ${missing.join("; ")}`, file === undefined ? {} : { file });

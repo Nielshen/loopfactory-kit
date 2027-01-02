@@ -1,5 +1,5 @@
 /** What the files say about an app, before anybody decides what to do about it. */
-import { first, matches, type Place, type Repo, type RepoFile } from "./repo.ts";
+import { calls, first, matches, spans, type Place, type Repo, type RepoFile } from "./repo.ts";
 
 interface Package {
   readonly dependencies?: Record<string, unknown>;
@@ -15,12 +15,29 @@ const BUILDERS: Readonly<Record<string, string>> = { vite: "dist", astro: "dist"
 /** A package that answers requests, so the built files are not all there is. */
 const SERVERS = ["next", "nuxt", "express", "fastify", "hono", "koa", "h3", "elysia", "@sveltejs/kit", "@nestjs/core", "@astrojs/node", "@react-router/node", "@react-router/serve", "@remix-run/node", "@remix-run/serve", "@tanstack/react-start"];
 
+/** Of an app's, all its copies together. */
+export const CONNECTIONS = 3;
+
 /** Set for every container, or by its image; `DATABASE_URL` and the like come with what `app.toml` asks for. */
 const ALWAYS_SET = /^(?:PORT|HOME|PATH|PWD|TMPDIR|USER|LANG|TZ|CI|DEBUG|HOSTNAME|NODE_ENV|NODE_EXTRA_CA_CERTS|NEXT_RUNTIME|NEXT_PHASE|PYTHON\w*|PGSSLROOTCERT|LF_APP|HEALTH_PORT|PUBLIC_HOSTS|AUTH_HOSTS|CAPABILITIES|APP_SECRETS_DIR|DATABASE_PASSWORD_FILE|(?:NATS|OIDC)_\w+|DEV|PROD|MODE|SSR|BASE_URL)$/;
 /** Put into the page by the build, so everybody can read them. */
 const IN_THE_PAGE = /^(?:VITE|NEXT_PUBLIC|PUBLIC|REACT_APP|NUXT_PUBLIC)_/;
 /** Names of files and pages about things, not of services. */
 const NO_SERVICE = /(?:^|\.)(?:localhost|example\.(?:com|org|net)|w3\.org|schema\.org|json-schema\.org|schemastore\.org|github\.com|npmjs\.com|reactjs\.org|react\.dev|nextjs\.org|vite\.dev|vitejs\.dev|mozilla\.org)$|\.(?:test|example|invalid|local|internal)$/;
+
+/** A pool in a file that says none of this is some other library's. */
+const OF_POSTGRES = /["']pg["']|postgres|psycopg|asyncpg|sqlalchemy|DATABASE_/i;
+/** Takes the text apart at its line ends, and not for the first line alone. */
+const BOTH_LINES = /\bsplit\(\s*(?:["'`/](?:\\r\??)?\\n["'`/][^)\n]{0,10})?\)(?!\s*(?:\[0\]|\.at\(0\)))|\bsplitlines\(\)(?!\s*\[0\])|\breadlines\(\)(?!\s*\[0\])/;
+/** The first line, or a file that is not named by a fixed text and is taken whole. */
+const ONE_LINE = new RegExp(
+  [
+    String.raw`\b(?:split(?:lines)?|readlines)\([^)\n]{0,40}\)\s*(?:\[0\]|\.at\(0\))`,
+    String.raw`\breadline\(\)`,
+    String.raw`(?:\breadFile(?:Sync)?\((?!\s*["'\x60])[^)]{0,120}\)|\bBun\.file\((?!\s*["'\x60])[^)]{0,80}\)\.text\(\)|(?<!\(["'][^"'\n]{0,80}["']\)\.)\bread_text\([^)]{0,40}\)|\.read\(\))\s*\)?\s*\.(?:trim(?:End)?|r?strip)\(\)\s*(?:;|\)|,|$)`,
+  ].join("|"),
+  "gm",
+);
 
 export interface Facts {
   readonly recipe: RepoFile | undefined;
@@ -40,6 +57,12 @@ export interface Facts {
   /** Hosts in `https://…` in code that is not a page's. */
   readonly hosts: ReadonlyMap<string, Place>;
   readonly readsPasswordFile: boolean;
+  /** `pg` is given a URL and a password: it takes the one in the URL, also when that is empty. */
+  readonly passwordUnused: Place | undefined;
+  /** Takes the password file's first line, or the whole file, as the one password. */
+  readonly oneLine: Place | undefined;
+  /** More connections than an app has. */
+  readonly connections: Place | undefined;
   /** `create table` in code, which the app's own role may not do. */
   readonly table: Place | undefined;
   readonly says8080: boolean;
@@ -98,12 +121,18 @@ export function look(repo: Repo): Facts {
     pageEnv,
     hosts,
     readsPasswordFile: first(code, /DATABASE_PASSWORD_FILE/g) !== undefined,
+    passwordUnused: place([...calls(code, /\bnew\s+(?:\w+\.)?(?:Pool|Client)\(/g)].find(({ options }) => /\bconnectionString\b/.test(options) && /(?<![.\w])password\s*[:,(}]/.test(options))),
+    oneLine: place(spans(theirs.filter(({ text }) => text.includes("DATABASE_PASSWORD_FILE") && !BOTH_LINES.test(text)), ONE_LINE).next().value),
+    connections: place([...calls(code.filter(({ text }) => OF_POSTGRES.test(text)), /\b(?:new\s+(?:\w+\.)?Pool|postgres|(?:Async)?ConnectionPool|create_pool|create_(?:async_)?engine)\(/g)].find(({ options }) => Number(/\b(?:max|max_size|maxsize|pool_size)\s*[:=]\s*(\d+)/.exec(options)?.[1]) > CONNECTIONS)),
     table: first(theirs, /\bcreate\s+table\b|\.create_all\(/gi),
     says8080: first(running, /\b8080\b/g) !== undefined,
     health: [...repo.names].some((name) => /(?:^|\/)healthz(?:[./]|$)/.test(name)) || first(code, /healthz/g) !== undefined,
     localOnly: localOnly(theirs, starts),
   };
 }
+
+/** The place alone, without what stands there. */
+const place = (found: Place | undefined | void): Place | undefined => (found ? { file: found.file, line: found.line } : undefined);
 
 function localOnly(code: readonly RepoFile[], starts: readonly RepoFile[]): Facts["localOnly"] {
   const said = first(code, /\.listen\([^)]{0,200}["'](?:127\.0\.0\.1|localhost)["']|\b(?:host|hostname)\s*[=:]\s*["'](?:127\.0\.0\.1|localhost)["']/g) ?? first(starts, /--(?:host|bind|hostname)[= ",]+(?:127\.0\.0\.1|localhost)|\bHOSTNAME[= ]"?(?:127\.0\.0\.1|localhost)/g);

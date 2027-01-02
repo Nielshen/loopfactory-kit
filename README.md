@@ -43,6 +43,8 @@ customer can do.
 
 **Writing an app?** [Fast apps](docs/fast-apps.md): ten short rules with measured
 figures, for people and coding agents.
+**Making the portal yours?** [Your portal, your look](docs/portal-design.md): name,
+logo, colours and pages of your own.
 
 ## Develop
 

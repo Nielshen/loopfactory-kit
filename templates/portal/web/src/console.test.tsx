@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { BRAND } from '@/brand';
 import type { FetchLike } from '@/dev/fixture-fetch';
 import { ariaSnapshot } from '../test/aria';
 import { a11yViolations, renderConsole, withFeatures } from '../test/render';
@@ -182,7 +183,7 @@ describe('The shell', () => {
         '- link "Zum Inhalt springen"',
         '- status',
         '- navigation "Hauptnavigation"',
-        '  - link "loopfactory: zum Start"',
+        `  - link "${BRAND.name}: zum Start"`,
         '  - link "Chat5"',
         '  - link "Projekte" [current=page]',
         '  - button "Gehe zu …"',

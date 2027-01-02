@@ -173,6 +173,11 @@ bunx --no-install lf-manifest check [dir]         # reads dir/app.toml; exit 0 v
 bunx --no-install lf-manifest standalone --help   # plain Kubernetes YAML from it, see below
 ```
 
+`check` knows the schema. What the platform does not run yet, and the rest of the
+repository, [`lf check`](../lf/README.md) looks at. That list is exported as
+`NOT_YET_RUN`: each entry has its field, what to do and an example, and
+`notYetRun(text)` gives those a file asks for.
+
 ```ts
 import { parseAppManifest, outboundHost } from "@loopfactory/manifest";
 

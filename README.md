@@ -33,6 +33,7 @@ customer can do.
 | `packages/files` | customer files on any S3-compatible store: presigned uploads and downloads, tenant-scoped keys, quotas, metadata in Postgres |
 | `packages/mail` | transactional mail from an app's server through Scaleway in Paris: checked addresses and headers, a key file read anew for each message, a fake for tests |
 | `packages/manifest` | schema, parser and `lf-manifest check` for an app's `app.toml`: what it asks the platform for, denied by default; `lf-manifest standalone` renders it for any Kubernetes ([Leaving: run your app anywhere](docs/leaving.md)) |
+| `packages/lf` | the command `lf`: writes an app's first `app.toml` and names every fault before a push ([the rules](docs/app-rules.md)) |
 | `packages/migrate` | an app's database migrations: SQL files with checksums, `lf-migrate check`, and one transaction for all that is missing, with the caller's database client |
 | `packages/console-protocol` | the console's capability protocol v1: wire types, subjects, error codes, the op list, the permission table, guards and the scenario catalogue |
 | `templates/` | templates and examples to copy |

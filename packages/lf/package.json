@@ -1,0 +1,24 @@
+{
+  "name": "@loopfactory/lf",
+  "version": "0.0.0",
+  "description": "The command `lf`: prepares an app for the platform before any push. Writes its app.toml once and names every fault.",
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nielshen/loopfactory-kit.git",
+    "directory": "packages/lf"
+  },
+  "type": "module",
+  "bin": {
+    "lf": "./src/cli.ts"
+  },
+  "files": [
+    "src",
+    "!src/*.test.ts",
+    "!src/foreign-apps.ts"
+  ],
+  "dependencies": {
+    "@loopfactory/manifest": "workspace:*",
+    "@loopfactory/migrate": "workspace:*"
+  }
+}
